@@ -1,19 +1,39 @@
 """Nonsecret connection descriptions. Reading this never starts an agent or MCP server."""
 from pathlib import Path
 
+BACKENDS = ('codex', 'acp')
+
+
+def agent_backend(config):
+    """Chat transport for this workspace: Codex app-server by default, ACP on request."""
+    value = config.get('agent_backend')
+    if not isinstance(value, str) or value.strip().lower() not in BACKENDS:
+        return 'codex'
+    return value.strip().lower()
+
 
 def describe_connection(config):
+    backend = agent_backend(config)
+    acp = backend == 'acp'
     result = {
         'schema': 'ic.agent.connection.v1',
-        'chat': {'transport': 'codex-app-server', 'tools': 'dynamic-tools',
+        'backend': backend,
+        'chat': {'transport': 'acp-stdio' if acp else 'codex-app-server',
+                 'tools': 'mcp' if acp else 'dynamic-tools',
                  'status': 'configured', 'inferenceVerified': False},
         'mcp': {'transport': 'stdio', 'status': 'unconfigured',
                 'command': None, 'args': [], 'verified': False},
         'notes': ['MCP provides project tools and resources; it does not replace the chat session protocol.',
                   'Configuration availability does not prove a connected agent or a completed model turn.'],
     }
+    if acp:
+        result['notes'].append(
+            'The ACP agent owns its sandbox and tools; the workbench relays its one-shot permission requests '
+            'and never approves them automatically.')
     profile = config.get('mcp_connection')
     if not profile:
+        if acp:
+            result['notes'].append('No MCP tool server is declared, so this agent starts without circuit tools.')
         return result
     # Only explicit executable / entry / local settings paths are described. Never
     # serialize service configuration, environment values, credentials or arbitrary args.
