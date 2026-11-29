@@ -431,10 +431,10 @@ export function mountAI(root, {contextAdapter, apiBase='/api/ai', healthPath='/a
     if(activeRevision!==null&&context?.revision!==activeRevision){root.dataset.stale='true';note.textContent='当前上下文已变化；已有 AI 答复绑定先前版本。新修改需要重新读取与审阅。';for(const [id,s] of approvalStates)if(s!=='resolved')invalidApprovals.add(id);}changed();}
   const unsubscribe=contextAdapter.subscribe(update);update(contextAdapter.getContext());
   imageComposer=mountImageComposer({form,row,input,onChange:()=>changed()});
-  function approval(a){approvalAllowed.set(a.approval_id,a.kind==='workbench'||a.kind==='codex'&&a.can_approve===true&&nativeApprovalMethods.has(a.method));if(rendered.has(a.approval_id))return;rendered.add(a.approval_id);approvalStates.set(a.approval_id,a.status||'pending');const card=make('article','ic-ai-approval');card.dataset.approvalId=a.approval_id;card.dataset.kind=a.kind;
+  function approval(a){approvalAllowed.set(a.approval_id,a.kind==='workbench'||a.kind==='agent'&&a.can_approve===true||a.kind==='codex'&&a.can_approve===true&&nativeApprovalMethods.has(a.method));if(rendered.has(a.approval_id))return;rendered.add(a.approval_id);approvalStates.set(a.approval_id,a.status||'pending');const card=make('article','ic-ai-approval');card.dataset.approvalId=a.approval_id;card.dataset.kind=a.kind;
     if(root.dataset.stale==='true')invalidApprovals.add(a.approval_id);
     const native=a.kind==='codex'&&nativeApprovalMethods.has(a.method),params=a.params||{};
-    card.append(make('strong','',a.kind==='workbench'?'待人工批准：'+a.request.operation:native?'待人工批准：'+(a.method.includes('commandExecution')?'运行命令':'修改应用文件'):'AI 审批请求：'+a.method));
+    card.append(make('strong','',a.kind==='workbench'?'待人工批准：'+a.request.operation:native?'待人工批准：'+(a.method.includes('commandExecution')?'运行命令':'修改应用文件'):a.kind==='agent'?'智能体请求批准：'+(a.tool?.title||a.method||'执行操作'):'AI 审批请求：'+a.method));
     if(native){
       if(typeof a.development_workspace==='string')card.append(make('p','','开发工作目录：'+a.development_workspace));
       const commandItem=params.itemId?currentRun?.stepMap.get('command:'+params.itemId)?.payload:null,command=params.command??(commandItem&&commandItem.id===params.itemId?commandItem.command:null),cwd=params.cwd??(commandItem&&commandItem.id===params.itemId?commandItem.cwd:null);
