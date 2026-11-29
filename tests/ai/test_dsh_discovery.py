@@ -2,6 +2,7 @@
 
 These tests never start a process and never read the machine's real PATH.
 """
+import os
 import sys
 import tempfile
 import unittest
@@ -63,9 +64,11 @@ class Tests(unittest.TestCase):
         self.assertEqual(runtime['launcher'], str(Path(launcher).resolve()))
         self.assertIn('--profile', dsh.command_line(runtime, {}))
 
-    def test_cmd_launcher_is_wrapped(self):
-        command = dsh.command_line({'path': r'C:\tools\dsh.cmd'}, {'acp_profile': 'acp', 'acp_args': ['--x']})
-        self.assertEqual(command, ['cmd', '/c', r'C:\tools\dsh.cmd', '--profile', 'acp', '--x'])
+    def test_cmd_launcher_is_wrapped_only_on_windows(self):
+        launcher = r'C:\tools\dsh.cmd'
+        command = dsh.command_line({'path': launcher}, {'acp_profile': 'acp', 'acp_args': ['--x']})
+        prefix = ['cmd', '/c'] if os.name == 'nt' else []
+        self.assertEqual(command, prefix + [launcher, '--profile', 'acp', '--x'])
 
     def test_mcp_declaration_requires_explicit_absolute_paths(self):
         self.assertEqual(dsh.mcp_servers({}), [])

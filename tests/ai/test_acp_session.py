@@ -15,8 +15,15 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2] / 'apps/codex'
 sys.path.insert(0, str(ROOT))
 (ROOT / 'scratch').mkdir(exist_ok=True)
+from icwb import ai_acp
 from icwb.ai_acp import AcpSession
 from icwb.service import Service
+
+# No DeepSeek Harness installation is required: discovery is replaced by a fake runtime and the
+# transport by FakeTransport, so the tests describe the protocol conversation only.
+FAKE_RUNTIME = {'path': '/opt/fake/dsh', 'command': None, 'env': {}}
+FAKE_DISCOVERY = {'dsh': {'executable_found': True, 'source': 'configured', 'reason': None,
+                          'launcher': '/opt/fake/dsh'}}
 
 
 def model_value(provider, model):
@@ -97,12 +104,15 @@ class Tests(unittest.TestCase):
         self.service = Service({'gateway_url': 'http://127.0.0.1:1', 'state_dir': self.tmp.name})
         self.patch = patch.object(Service, 'call', source_call)
         self.patch.start()
+        self.discovery = patch.object(ai_acp, 'discover_dsh', lambda config, **kw: (FAKE_DISCOVERY, dict(FAKE_RUNTIME)))
+        self.discovery.start()
         FakeTransport.created = []
         self.live = []
 
     def tearDown(self):
         for session in self.live:
             session.close()
+        self.discovery.stop()
         self.patch.stop()
         self.tmp.cleanup()
 
@@ -221,7 +231,11 @@ class Tests(unittest.TestCase):
         self.assertEqual(getattr(caught.exception, 'code', None), 'conflict')
 
     def test_missing_runtime_is_reported_not_spawned(self):
-        self.service.config['acp_bin'] = str(Path(self.tmp.name) / 'absent-dsh')
+        missing = {'dsh': dict(FAKE_DISCOVERY['dsh'], executable_found=False, reason='executable_not_found',
+                               launcher=None)}
+        self.discovery.stop()
+        self.discovery = patch.object(ai_acp, 'discover_dsh', lambda config, **kw: (missing, None))
+        self.discovery.start()
         session = self.session()
         report = session.doctor()
         self.assertEqual(report['status'], 'failed')
