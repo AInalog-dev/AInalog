@@ -128,9 +128,19 @@ const metadataFixture = {
   inference: {checked: false, historical_completed_turns: 0}, automatic_retry: false
 };
 const deferred = () => {let resolve; const promise = new Promise(done => {resolve = done;}); return {promise, resolve};};
-function fixtureRequest(calls, {discovery = discoveryFixture, sessions = sessionFixture, metadata = metadataFixture} = {}) {
+const agentsFixture = {schema: 'circuitgit.agent-settings.v1', configured: false, active: false, agent: {kind: 'codex', backend: 'codex'},
+  client_config: 'config/ai.local.json',
+  catalog: [
+    {kind: 'codex', label: 'Codex', backend: 'codex', supported: true, discovery: 'auto', executable: 'codex_bin'},
+    {kind: 'dsh', label: 'DeepSeek Harness', backend: 'acp', supported: true, discovery: 'auto', executable: 'acp_bin'},
+    {kind: 'acp', label: '其他 ACP agent', backend: 'acp', supported: true, discovery: 'manual', executable: 'acp_bin'},
+    {kind: 'antigravity', label: 'Antigravity', backend: null, supported: false, executable: null, discovery: 'none', reason: '本版没有 Antigravity 适配器。'}
+  ], notes: []};
+
+function fixtureRequest(calls, {discovery = discoveryFixture, sessions = sessionFixture, metadata = metadataFixture, agents = agentsFixture} = {}) {
   return async (path, options) => {
     calls.push({path, options});
+    if (path === '/agents') return structuredClone(agents);
     if (path === '/ai/discovery') return structuredClone(discovery);
     if (path === '/ai/sessions') return structuredClone(sessions);
     if (path === '/ai/connect') return structuredClone(metadata);
@@ -352,19 +362,21 @@ test('Help dialog opens with GET-only discovery, explicit metadata click and ind
     }})}});
     assert.equal(calls.length, 0);
     command.run(); await settle();
-    assert.deepEqual(calls.map(call => call.path), ['/ai/discovery', '/ai/sessions']);
+    assert.deepEqual(calls.map(call => call.path).sort(), ['/agents', '/ai/discovery', '/ai/sessions']);
     const dialog = document.body.children[0];
+    assert.match(dialog.textContent, /Antigravity/);
+    assert.match(dialog.textContent, /未支持/);
     assert.equal(dialog.open, true);
     const mcp = document.all(dialog).find(node => node.className === 'ic-agent-connections-mcp');
     assert.equal(mcp.open, false);
     assert.match(dialog.textContent, /无需保持 Codex 桌面应用打开/);
-    assert.match(dialog.textContent, /其他 agent：本版未接入/);
+    assert.match(dialog.textContent, /这里只检查 Codex；其他智能体请在上方「选择智能体」里切换。/);
     byText('连接并读取账号').fire('click'); await settle();
     assert.deepEqual(calls.at(-1).options, {method: 'POST', body: {session_id: 'default'}, timeout: 120000});
     assert.match(dialog.textContent, /账号元数据已读取 · 聊天被阻断/);
     assert.match(dialog.textContent, /需要手动批准模式/);
     assert.match(dialog.textContent, /元数据读取成功不代表真实聊天已验证/);
-    assert.match(dialog.textContent, /无需复制 MCP 配置/);
+    assert.match(dialog.textContent, /无需复制这里的配置/);
     let stopped = false, prevented = false;
     dialog.fire('keydown', {key: 'Escape', stopPropagation() {stopped = true;}, preventDefault() {prevented = true;}});
     assert.equal(dialog.open, false); assert.equal(stopped && prevented, true);
@@ -382,5 +394,26 @@ test('Help dialog opens with GET-only discovery, explicit metadata click and ind
     assert.equal(document.body.children.length, 0); assert.equal(document.head.children.length, 0);
     assert.equal(document.windowListeners.size, 0);
     assert.equal(unregister, 1);
+  } finally {controller?.destroy(); globalThis.document = previous;}
+});
+
+test('a custom ACP agent is not probed or saved until an executable is given', async () => {
+  const previous = globalThis.document, document = documentFixture(), calls = [];
+  globalThis.document = document;
+  let command, controller;
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const byText = text => document.all(document.body).find(node => node.tagName === 'button' && node.textContent === text);
+  try {
+    controller = mount({registerCommand(spec) {command = spec; return () => {};}, gateway: {request: fixtureRequest(calls)}});
+    command.run(); await settle();
+    const select = document.all(document.body).find(node => node.tagName === 'select');
+    select.value = 'acp'; select.fire('change'); await settle();
+    const before = calls.length;
+    byText('检查这个 agent').fire('click'); await settle();
+    assert.equal(calls.length, before);
+    assert.match(document.body.textContent, /其他 ACP agent 需要填写可执行文件的绝对路径。/);
+    byText('保存并切换').fire('click'); await settle();
+    assert.equal(calls.length, before);
+    assert.equal(calls.filter(call => call.options?.method === 'POST').length, 0);
   } finally {controller?.destroy(); globalThis.document = previous;}
 });
