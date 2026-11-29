@@ -51,6 +51,9 @@ class SessionRegistry:
     def _saved_session(self, sid):
         state_dir = self.service.state if sid == 'default' else self.service.state / 'sessions' / sid
         path = state_dir / 'ai-session.json'
+        if not path.exists():
+            # ACP-backed workspaces persist under their own name; a workspace uses one backend.
+            path = state_dir / 'acp-session.json'
         saved = json.loads(path.read_text()) if path.exists() else {}
         check(isinstance(saved, dict) and isinstance(saved.get('pending', []), list)
               and all(isinstance(p, dict) for p in saved.get('pending', [])), 'Invalid saved session')

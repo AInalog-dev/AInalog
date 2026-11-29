@@ -41,7 +41,7 @@ flowchart LR
   G --> V[受控 Virtuoso / Spectre 流程]
 ```
 
-MCP 提供工具、资源和交互请求，不能单独替代聊天会话协议。若要在网页内切换 agent，后续接入层适合采用 ACP：由工作台管理聊天流、取消和会话，由 agent 通过 MCP 调用 IC 工具。此次没有将网页聊天切换成 ACP，也没有安装 Claude Code 或 Cursor，不能把协议测试写成这些客户端的真实运行验证。
+MCP 提供工具、资源和交互请求，不能单独替代聊天会话协议。若要在网页内切换 agent，接入层适合采用 ACP：由工作台管理聊天流、取消和会话，由 agent 通过 MCP 调用 IC 工具。现已增加可选的 ACP 后端（`agent_backend: "acp"`，见下文「DeepSeek Harness（ACP 后端）」），默认仍是 Codex app-server；没有安装 Claude Code 或 Cursor，不能把协议测试写成这些客户端的真实运行验证。
 
 ## 可选独立包
 
@@ -83,6 +83,36 @@ Help → **AI / MCP 连接**先展示本机 Codex 检测和账号状态；下方
 ```
 
 使用插件配置时将 `config` 字段替换为 `settings`。`GET /api/ai/connection` 只返回经过筛选的非秘密路径和连接类型，不会启动 agent、探测账号或返回完整配置。网页与 agent 的现有登录方式分别保留。
+
+## DeepSeek Harness（ACP 后端）
+
+网页聊天默认仍走上面的 Codex app-server。把本地 AI client 配置里的 `agent_backend` 设为 `"acp"` 后，同一个 `/api/ai/*` 接口改由 DeepSeek Harness（DSH）的 ACP stdio 子进程提供模型与工具，网页面板事件词表不变。
+
+```json
+{
+  "agent_backend": "acp",
+  "acp_bin": null,
+  "acp_profile": "acp",
+  "acp_args": [],
+  "mcp_connection": {
+    "python": "/absolute/isolated-environment/bin/python",
+    "server": "/absolute/ic-workbench-mcp/server.py",
+    "config": "/absolute/client.json"
+  }
+}
+```
+
+- `acp_bin` 留空时按「配置 → 环境变量 `CIRCUITGIT_ACP_BIN`/`DSH_ACP_BIN`/`DSH_BIN` → 桌面安装（Windows 注册表 Uninstall 项、macOS 应用目录）→ PATH 上的 `dsh`」顺序发现，因此不必写死本机路径；显式给出的路径必须是绝对路径且存在，无效时停止而不改选其他程序。`GET /api/ai/discovery` 返回实际使用的来源与启动器，不启动进程。
+- 发现不到带 ACP 的启动器时，`/api/ai/models`、`/api/ai/turn` 报 `runtime_unavailable`，不静默退回 Codex 或另起模型。
+- `acp_profile` 是传给 DSH 的 profile（默认 `acp`），`acp_args` 追加在其后，供不同安装版本或自建启动脚本使用。
+- 每个回合先对 `POST /api/ai/turn` 提交的源码哈希与网关读取结果做一致性检查；Codex 专属的 onboarding 上下文与图片附件在 ACP 后端被明确拒绝（`unsupported_context` / `unsupported_image`），不静默丢弃。
+- 模型目录来自 `session/new` 返回的 `configOptions`，推理强度以 `session/set_config_option` 下发；`inference_verified` 仍为 `false`，因为读取目录不等于模型回合可用。
+
+ACP agent 自己拥有沙箱与工具：需要升级权限时它发 `session/request_permission`，工作台只转发两条一次性选项（allow-once / reject-once），由用户在面板里决定，绝不自动批准；拒绝后不重试，投递失败则暂停会话。`read_only` 模式自动拒绝并立即回话，`full_access` 需要先在面板中显式授权，`developer` 模式的宽松口子只对开发工作台本身开放。
+
+人工审阅电路变更仍是 `ic_request_review` 与 MCP elicitation 的两步流程；ACP 链路只负责对话与工具调用，不改变审批语义。DSH 的 MCP 客户端不发 `elicitation` 能力声明，因此从 ACP 侧调用变更工具时那些请求保持未批准，不会自动重放。
+
+相关实现：`apps/codex/icwb/acp.py`（传输）、`dsh.py`（发现与启动）、`ai_acp.py`（会话、事件、审批），测试在 `tests/ai/test_acp_session.py` 与 `tests/ai/test_dsh_discovery.py`，全部使用合成传输，不启动 agent 进程。
 
 ## 多 agent 与审批边界
 
