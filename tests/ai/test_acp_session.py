@@ -182,6 +182,20 @@ class Tests(unittest.TestCase):
         self.assertEqual(session.state, 'suspended')
         self.assertEqual(session.suspension_reason, 'turn_failed')
 
+    def test_a_suspended_session_can_be_resumed_without_replaying_the_request(self):
+        session = self.session()
+        receipt = session.turn('Hello', context(), 'turn-key-2d')
+        FakeTransport.created[0].prompt({'result': {'stopReason': 'max_tokens'}})
+        recovery = session.history()['recovery']
+        self.assertTrue(recovery['can_resume'])
+        self.assertEqual(recovery['expected_turn_id'], receipt['turn_id'])
+        resumed = session.resume(receipt['turn_id'])
+        self.assertEqual(resumed['state'], 'complete')
+        self.assertTrue(resumed['history_retained'])
+        self.assertFalse(resumed['automatic_retry'])
+        self.assertEqual(session.state, 'complete')
+        self.assertEqual([item['method'] for item in session.poll(0)['events']][-1], 'session/resumed')
+
     def test_permission_request_is_parked_for_the_human(self):
         session = self.session()
         session.turn('Hello', context(), 'turn-key-3')

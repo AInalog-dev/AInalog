@@ -708,7 +708,8 @@ class AcpSession:
             self._persist(force=True)
         self.event('session/resumed', {'completed_turn_id': expected_turn_id, 'history_retained': True,
                                        'automatic_retry': False})
-        return {'session_id': self.session_id, 'state': 'complete', 'resumed': True, 'automatic_retry': False}
+        return {'session_id': self.session_id, 'state': 'complete', 'resumed': True, 'automatic_retry': False,
+                'history_retained': True, 'completed_turn_id': expected_turn_id}
 
     @_operation()
     def permission_state(self):
