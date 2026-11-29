@@ -39,6 +39,9 @@ PACKAGE_PATH_RE = re.compile(r'path\s*=\s*"([^"]+)"')
 CLOSURE_FILE_LIMIT = 64
 CLOSURE_BYTE_LIMIT = 8 * 1024 * 1024
 CLOSURE_SUFFIXES = frozenset({'.scs', '.inc', '.spice', '.sp', '.cir', '.net'})
+# The Spectre standard package names a symbol for every native element but the capacitor, so a plain
+# `capacitor` instance would fall back to the generic pin box; bind the symbol here instead.
+SYMBOL_BY_MASTER = {'capacitor': '$CAPACITOR', 'cap': '$CAPACITOR'}
 
 
 def sha256_bytes(data):
@@ -473,6 +476,10 @@ def merge_incremental_rnl(current_netlist, reference_rnl=None, *, viewer_source_
             refs = re.findall(r'#\s*"([^"]+)"', other_line)
             if not refs or all(r in inst_set for r in refs):
                 rnl_lines.append('  ' + other_line)
+        bound = set()
+        for other_line in merged_other:
+            bound.update(re.findall(r'#\s*"([^"]+)"\s*@SET-SYMBOL', other_line))
+        master_of = {item['name']: (item.get('master') or '').lower() for item in scope['instances']}
         for inst_name in inst_names:
             qualified = f'{scope_name}:{inst_name}' if scope_name != '(top)' else inst_name
             if inst_name in merged_insts:
@@ -489,6 +496,9 @@ def merge_incremental_rnl(current_netlist, reference_rnl=None, *, viewer_source_
                 inst_coords[inst_name] = (px, py)
                 rnl_lines.append(f'  #"{inst_name}" @PLACE({_format_coord(px)}, {_format_coord(py)}) => @ORIENT("R0");')
                 added_idx += 1
+            symbol = SYMBOL_BY_MASTER.get(master_of.get(inst_name, ''))
+            if symbol and inst_name not in bound:
+                rnl_lines.append(f'  #"{inst_name}" @SET-SYMBOL {symbol};')
 
         active_ports = set()
         for pname, pinfo in merged_ports.items():
