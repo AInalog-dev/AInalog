@@ -559,10 +559,22 @@ class AcpSession:
                 self.state = 'suspended'
                 self.suspension_reason = 'model_failure'
                 status = 'failed'
+            elif stop == 'cancelled':
+                # The user stopped the turn and the agent settled back to idle, so the next
+                # message can go straight through: a cancel is not a broken session.
+                status = 'cancelled'
+                self.state = 'complete'
+                self.suspension_reason = None
+                message = None
+            elif stop == 'end_turn':
+                status = 'completed'
+                self.state = 'complete'
+                self.suspension_reason = None
+                message = None
             else:
-                status = 'completed' if stop == 'end_turn' else 'suspended'
-                self.state = 'complete' if stop == 'end_turn' else 'suspended'
-                self.suspension_reason = None if stop == 'end_turn' else ('cancelled' if stop == 'cancelled' else 'turn_failed')
+                status = 'suspended'
+                self.state = 'suspended'
+                self.suspension_reason = 'turn_failed'
                 message = None
             if self.request_clock is not None:
                 self.timings['request_elapsed_ms'] = round((time.monotonic() - self.request_clock) * 1000)
@@ -642,7 +654,7 @@ class AcpSession:
                                   'active_request_key': self.request_key, 'active_turn_id': self.turn_id,
                                   'thread_id': self.acp_session_id,
                                   'full_access_authorized': bool(self.full_access_authorized),
-                                  'recovery': self._recovery(),
+                                  'recovery': self._recovery(active_allowance=1),
                                   'pending': [{'approval_id': key, **value} for key, value in self.pending.items()
                                               if value['status'] != 'resolved']})
 
@@ -653,7 +665,7 @@ class AcpSession:
             check(after >= 0, 'Invalid event cursor')
             gap = bool(self.events and after < self.events[0]['sequence'] - 1)
             return {'events': [row for row in self.events if row['sequence'] > after], 'cursor': self.counter,
-                    'state': self.state, 'gap': gap, 'recovery': self._recovery(),
+                    'state': self.state, 'gap': gap, 'recovery': self._recovery(active_allowance=1),
                     'pending': [{'approval_id': key, **value} for key, value in self.pending.items()
                                 if value['status'] != 'resolved']}
 
@@ -667,16 +679,16 @@ class AcpSession:
             return {'can_resume': False, 'reason': 'unresolved_approval', 'expected_turn_id': None}
         if self.metadata_busy or self.active_calls > active_allowance:
             return {'can_resume': False, 'reason': 'session_busy', 'expected_turn_id': None}
-        if self.transport is None or self.transport.closed:
-            return {'can_resume': False, 'reason': 'transport_disconnected', 'expected_turn_id': None}
         receipt = self.turns.get(self.request_key)
         if not isinstance(receipt, dict):
             return {'can_resume': False, 'reason': 'unknown_outcome', 'expected_turn_id': None}
-        if self.suspension_reason not in ('model_failure', 'turn_failed'):
+        if self.suspension_reason not in ('model_failure', 'turn_failed', 'cancelled', 'user_interrupt'):
             return {'can_resume': False, 'reason': self.suspension_reason or 'unknown_outcome', 'expected_turn_id': None}
-        if receipt.get('terminal_status') != 'failed':
+        terminal = receipt.get('terminal_status')
+        if terminal not in ('failed', 'cancelled', 'suspended'):
             return {'can_resume': False, 'reason': 'unknown_outcome', 'expected_turn_id': None}
-        return {'can_resume': True, 'reason': 'model_failure', 'expected_turn_id': receipt.get('turn_id')}
+        return {'can_resume': True, 'reason': 'model_failure' if terminal == 'failed' else 'interrupted',
+                'expected_turn_id': receipt.get('turn_id')}
 
     @_operation()
     def resume(self, expected_turn_id):

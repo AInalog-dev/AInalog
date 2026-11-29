@@ -164,12 +164,23 @@ class Tests(unittest.TestCase):
         session.turn('Hello', context(), 'turn-key-heartbeat')
         self.assertLess(time.monotonic() - session.last_seen, 5)
 
-    def test_prompt_that_does_not_end_cleanly_suspends_the_session(self):
+    def test_a_stopped_turn_keeps_the_session_usable(self):
         session = self.session()
         session.turn('Hello', context(), 'turn-key-2')
         FakeTransport.created[0].prompt({'result': {'stopReason': 'cancelled'}})
+        self.assertEqual(session.state, 'complete')
+        self.assertIsNone(session.suspension_reason)
+        completed = [item for item in session.poll(0)['events'] if item['method'] == 'turn/completed'][0]
+        self.assertEqual(completed['params']['turn']['status'], 'cancelled')
+        receipt = session.turn('And the time constant?', context(), 'turn-key-2b')
+        self.assertEqual(receipt['state'], 'running')
+
+    def test_a_turn_that_does_not_end_cleanly_suspends_the_session(self):
+        session = self.session()
+        session.turn('Hello', context(), 'turn-key-2c')
+        FakeTransport.created[0].prompt({'result': {'stopReason': 'max_tokens'}})
         self.assertEqual(session.state, 'suspended')
-        self.assertEqual(session.suspension_reason, 'cancelled')
+        self.assertEqual(session.suspension_reason, 'turn_failed')
 
     def test_permission_request_is_parked_for_the_human(self):
         session = self.session()
