@@ -78,3 +78,20 @@
   .ic-agent-connections-toolbar label { width: 100%; }
   .ic-local-codex-toolbar label { flex-basis: 100%; }
 }
+.ic-agent-settings { display: grid; gap: 8px; margin: 0 0 14px; padding: 0 0 12px; border-bottom: 1px solid #e2e5ea; }
+.ic-agent-settings-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ic-agent-settings h3 { margin: 0; font-size: 13px; }
+.ic-agent-settings-field { display: grid; gap: 4px; }
+.ic-agent-settings-field[hidden], .ic-agent-settings-mcp[hidden], .ic-agent-codex[hidden] { display: none; }
+.ic-agent-settings-field > span { font-weight: 600; }
+.ic-agent-settings-field small { color: #5d6673; font-size: 12px; }
+.ic-agent-settings input, .ic-agent-settings select { width: 100%; min-width: 0; padding: 6px 8px; border: 1px solid #b8bfcb; border-radius: 5px; background: #fff; color: inherit; font: inherit; }
+.ic-agent-settings input:disabled, .ic-agent-settings select:disabled { background: #f1f2f5; color: #737b87; }
+.ic-agent-settings-mcp { border: 1px solid #e2e5ea; border-radius: 6px; padding: 8px 10px; }
+.ic-agent-settings-mcp summary { cursor: pointer; font-weight: 600; }
+.ic-agent-settings-mcp > label, .ic-agent-settings-mcp > p { margin-top: 8px; }
+.ic-agent-settings-notice { color: #865015; }
+.ic-agent-settings-notice:empty { display: none; }
+.ic-agent-settings-result { display: grid; gap: 4px; }
+.ic-agent-settings-ok { color: #1d6b3f; font-weight: 600; }
+.ic-agent-settings-bad { color: #8d2b2b; font-weight: 600; }

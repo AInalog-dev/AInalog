@@ -140,9 +140,10 @@ def onboarding_entry_origin(headers):
 
 
 class Application:
-    def __init__(self,cfg,web_root):
+    def __init__(self,cfg,web_root,config_path=None):
         self.spiceowl_reads=SpiceReadAdapter(cfg.get('spiceowl_readonly'))
         self.cfg=cfg;self.web=Path(web_root).resolve();runtime=Path(cfg['runtime_root']).resolve();runtime.mkdir(parents=True,exist_ok=True)
+        self.config_path=Path(config_path).resolve() if config_path else None
         keyfile=runtime/'signing.key'
         if not keyfile.exists():keyfile.write_bytes(secrets.token_bytes(32));os.chmod(keyfile,0o600)
         if cfg.get('onboarding_only'):
@@ -179,16 +180,48 @@ class Application:
         self.simulation=SimulationRuntime(self)
         from onboarding_runtime import OnboardingRuntime
         self.onboarding=OnboardingRuntime(self)
-        if cfg.get('ai_client_config'):
-            import sys
-            sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'ai'))
-            from icwb.host import AiRoutes
-            from icwb.service import Service,load_config
-            client_config=load_config(cfg['ai_client_config'])
-            client_config={**client_config,'spiceowl_readonly':{'enabled':self.spiceowl_reads.enabled}}
-            if self.onboarding.enabled:
-                client_config={**client_config,'onboarding_review_authority_key_file':str(self.onboarding.review_authority_key_file)}
-            self.ai=AiRoutes(Service(client_config))
+        self.mount_ai()
+    def mount_ai(self):
+        """Build the AI routes from the configured client file; None means no agent is configured."""
+        self.ai=None
+        if not self.cfg.get('ai_client_config'):return
+        import sys
+        entry=str(Path(__file__).resolve().parents[1]/'ai')
+        if entry not in sys.path:sys.path.insert(0,entry)
+        from icwb.host import AiRoutes
+        from icwb.service import Service,load_config
+        client_config=load_config(self.cfg['ai_client_config'])
+        client_config={**client_config,'spiceowl_readonly':{'enabled':self.spiceowl_reads.enabled}}
+        if self.onboarding.enabled:
+            client_config={**client_config,'onboarding_review_authority_key_file':str(self.onboarding.review_authority_key_file)}
+        self.ai=AiRoutes(Service(client_config))
+    def reload_ai(self):
+        """Switch agents without restarting: a configuration that cannot start keeps the previous routes live."""
+        previous=self.ai
+        try:
+            self.mount_ai()
+        except Exception:
+            self.ai=previous
+            raise
+        if previous is not None and previous is not self.ai:
+            try:previous.close()
+            except Exception:pass
+        return self.ai
+    def agent_settings(self):
+        import agent_settings as settings
+        if self.config_path is None:raise ValueError('the gateway was started without a configuration file')
+        return settings.read(self.config_path,self.cfg)
+    def save_agent_settings(self,body,gateway_url):
+        import agent_settings as settings
+        if self.config_path is None:raise ValueError('the gateway was started without a configuration file')
+        path=settings.write(self.config_path,self.cfg,body,gateway_url)
+        self.cfg['ai_client_config']=str(path)
+        self.reload_ai()
+        return {**settings.read(self.config_path,self.cfg),'written':str(path)}
+    def probe_agent(self,body):
+        import agent_settings as settings
+        if self.config_path is None:raise ValueError('the gateway was started without a configuration file')
+        return settings.probe(body,self.config_path,self.cfg)
     def publication_view(self,r):
         p=r.get('publication')
         return {**p,'status':'published','verification_status':'complete'} if p and p.get('status')=='complete' else p
@@ -304,6 +337,8 @@ class Handler(BaseHTTPRequestHandler):
                     after=max(int(get('after') or 0),int(self.headers.get('Last-Event-ID','0')))
                     return self.app.ai.stream(self,after,qs.get('session_id',['default'])[0])
                 return self.response(self.app.ai.get(path,qs))
+            if path=='/api/agents':
+                return self.response(self.app.agent_settings())
             if path=='/api/health':
                 cfg=getattr(self.app,'cfg',{})
                 onboarding=getattr(self.app,'onboarding',None)
@@ -394,11 +429,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self.response(data)
             if path in ('/api/schematic/live-manifest','/api/schematic/live-file'):
                 required=['project_id','path','source_sha256']
-                if set(qs)!=set(required) or any(len(qs[k])!=1 or not get(k) for k in required):raise ValueError('exact pinned live schematic query parameters required')
+                optional={'file'} if path.endswith('/live-file') else set()
+                if not (set(required)<=set(qs)<=set(required)|optional) or any(len(qs[k])!=1 or not get(k) for k in required):
+                    raise ValueError('exact pinned live schematic query parameters required')
                 origin='http://127.0.0.1:'+str(self.server.server_port)
                 bundle=rnl_sync.live_schematic_for_workspace(self.app.workspace,self.app.geometry,get('project_id'),get('path'),origin,expected_sha256=get('source_sha256'))
                 if path.endswith('/live-manifest'):
                     return self.send(200,bundle['manifest_bytes'],'application/json')
+                wanted=get('file')
+                if wanted:
+                    item=next((f for f in bundle['closure'] if f['source']==wanted or f['path']==wanted),None)
+                    if item is None:raise FileNotFoundError('include is not part of this live schematic closure')
+                    return self.send(200,item['text'].encode('utf-8'),'text/plain; charset=utf-8')
                 return self.send(200,bundle['rnl_bytes'],'text/plain; charset=utf-8')
             if path in ['/api/geometry/file','/api/geometry/viewer-manifest']:
                 required=['project_id','bundle_commit','manifest_sha256','path' if path.endswith('/file') else 'entry']
@@ -449,6 +491,10 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith('/api/ai/'):
                 if self.app.ai is None:raise FileNotFoundError('AI adapter is not configured')
                 return self.response(self.app.ai.post(path,b))
+            if path=='/api/agents':
+                return self.response(self.app.save_agent_settings(b,'http://'+(self.headers.get('Host') or '127.0.0.1:'+str(self.server.server_port))))
+            if path=='/api/agents/probe':
+                return self.response(self.app.probe_agent(b))
             if path=='/api/sync':return self.response(self.app.workspace.sync())
             if path=='/api/version-control/restore-preview':
                 if set(b)!={'project_id','commit','base_commit'}:raise ValueError('exact restore preview identity required')
@@ -533,7 +579,7 @@ def main():
     p=argparse.ArgumentParser();p.add_argument('--config',required=True,type=Path);p.add_argument('--web-root',required=True,type=Path);p.add_argument('--host',default='127.0.0.1');p.add_argument('--port',type=int,default=8766);a=p.parse_args()
     if a.host!='127.0.0.1':p.error('only 127.0.0.1 is supported; public bind is forbidden')
     cfg=default_onboarding_configuration(json.loads(a.config.read_text()))
-    app=Application(cfg,a.web_root);server=Server((a.host,a.port),Handler);server.app=app;atomic(Path(app.cfg['runtime_root'])/'gateway-process.json',{'pid':os.getpid(),'port':server.server_port,'host':a.host});print(json.dumps({'url':f'http://127.0.0.1:{server.server_port}','api':'v1','mode':'live','pid':os.getpid()}),flush=True)
+    app=Application(cfg,a.web_root,a.config);server=Server((a.host,a.port),Handler);server.app=app;atomic(Path(app.cfg['runtime_root'])/'gateway-process.json',{'pid':os.getpid(),'port':server.server_port,'host':a.host});print(json.dumps({'url':f'http://127.0.0.1:{server.server_port}','api':'v1','mode':'live','pid':os.getpid()}),flush=True)
     from platform_compat import install_sigterm_handler
     def stop_server(signum, frame):
         raise KeyboardInterrupt

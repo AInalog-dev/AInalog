@@ -54,7 +54,11 @@ MCP 提供工具、资源和交互请求，不能单独替代聊天会话协议�
 
 agent 会自动启动这个 stdio 子进程，日常使用不需要先在 Terminal 运行 Python。不能给 stdio 填网页 URL；本版尚未开放 MCP HTTP 端口。SDK 的通用跨平台能力不代表已有 POSIX 工程执行器已验证支持 Windows。
 
-Help → **AI / MCP 连接**先展示本机 Codex 检测和账号状态；下方独立折叠区生成通用 JSON 或 Codex TOML。网页聊天不要求复制 MCP 配置。生成配置不等于连接成功；未配置时禁用复制。对话框不修改任何 agent 的全局配置。
+Help → **AI / MCP 连接** 的顶部是 **选择智能体**：在本机切换网页聊天使用的 agent，并立即生效（不必重启网关）。可选 Codex（app-server）、DeepSeek Harness（ACP）和"其他 ACP agent（自定义命令）"；Antigravity 在列表中标记为未支持，因为本版既没有它的适配器，也没有确认的 ACP 入口。切换只写 `config/` 下的本地文件（默认 `config/ai.local.json`，由 `ai_client_config` 指向，已被 `.gitignore` 忽略），不修改任何 agent 的全局配置，也不上传凭据。
+
+每个选项都可以先点 **检查这个 agent**：工作台只做一次握手（ACP 发 `initialize` + `session/new`，Codex 只查程序是否存在并读 `--version`），把 agent 名称、版本、程序路径和可选模型/推理强度列出来。握手成功不代表模型一定会回答；界面会明确写出"没有发送模型消息"。**保存并切换** 会写入客户端配置，随后网关热加载新的 agent 路由；已打开的对话会被关闭，验证失败则保留原来的 agent，不会静默回退。
+
+下方 **本机 Codex** 折叠区仍只检查 Codex 的安装与账号状态；使用其他 agent 时不需要复制 MCP 配置片段——网页聊天会使用上方选定的 agent。
 
 ## 本机 Codex 发现与账号检查
 
@@ -113,6 +117,8 @@ ACP agent 自己拥有沙箱与工具：需要升级权限时它发 `session/req
 人工审阅电路变更仍是 `ic_request_review` 与 MCP elicitation 的两步流程；ACP 链路只负责对话与工具调用，不改变审批语义。DSH 的 MCP 客户端不发 `elicitation` 能力声明，因此从 ACP 侧调用变更工具时那些请求保持未批准，不会自动重放。
 
 相关实现：`apps/codex/icwb/acp.py`（传输）、`dsh.py`（发现与启动）、`ai_acp.py`（会话、事件、审批），测试在 `tests/ai/test_acp_session.py` 与 `tests/ai/test_dsh_discovery.py`，全部使用合成传输，不启动 agent 进程。
+
+界面侧的 agent 选择由 `GET /api/agents`（读取当前选择与可选列表）、`POST /api/agents`（保存并热切换）和 `POST /api/agents/probe`（只握手）提供，实现在 `tools/workbench/agent_settings.py`，接口需要与其他写操作相同的 `X-Workbench-Token` 与 `Origin` 校验。配置写入 `config/ai.local.json`，`config/workbench.local.json` 只增加一个 `ai_client_config` 指针；两者都在版本库外。
 
 ## 多 agent 与审批边界
 

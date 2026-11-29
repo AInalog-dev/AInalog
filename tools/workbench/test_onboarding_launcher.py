@@ -21,7 +21,7 @@ class DefaultOnboardingTests(unittest.TestCase):
             config.write_text(json.dumps(original))
             listener=Mock(server_port=8766);listener.serve_forever.side_effect=KeyboardInterrupt()
             created=[]
-            def application(cfg,web):
+            def application(cfg,web,config_path=None):
                 app=Mock(cfg=cfg,ai=None);created.append(app);return app
             with (patch.object(sys,'argv',['server','--config',str(config),'--web-root',str(root/'web')]),
                   patch.object(server,'Application',side_effect=application),

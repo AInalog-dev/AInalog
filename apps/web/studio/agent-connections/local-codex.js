@@ -20,7 +20,7 @@ export function mountLocalCodex(root, {request} = {}) {
   const actionHint = make('p', '将按所选网页会话检查账号；可能启动 app-server，不发送模型消息。无需保持 Codex 桌面应用打开。', 'ic-agent-connections-hint');
   const notice = make('p', '', 'ic-local-codex-notice'); notice.setAttribute('role', 'status');
   const result = make('div', '', 'ic-local-codex-result');
-  const other = make('p', '其他 agent：本版未接入；安装、登录及订阅状态未知。', 'ic-agent-connections-hint');
+  const other = make('p', '这里只检查 Codex；其他智能体请在上方「选择智能体」里切换。', 'ic-agent-connections-hint');
   root.append(header, discovery, location, desktop, toolbar, actionHint, notice, result, other);
   const controller = createDiscoveryController({request, onChange: render});
   function render(state) {
