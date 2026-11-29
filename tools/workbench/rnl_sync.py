@@ -11,13 +11,14 @@ Python 3.9+, standard library only.
 import hashlib
 import json
 import re
-from pathlib import PurePosixPath
-from urllib.parse import urlencode
+from pathlib import Path, PurePosixPath
+from urllib.parse import quote, urlencode
 
 RNL_HEADER_RE = re.compile(r'(?m)^[ \t]*//[ \t]*@RNL\s*\(\s*type\s*=\s*"header"\s*\)')
 RNL_BLOCK_RE = re.compile(
     r'(?m)(^[ \t]*//[ \t]*@RNL\b(?![ \t]*\([ \t]*type[ \t]*=[ \t]*"header")[^\n]*\{[ \t]*\n(?:^[ \t]*//[^\n]*\n)*?^[ \t]*//[ \t]*\}[ \t]*(?:\n|\Z))'
 )
+RNL_OPEN_RE = re.compile(r'^[ \t]*//[ \t]*@RNL\b[^\n{}]*\{[ \t]*$')
 INST_PLACE_RE = re.compile(r'^\s*#\s*"([^"]+)"\s*@PLACE\(([^)]*)\)(.*)$')
 PORT_PLACE_RE = re.compile(r'^\s*%([A-Za-z0-9_.-]+)\s*=\s*(?:\$IO_PORT\s+@ATTACH\s+&\s*"[^"]+"\s*=>\s*)?@PLACE\(([^)]*)\)(.*)$')
 WIRE_RE = re.compile(r'^\s*&\s*"([^"]+)"\s*@WIRE\b(.*)$')
@@ -32,8 +33,213 @@ SKIP_HEADS = frozenset({
 })
 
 
+INCLUDE_RE = re.compile(r'(?im)^[ \t]*(?:include|\.include|\.inc)[ \t]+(?:"([^"\r\n]+)"|([^\s"\r\n]+))')
+PACKAGE_RE = re.compile(r'@USE-PACKAGE\s*\(([^)]*)\)')
+PACKAGE_PATH_RE = re.compile(r'path\s*=\s*"([^"]+)"')
+CLOSURE_FILE_LIMIT = 64
+CLOSURE_BYTE_LIMIT = 8 * 1024 * 1024
+CLOSURE_SUFFIXES = frozenset({'.scs', '.inc', '.spice', '.sp', '.cir', '.net'})
+
+
 def sha256_bytes(data):
     return hashlib.sha256(data if isinstance(data, bytes) else data.encode('utf-8')).hexdigest()
+
+
+def include_targets(text):
+    """Local include targets in source order; network, PDK and environment paths are skipped."""
+    for match in INCLUDE_RE.finditer(text):
+        raw = (match.group(1) or match.group(2) or '').strip()
+        if not raw or raw.startswith(('/', '~', '$')) or ':' in raw:
+            continue
+        parts = PurePosixPath(raw.replace('\\', '/')).parts
+        if not parts or any(part in ('', '.', '..') for part in parts):
+            continue
+        yield '/'.join(parts)
+
+
+def resolve_include(root, base, target, library=None):
+    """Repo-relative path for one include target: beside the includer first, then a library copy."""
+    candidates = [target]
+    if str(base) not in ('', '.'):
+        candidates.insert(0, (base / target).as_posix())
+    for candidate in candidates:
+        if (root / candidate).is_file():
+            return candidate
+    stem = PurePosixPath(target).stem
+    library_root = root / 'lib'
+    if not stem or stem in ('.', '..') or not library_root.is_dir():
+        return None
+    patterns = (f'{stem}/schematic/**/{stem}.*', f'_shared/native/*/{stem}.*', f'_shared/**/{stem}.*')
+    for pattern in patterns:
+        found = sorted({path.relative_to(root).as_posix() for path in library_root.glob('*/' + pattern)
+                        if path.is_file() and path.suffix.lower() in CLOSURE_SUFFIXES})
+        if not found:
+            continue
+        if library:
+            same = [item for item in found if item.split('/')[1:2] == [library]]
+            if same:
+                return same[0]
+        return found[0]
+    return None
+
+
+def package_targets(text):
+    """RNL package files a header asks the viewer to load, in source order."""
+    for match in PACKAGE_RE.finditer(text):
+        path = PACKAGE_PATH_RE.search(match.group(1))
+        name = path.group(1).strip() if path else ''
+        if not name or name.startswith(('/', '~', '$')) or '..' in PurePosixPath(name).parts:
+            continue
+        yield name
+
+
+def resolve_package(root, name):
+    """Repo-relative path for one RNL package file, preferring the shared content-addressed copies."""
+    library_root = root / 'lib'
+    if not library_root.is_dir():
+        return None
+    found = sorted({path.relative_to(root).as_posix()
+                    for pattern in (f'_shared/rnl/*/{name}', f'*/_shared/rnl/*/{name}')
+                    for path in library_root.glob(pattern) if path.is_file()})
+    return found[0] if found else None
+
+
+def normalize_rnl_records(text):
+    """Terminates record lines the Virtuoso RNL exporter leaves without a semicolon.
+
+    Without the terminator the next record is read as part of the same segment, which the viewer
+    rejects with "at most one keyword in a segment" and then cannot draw the sheet.
+    """
+    out, inside = [], False
+    for line in text.split('\n'):
+        bare = line.strip()
+        if bare.startswith('//') and '@RNL' in bare and bare.endswith('{'):
+            inside = True
+        elif inside and re.fullmatch(r'//[ \t]*}', bare):
+            inside = False
+        if inside:
+            match = re.match(r'^([ \t]*//[ \t]+)(\S.*?)[ \t]*$', line)
+            body = match.group(2) if match else ''
+            if body and body[0] in '(@#%&' and not body.endswith((';', '{', '}')):
+                line = f'{match.group(1)}{body};'
+        out.append(line)
+    return '\n'.join(out)
+
+
+BUNDLE_RE = re.compile(r'%[\w.-]+\s*=\s*\{([^}]*)\}\s*@BUNDLE\s*;')
+BUNDLE_MEMBER_RE = re.compile(r'#"[^"]+"')
+BUNDLE_RECORD_RE = re.compile(r'^([ \t]*//[ \t]+)(%[\w.-]+)(.*)$')
+
+
+def sanitize_bundle_members(text):
+    """Turns a Virtuoso device bundle into the individual devices it groups.
+
+    The export emits both a bundle record and one placement per member, and the viewer rejects that
+    combination ("is in a bundle and is not drawn on its own", rule 11.8) and then fails the whole
+    sheet. Unpacking keeps the per-member placements and wires the export already wrote, and gives
+    every member the symbol the bundle declared.
+    """
+    bundles = {}
+    for line in text.split('\n'):
+        match = BUNDLE_RECORD_RE.match(line)
+        if not match:
+            continue
+        name, rest = match.group(2), match.group(3)
+        entry = bundles.setdefault(name, {'members': [], 'symbol': None})
+        if '@BUNDLE' in rest and '=' in rest:
+            entry['members'] = BUNDLE_MEMBER_RE.findall(rest)
+        elif '@SET-SYMBOL' in rest:
+            entry['symbol'] = rest.strip().rstrip(';')
+    bundles = {name: entry for name, entry in bundles.items() if entry['members']}
+    if not bundles:
+        return text
+
+    def mentions(line, names):
+        return any(re.search(rf'(?<![\w.-]){re.escape(name)}(?![\w.-])', line) for name in names)
+
+    # Records that only exist to describe the bundle go away, together with whatever they defined.
+    dropped = set(bundles)
+    for line in text.split('\n'):
+        match = re.match(r'^[ \t]*//[ \t]+(%[\w.-]+)\s*=', line)
+        if match and mentions(line, bundles):
+            dropped.add(match.group(1))
+
+    out = []
+    for line in text.split('\n'):
+        match = BUNDLE_RECORD_RE.match(line)
+        if match and match.group(2) in bundles:
+            entry = bundles[match.group(2)]
+            prefix = match.group(1)
+            for member in entry['members']:
+                out.append(f'{prefix}{member} {entry["symbol"]};' if entry['symbol'] else f'{prefix}{member};')
+            continue
+        if mentions(line, dropped):
+            continue
+        out.append(line)
+    return '\n'.join(out)
+
+
+def strip_rnl_annotations(text):
+    """Drop RNL records so an included netlist parses as plain Spectre/SPICE.
+
+    Included cells carry their own placement blocks; the live viewer only needs their electrical
+    lines, because placements for every level come from the merged block. Package declarations go
+    too: the include's own package files may not be part of the closure, and a missing package
+    fails the whole parse.
+    """
+    return strip_rnl_blocks(RNL_HEADER_RE.sub('', text), keep_packages=False)
+
+
+def include_closure(root, source_path, source_text, *, file_limit=CLOSURE_FILE_LIMIT, byte_limit=CLOSURE_BYTE_LIMIT):
+    """Sources reachable from one netlist through local includes, as served siblings.
+
+    The live bundle ships exactly one RNL entry, so a testbench that includes library cells has
+    nothing to resolve those includes against. Serving the closure beside the entry keeps the
+    include text untouched and lets the viewer read the symbol definitions it is given.
+    """
+    root = Path(root)
+    files, seen, served, total, queue = [], {source_path}, set(), 0, [(source_path, source_text)]
+    for name in package_targets(source_text):
+        resolved = resolve_package(root, name)
+        if resolved is None or resolved in seen:
+            continue
+        seen.add(resolved)
+        try:
+            data = (root / resolved).read_bytes()
+        except OSError:
+            continue
+        if total + len(data) > byte_limit:
+            break
+        total += len(data)
+        served.add(name)
+        files.append({'path': name, 'source': resolved, 'sha256': sha256_bytes(data), 'bytes': len(data),
+                      'text': data.decode('utf-8', errors='replace')})
+    while queue and len(files) < file_limit:
+        current, text = queue.pop(0)
+        base = PurePosixPath(current).parent
+        library = current.split('/')[1] if current.startswith('lib/') else None
+        for target in include_targets(text):
+            resolved = resolve_include(root, base, target, library)
+            if resolved is None or resolved in seen:
+                continue
+            seen.add(resolved)
+            path = root / resolved
+            try:
+                if path.stat().st_size > byte_limit:
+                    continue
+                data = path.read_bytes()
+            except OSError:
+                continue
+            if total + len(data) > byte_limit:
+                return files
+            plain = strip_rnl_annotations(data.decode('utf-8', errors='replace')).encode('utf-8')
+            total += len(plain)
+            name = target if target not in served else resolved
+            served.add(name)
+            files.append({'path': name, 'source': resolved, 'sha256': sha256_bytes(plain), 'bytes': len(plain),
+                          'text': plain.decode('utf-8', errors='replace')})
+            queue.append((resolved, plain.decode('utf-8', errors='replace')))
+    return files
 
 
 def object_hash(value):
@@ -111,6 +317,7 @@ def extract_rnl_layout(text):
     scope_name = '(top)'
     by_scope = {}
     in_rnl = False
+    depth = 0
     for line in lines:
         stripped = line.strip()
         sub = SUBCKT_RE.match(stripped)
@@ -126,11 +333,13 @@ def extract_rnl_layout(text):
                 if 'type="header"' in body.replace(' ', ''):
                     continue
                 in_rnl = True
+                depth = 1
                 by_scope.setdefault(scope_name, {'instances': {}, 'ports': {}, 'wires': [], 'other': []})
                 continue
             if in_rnl:
-                if body.startswith('}'):
-                    in_rnl = False
+                depth += _brace_delta(stripped)
+                if depth <= 0:
+                    in_rnl, depth = False, 0
                     continue
                 bucket = by_scope.setdefault(scope_name, {'instances': {}, 'ports': {}, 'wires': [], 'other': []})
                 im = INST_PLACE_RE.match(body)
@@ -156,9 +365,61 @@ def extract_rnl_layout(text):
     return by_scope
 
 
-def strip_rnl_blocks(text):
-    """Remove existing // @RNL(...) blocks while keeping electrical netlist lines intact."""
-    return RNL_BLOCK_RE.sub('', text)
+def rnl_block_ranges(text):
+    """Line ranges of // @RNL(...) { ... } blocks, matched on brace depth."""
+    lines = text.splitlines(keepends=True)
+    ranges = []
+    index = 0
+    while index < len(lines):
+        if RNL_OPEN_RE.match(lines[index].rstrip('\r\n')):
+            depth = 0
+            close = index
+            while close < len(lines):
+                depth += _brace_delta(lines[close])
+                if close > index and depth <= 0:
+                    break
+                close += 1
+            ranges.append((index, min(close, len(lines) - 1)))
+            index = close + 1
+        else:
+            index += 1
+    return ranges
+
+
+def _brace_delta(line):
+    body = line
+    stripped = body.lstrip()
+    if stripped.startswith('//'):
+        body = stripped[2:]
+    depth, quote = 0, None
+    for char in body:
+        if quote:
+            quote = None if char == quote else quote
+        elif char in '"\'':
+            quote = char
+        elif char == '{':
+            depth += 1
+        elif char == '}':
+            depth -= 1
+    return depth
+
+
+def strip_rnl_blocks(text, *, keep_packages=True):
+    """Remove existing // @RNL(...) blocks while keeping electrical netlist lines intact.
+
+    Blocks nest: a symbol definition inside one opens its own braces, so the extent is found by
+    counting braces instead of trusting the first closing line.
+
+    Package declarations live in a block of their own; dropping them would hide every symbol the
+    netlist imports, so those blocks stay unless the caller asks for them to go as well.
+    """
+    lines = text.splitlines(keepends=True)
+    for start, end in reversed(rnl_block_ranges(text)):
+        block = ''.join(lines[start:end + 1])
+        if keep_packages and '@USE-PACKAGE' in block:
+            continue
+        del lines[start:end + 1]
+    return ''.join(lines)
 
 
 def _format_coord(val):
@@ -354,11 +615,16 @@ def _default_level_and_entry(project_id, path, parsed):
     return entry_id, viewer_file, level
 
 
-def build_live_schematic_bundle(project_id, path, current_text, source_sha256, origin, *, reference_rnl=None, source_commit=None):
+def build_live_schematic_bundle(project_id, path, current_text, source_sha256, origin, *, reference_rnl=None, source_commit=None,
+                                closure_files=()):
     """Build a deterministic live RNL Viewer manifest, file bytes, and payload."""
     entry_id_pre, viewer_file, _ = _default_level_and_entry(project_id, path, parse_netlist_structure(current_text))
     merged = merge_incremental_rnl(current_text, reference_rnl, viewer_source_path=viewer_file, source_path=path)
     entry_id, viewer_file, level = _default_level_and_entry(project_id, path, merged['parsed'])
+    normalized = sanitize_bundle_members(normalize_rnl_records(merged['rnl_text']))
+    if normalized != merged['rnl_text']:
+        merged['rnl_text'] = normalized
+        merged['rnl_sha256'] = sha256_bytes(normalized)
     rnl_bytes = merged['rnl_text'].encode('utf-8')
     bundle_sha = merged['rnl_sha256']
 
@@ -366,6 +632,10 @@ def build_live_schematic_bundle(project_id, path, current_text, source_sha256, o
     manifest_query = urlencode({'project_id': project_id, 'path': path, 'source_sha256': source_sha256})
     file_url = f'{origin}/api/schematic/live-file?{file_query}'
     manifest_url = f'{origin}/api/schematic/live-manifest?{manifest_query}'
+    closure = [dict(item) for item in closure_files]
+
+    def closure_url(item):
+        return f'{file_url}&file={quote(item["source"], safe="/")}'
 
     viewer_manifest = {
         'format': 1,
@@ -373,7 +643,10 @@ def build_live_schematic_bundle(project_id, path, current_text, source_sha256, o
         'entry': viewer_file,
         'level': level,
         'settings': {'autoInclude': False},
-        'files': [{'path': viewer_file, 'url': file_url, 'sha256': bundle_sha, 'size': len(rnl_bytes)}],
+        'files': [{'path': viewer_file, 'url': file_url, 'sha256': bundle_sha, 'size': len(rnl_bytes)}] + [
+            {'path': item['path'], 'url': closure_url(item), 'sha256': item['sha256'], 'size': item['bytes']}
+            for item in closure
+        ],
     }
     manifest_bytes = (json.dumps(viewer_manifest, sort_keys=True, indent=2) + '\n').encode('utf-8')
     # Origin-independent identity so /api/schematic/live and waveform-map match on any loopback port.
@@ -384,6 +657,7 @@ def build_live_schematic_bundle(project_id, path, current_text, source_sha256, o
         'level': level,
         'source_sha256': source_sha256,
         'bundle_sha256': bundle_sha,
+        'closure': [{'path': item['path'], 'sha256': item['sha256']} for item in closure],
     })
 
     cell = {
@@ -427,7 +701,10 @@ def build_live_schematic_bundle(project_id, path, current_text, source_sha256, o
         'cells': [cell],
         'entrypoint': viewer_file,
         'viewer_manifest_url': manifest_url,
-        'files': [{'path': viewer_file, 'url': file_url, 'sha256': bundle_sha, 'bytes': len(rnl_bytes), 'kind': 'rnl'}],
+        'files': [{'path': viewer_file, 'url': file_url, 'sha256': bundle_sha, 'bytes': len(rnl_bytes), 'kind': 'rnl'}] + [
+            {'path': item['path'], 'url': closure_url(item), 'sha256': item['sha256'], 'bytes': item['bytes'], 'kind': 'source'}
+            for item in closure
+        ],
         'mapping': source_map,
         'source_mapping_enabled': True,
         'losses': [],
@@ -442,6 +719,7 @@ def build_live_schematic_bundle(project_id, path, current_text, source_sha256, o
         'rnl_bytes': rnl_bytes,
         'manifest_bytes': manifest_bytes,
         'merged': merged,
+        'closure': closure,
         'payload': {
             'source_path': path,
             'source_hash': source_sha256,
@@ -626,6 +904,7 @@ def live_schematic_for_workspace(workspace, geometry, project_id, path, origin, 
             raise FileNotFoundError('requested live schematic hash no longer matches current source')
     commit = current.get('base_commit')
     reference_rnl = _find_native_rnl_reference(geometry, project_id, commit) if commit else None
+    closure = include_closure(workspace.root, path, current['content'])
     return build_live_schematic_bundle(
         project_id,
         path,
@@ -634,4 +913,5 @@ def live_schematic_for_workspace(workspace, geometry, project_id, path, origin, 
         origin,
         reference_rnl=reference_rnl,
         source_commit=commit,
+        closure_files=closure,
     )

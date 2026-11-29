@@ -429,11 +429,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self.response(data)
             if path in ('/api/schematic/live-manifest','/api/schematic/live-file'):
                 required=['project_id','path','source_sha256']
-                if set(qs)!=set(required) or any(len(qs[k])!=1 or not get(k) for k in required):raise ValueError('exact pinned live schematic query parameters required')
+                optional={'file'} if path.endswith('/live-file') else set()
+                if not (set(required)<=set(qs)<=set(required)|optional) or any(len(qs[k])!=1 or not get(k) for k in required):
+                    raise ValueError('exact pinned live schematic query parameters required')
                 origin='http://127.0.0.1:'+str(self.server.server_port)
                 bundle=rnl_sync.live_schematic_for_workspace(self.app.workspace,self.app.geometry,get('project_id'),get('path'),origin,expected_sha256=get('source_sha256'))
                 if path.endswith('/live-manifest'):
                     return self.send(200,bundle['manifest_bytes'],'application/json')
+                wanted=get('file')
+                if wanted:
+                    item=next((f for f in bundle['closure'] if f['source']==wanted or f['path']==wanted),None)
+                    if item is None:raise FileNotFoundError('include is not part of this live schematic closure')
+                    return self.send(200,item['text'].encode('utf-8'),'text/plain; charset=utf-8')
                 return self.send(200,bundle['rnl_bytes'],'text/plain; charset=utf-8')
             if path in ['/api/geometry/file','/api/geometry/viewer-manifest']:
                 required=['project_id','bundle_commit','manifest_sha256','path' if path.endswith('/file') else 'entry']
