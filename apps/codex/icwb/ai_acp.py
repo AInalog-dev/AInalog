@@ -260,6 +260,11 @@ class AcpSession:
               'Invalid ACP session reply', 'invalid_agent_reply', 4)
         self.acp_session_id = reply['sessionId']
         self._apply_options(reply.get('configOptions') or [])
+        self.event('session/ready', {'model': self.last_model or self.default_model,
+                                     'approvalsReviewer': 'manual',
+                                     'agent': {'name': self.agent_info.get('name'),
+                                               'version': self.agent_info.get('version'),
+                                               'transport': 'acp-stdio'}})
 
     def _apply_options(self, options):
         if not isinstance(options, list):
@@ -490,7 +495,8 @@ class AcpSession:
             receipt = {'key': key, 'fingerprint': fingerprint, 'state': 'starting', 'automatic_retry': False,
                        'event_cursor': self.counter, 'started_at_ms': round(time.time() * 1000),
                        'reasoning_effort': effort, 'permission_mode': mode, 'prompt': prompt_info,
-                       'transport': 'acp', 'acp_session_id': self.acp_session_id}
+                       'transport': 'acp', 'acp_session_id': self.acp_session_id,
+                       'thread_id': self.acp_session_id, 'turn_id': None}
             self.turns[key] = receipt
             self.messages.append({'id': key + ':user', 'role': 'user', 'text': message, 'request_key': key,
                                   'created_at_ms': receipt['started_at_ms']})
@@ -653,6 +659,9 @@ class AcpSession:
                                   'context_revision': (self.context or {}).get('revision'),
                                   'active_request_key': self.request_key, 'active_turn_id': self.turn_id,
                                   'thread_id': self.acp_session_id,
+                                  'model': self.last_model or self.default_model,
+                                  'agent': {'name': self.agent_info.get('name'), 'version': self.agent_info.get('version'),
+                                            'transport': 'acp-stdio'},
                                   'full_access_authorized': bool(self.full_access_authorized),
                                   'recovery': self._recovery(active_allowance=1),
                                   'pending': [{'approval_id': key, **value} for key, value in self.pending.items()

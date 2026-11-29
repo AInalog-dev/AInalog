@@ -113,7 +113,7 @@ export function mountAI(root, {contextAdapter, apiBase='/api/ai', healthPath='/a
   const clean = presentation === 'clean', doc = root.ownerDocument;
   root.classList.add('ic-ai'); root.dataset.presentation = presentation;
   const make=(tag,cls,text)=>{const e=doc.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;};
-  const bar=make('div','ic-ai-bar'), status=make('span','ic-ai-status','尚未连接 Codex'), inspect=make('button','','检查连接'), stop=make('button','ic-ai-stop',clean?'停止':'中断 AI');stop.type=inspect.type='button';
+  const bar=make('div','ic-ai-bar'), status=make('span','ic-ai-status','尚未连接智能体'), inspect=make('button','','检查连接'), stop=make('button','ic-ai-stop',clean?'停止':'中断 AI');stop.type=inspect.type='button';
   stop.setAttribute('aria-label','中断 AI');
   bar.append(status,inspect);
   if(!clean)bar.append(stop);
@@ -481,7 +481,7 @@ export function mountAI(root, {contextAdapter, apiBase='/api/ai', healthPath='/a
     else if(e.method==='tool/result'){add('实际工具结果 · '+p.tool,p.result);progressStep('tool:'+p.call_id,'工具返回 '+p.tool,p.result,true);if(onToolResult)void Promise.resolve().then(()=>onToolResult(p)).catch(error=>add('仿真界面同步',error.message,'error'));}
     else if(e.method==='approval/required'){approval(p);progressLabel('等待批准');progressStep('approval:'+p.approval_id,'等待人工批准',{kind:p.kind,operation:p.request?.operation});}
     else if(e.method==='approval/resolved'){approvalStates.set(p.approval_id,'resolved');removeApprovalCard(p.approval_id);add('审批回执',p);progressStep('approval:'+p.approval_id,p.decision==='approve'?'已批准':'已拒绝',p,true);progressLabel('等待响应');}
-    else if(e.method==='session/ready'){phase='running';status.textContent=`Codex · ${p.model} · ${p.approvalsReviewer}`;add('会话连接',p);}
+    else if(e.method==='session/ready'){phase='running';const who=p.agent&&typeof p.agent.name==='string'&&p.agent.name?p.agent.name:'Codex';status.textContent=[who,p.model,p.approvalsReviewer].filter(Boolean).join(' · ');add('会话连接',p);}
     else if(e.method==='session/error'){showError(p.error||{message:p.message||'AI 请求失败'});}
     else if(e.method==='error'){
       if(p.willRetry===true){phase='running';progressLabel('模型连接重试中');status.textContent='模型连接重试中 · '+(p.error?.message||'等待服务恢复');progressStep('model-retry','模型连接重试中',{message:p.error?.message,details:p.error?.additionalDetails});}
@@ -650,7 +650,7 @@ export function mountAI(root, {contextAdapter, apiBase='/api/ai', healthPath='/a
         else if(turn.state==='complete')progressFinish('已完成',turn.duration_ms??turn.timings?.request_elapsed_ms);
         else if(turn.key!==h.active_request_key||!['starting','running'].includes(h.state))progressFinish('已暂停',turn.duration_ms??turn.timings?.request_elapsed_ms);
       }
-      phase=h.state||'idle';updateRecovery(h.recovery);activeRevision=h.context_revision??null;
+      phase=h.state||'idle';updateRecovery(h.recovery);activeRevision=h.context_revision??null;if(h.model&&['idle','complete'].includes(phase))status.textContent=[(h.agent&&h.agent.name)||'AI',h.model].filter(Boolean).join(' · ');
       if(currentRun&&currentRun.key===h.active_request_key){currentRun.turnId=h.active_turn_id||currentRun.turnId;currentRun.threadId=h.thread_id||currentRun.threadId;nextModel=currentRun.model;}
       const latestTurn=(h.turns||[]).at(-1);
       if(phase==='complete'&&!h.active_request_key&&Number.isFinite(latestTurn?.input_resumed_at_ms))nextModel=latestTurn.selected_model_id||'';
