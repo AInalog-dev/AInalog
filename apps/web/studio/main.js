@@ -109,6 +109,9 @@ export async function mountStudio({ui:providedUI}={}){
     }catch(error){if(generation!==epoch)return;state.projectLoadState='error';controls();publishNative();throw error;}
   }
   async function loadCanonical(path,generation=epoch){
+    // Blank the canvas first: a failed or slow load must never leave the previous project's
+    // schematic on screen where it reads as the new project's drawing.
+    if(generation===epoch){setDoc(null);clearDrawing('正在读取电路…');}
     const file=await api.file(path);if(generation!==epoch)return;
     if(file.path&&file.path!==path)throw Error('Source response path mismatch');
     if(typeof file.content!=='string')throw Error('Source response lacks text');
@@ -127,7 +130,10 @@ export async function mountStudio({ui:providedUI}={}){
     if(!['native','live-rnl'].includes(activePayload.geometry?.mode)||!activePayload.geometry?.available){publishNative();return;}
     nativePayload=activePayload;nativeModel=normalizeNative(activePayload,location.href);
     $('studio-entry').replaceChildren(...nativeModel.entries.map(e=>new Option(e.label?.startsWith(e.export_namespace+':')?e.label:e.export_namespace?`${e.export_namespace}: ${e.label}`:e.label,e.id)));
-    try{await loadEntry(nativeModel.defaultEntry.id);}catch(error){notify('原理图加载提示：'+error.message,{kind:'warning'});}
+    try{await loadEntry(nativeModel.defaultEntry.id);}catch(error){
+      if(generation===epoch){setDoc(null);clearDrawing('这张电路图暂时无法绘制。')}
+      notify('原理图加载提示：'+error.message,{kind:'warning'});
+    }
   }
   async function loadEntry(id){
     if(!nativeModel)return;const revision=++entryEpoch,generation=epoch,model=nativeModel;
