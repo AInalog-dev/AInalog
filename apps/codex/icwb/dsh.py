@@ -76,17 +76,25 @@ def desktop_installations():
 
 
 def _from_root(root):
-    """Command + extra environment for one installation root, or None."""
+    """Command + extra environment for one installation root, or None.
+
+    Paths are resolved because an installation root may be reached through a
+    symlink (``/var`` on macOS); reporting the unresolved spelling would make
+    the same agent look like two different executables.
+    """
     exe = root / ('DeepSeek Harness.exe' if os.name == 'nt' else 'DeepSeek Harness')
     cli = root / CLI_RELATIVE
     if exe.is_file() and cli.is_file():
-        return {'path': str(exe), 'launcher': str(cli),
-                'command': [str(exe), '--expose-internals', str(cli)], 'env': {'ELECTRON_RUN_AS_NODE': '1'}}
+        return {'path': str(exe.resolve()), 'launcher': str(cli.resolve()),
+                'command': [str(exe.resolve()), '--expose-internals', str(cli.resolve())],
+                'env': {'ELECTRON_RUN_AS_NODE': '1'}}
     launcher = root / LAUNCHER_RELATIVE
     if launcher.is_file():
-        return {'path': str(launcher), 'launcher': str(launcher), 'command': None, 'env': {}}
+        resolved = str(launcher.resolve())
+        return {'path': resolved, 'launcher': resolved, 'command': None, 'env': {}}
     if exe.is_file():
-        return {'path': str(exe), 'launcher': str(exe), 'command': None, 'env': {}}
+        resolved = str(exe.resolve())
+        return {'path': resolved, 'launcher': resolved, 'command': None, 'env': {}}
     return None
 
 
