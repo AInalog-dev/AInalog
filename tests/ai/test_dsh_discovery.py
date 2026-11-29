@@ -24,6 +24,7 @@ class Tests(unittest.TestCase):
         path = Path(self.tmp.name).joinpath(*parts)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('#!/bin/sh\nexit 0\n')
+        path.chmod(0o755)
         return str(path)
 
     def test_missing_runtime_reports_reason_without_side_effects(self):
