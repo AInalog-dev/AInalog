@@ -3,6 +3,11 @@
   "state_dir": "./state",
   "timeout_seconds": 30,
   "codex_bin": "codex",
+  "agent_backend": "codex",
+  "acp_bin": null,
+  "acp_profile": "acp",
+  "acp_args": [],
+  "mcp_connection": null,
   "development_workspace": null,
   "development_access": "manual",
   "disabled_operations": []

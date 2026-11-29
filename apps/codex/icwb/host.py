@@ -7,11 +7,14 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
+from .ai import AiSession
+from .ai_acp import AcpSession
 from .sessions import SessionRegistry
 from .service import Failure, canonical, check
-from .connections import describe_connection
+from .connections import agent_backend, describe_connection
 from .ai_prompt import geometry_summary
 from .connection_metadata import discover_runtime
+from .dsh import discover_dsh
 from .commit_summary import CommitSummaries
 from .development import development_info
 from .library import call as library_call, source_context as library_context
@@ -19,11 +22,16 @@ from .library import call as library_call, source_context as library_context
 WEB = Path(__file__).resolve().parents[1] / 'web'
 
 
+def session_factory(service):
+    """ACP is opt-in; the Codex app-server bridge stays the default for existing workspaces."""
+    return AcpSession if agent_backend(service.config) == 'acp' else AiSession
+
+
 class AiRoutes:
     """Integrators call get/post only AFTER the existing gateway guard/body limit."""
     def __init__(self, service):
         self.service = service
-        self.sessions = SessionRegistry(service)
+        self.sessions = SessionRegistry(service, session_factory=session_factory(service))
         self.commit_summaries = CommitSummaries(service)
 
     @property
@@ -58,6 +66,8 @@ class AiRoutes:
             return describe_connection(self.service.config)
         if path == '/api/ai/discovery':
             check(not query, 'Runtime discovery does not accept query fields')
+            if agent_backend(self.service.config) == 'acp':
+                return discover_dsh(self.service.config)[0]
             return discover_runtime(self.service.config)[0]
         if path == '/api/ai/image':
             check(set(query) == {'session_id', 'image_id'} and all(isinstance(v, list) and len(v) == 1 for v in query.values()),
