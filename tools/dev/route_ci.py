@@ -38,6 +38,7 @@ ARCH_RE = re.compile(
 AI_RE = re.compile(
     r'^(?:apps/codex/|modules/gateway_client/|contracts/ic-tools[^/]*\.json$|'
     r'tools/ai/|tools/dev/(?:install_local_plugin|marketplace|mcp_ui)\.py$|'
+    r'tools/workbench/(?:agent_settings|test_agent_settings)\.py$|'
     r'tests/ai/[^/]+\.py$|tests/codex/.+\.py$|tests/codex_ui/[^/]+\.py$|'
     r'tests/plugin/[^/]+\.py$|tests/mcp/[^/]+\.py$)'
 )
