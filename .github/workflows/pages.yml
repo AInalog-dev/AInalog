@@ -2,6 +2,18 @@ name: Publish CircuitGit demo
 on:
   push:
     branches: [main]
+    paths:
+      - 'apps/web/**'
+      - 'modules/**'
+      - 'lib/**'
+      - 'projects/**'
+      - 'workspace.json'
+      - 'tools/dev/build.py'
+      - 'tools/dev/build_pages.py'
+      - 'tools/dev/build_library.py'
+      - 'tools/dev/build_library_history.py'
+      - 'tools/dev/check_structure.py'
+      - '.github/workflows/pages.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -13,50 +25,32 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.12'
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Check source boundaries, reference math and browser-node transport
+      - name: Verify static web structure and demo unit tests
         run: |
           python -B tools/dev/check_structure.py
-          python -B tools/workbench/test_upstream_sources.py
-          python -B tools/workbench/test_bootstrap_python.py
-          python -B tools/workbench/test_check_spiceowl_contract.py
-          python -B tests/architecture/test_setup_env.py
-          python -B tests/architecture/test_links.py
-          node --test tests/demo/*.test.mjs tests/remote/*.test.mjs tests/ai/*.test.mjs tests/workflow/*.test.mjs tests/studio/lazy-slot.test.mjs tests/studio/agent-assistance.test.mjs tests/viewer-vendor.test.mjs
-          python -B tests/workflow/test_evidence.py
-          python -B tests/ai/test_spiceowl_reads.py
-          python -B tools/workbench/test_spiceowl_readonly.py
-          python -B tests/remote/test_node.py
-          python -B tests/remote/test_pairing.py
-          python -B tests/remote/test_helper.py
-          python -B tests/remote/test_development.py
-          python -B tests/remote/test_library.py
-          python -B tests/library/test_build_library.py
-          python -B tests/library/test_history_build.py
-          python -B tests/library/test_workflow.py
-          python -B tests/library/test_ci.py
-          python -B tests/ai/test_sessions.py
-          python -B tools/library/test_import.py
-          node --test tests/library/*.test.mjs
-          python -B tools/workbench/test_library_projects.py
+          node --test tests/demo/*.test.mjs tests/library/*.test.mjs tests/viewer-vendor.test.mjs
       - name: Build the static workbench
         run: python -B tools/dev/build_pages.py
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v4
         with:
           path: site
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

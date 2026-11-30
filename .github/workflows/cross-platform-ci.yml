@@ -2,7 +2,7 @@ name: Cross-Platform CI (macOS, Windows, Linux)
 
 on:
   push:
-    branches: [main, 'feat/**', 'fix/**']
+    branches: [main]
     paths-ignore:
       - 'docs/**'
       - '**/*.md'
@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Test mode: full (all suites) or quick (fast cross-platform smoke)'
+        description: 'Test mode: full (all suites across 3 OSes) or quick (fast smoke)'
         required: false
         default: 'full'
         type: choice
@@ -25,7 +25,7 @@ on:
           - full
           - quick
       suites:
-        description: 'Optional comma-separated suites (e.g. architecture,remote,simulation,library,ai,frontend)'
+        description: 'Optional comma-separated suites (e.g. architecture,remote,simulation,library,ai,frontend,spiceowl)'
         required: false
         default: ''
         type: string
@@ -34,7 +34,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: cross-platform-ci-${{ github.workflow }}-${{ github.ref }}
+  group: cross-platform-ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -45,10 +45,17 @@ jobs:
   detect-changes:
     name: Route CI by changed paths
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
-      run_full_matrix: ${{ steps.scope.outputs.run_full_matrix }}
-      run_spiceowl_matrix: ${{ steps.scope.outputs.run_spiceowl_matrix }}
-      run_fast_web: ${{ steps.scope.outputs.run_fast_web }}
+      run_web_check: ${{ steps.scope.outputs.run_web_check }}
+      has_linux_suites: ${{ steps.scope.outputs.has_linux_suites }}
+      linux_suite_matrix: ${{ steps.scope.outputs.linux_suite_matrix }}
+      run_cross_platform: ${{ steps.scope.outputs.run_cross_platform }}
+      cross_platform_suites: ${{ steps.scope.outputs.cross_platform_suites }}
+      cross_platform_quick: ${{ steps.scope.outputs.cross_platform_quick }}
+      cross_platform_need_ngspice: ${{ steps.scope.outputs.cross_platform_need_ngspice }}
+      has_spiceowl: ${{ steps.scope.outputs.has_spiceowl }}
+      spiceowl_os_matrix: ${{ steps.scope.outputs.spiceowl_os_matrix }}
       reason: ${{ steps.scope.outputs.reason }}
     steps:
       - name: Checkout repository
@@ -59,71 +66,20 @@ jobs:
 
       - name: Classify changed paths
         id: scope
-        shell: python
+        shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
           BEFORE_SHA: ${{ github.event.before }}
           HEAD_SHA: ${{ github.sha }}
           PR_BASE: ${{ github.base_ref }}
-        run: |
-          import os, re, subprocess
+          DISPATCH_MODE: ${{ inputs.mode }}
+          DISPATCH_SUITES: ${{ inputs.suites }}
+        run: python3 -B tools/dev/route_ci.py
 
-          event = os.environ.get('EVENT_NAME', '')
-          out_path = os.environ['GITHUB_OUTPUT']
-
-          def emit(full_matrix, spiceowl_matrix, reason):
-              fast_web = not full_matrix
-              with open(out_path, 'a', encoding='utf-8') as f:
-                  f.write(f'run_full_matrix={"true" if full_matrix else "false"}\n')
-                  f.write(f'run_spiceowl_matrix={"true" if spiceowl_matrix else "false"}\n')
-                  f.write(f'run_fast_web={"true" if fast_web else "false"}\n')
-                  f.write(f'reason={reason}\n')
-              print(f'CI routing: full_matrix={full_matrix}, spiceowl_matrix={spiceowl_matrix}, fast_web={fast_web} ({reason})')
-
-          if event == 'workflow_dispatch':
-              emit(True, True, 'manual workflow_dispatch')
-              raise SystemExit(0)
-
-          base = None
-          if event == 'pull_request' and os.environ.get('PR_BASE'):
-              base = f"origin/{os.environ['PR_BASE']}...HEAD"
-          elif event == 'push':
-              before = os.environ.get('BEFORE_SHA', '')
-              if before and set(before) != {'0'}:
-                  base = f"{before}..{os.environ['HEAD_SHA']}"
-
-          files = []
-          if base:
-              res = subprocess.run(['git', 'diff', '--name-only', base], capture_output=True, text=True)
-              if res.returncode == 0:
-                  files = [line.strip() for line in res.stdout.splitlines() if line.strip()]
-
-          if not files:
-              emit(True, True, 'fallback (no diff base available)')
-              raise SystemExit(0)
-
-          web_only_re = re.compile(
-              r'^(apps/web/|modules/|tools/dev/build_pages\.py$|docs/|.*\.md$|'
-              r'tests/(?:demo|remote|library|studio|ai|workflow)/[^/]+\.mjs$|tests/viewer-vendor\.test\.mjs$)'
-          )
-          spiceowl_re = re.compile(
-              r'^(submodules/spiceowl|contracts/spiceowl|tools/workbench/(?:bootstrap_python|spiceowl|onboarding|server|connect_browser|platform_compat)|'
-              r'tests/spiceowl/|\.github/workflows/cross-platform-ci\.yml$)'
-          )
-
-          non_web = [p for p in files if not web_only_re.match(p)]
-          spiceowl_hits = [p for p in files if spiceowl_re.match(p)]
-
-          print('Changed files:', files)
-          if not non_web:
-              emit(False, False, 'web/frontend-only change -> fast Linux check')
-          else:
-              emit(True, bool(spiceowl_hits), f'backend/tooling changed ({len(non_web)} files, spiceowl={len(spiceowl_hits)})')
-
-  fast-web-check:
-    name: Fast Web Check (Linux · JS + structure)
+  web-and-structure:
+    name: Web & Structure (Linux)
     needs: detect-changes
-    if: needs.detect-changes.outputs.run_fast_web == 'true'
+    if: needs.detect-changes.outputs.run_web_check == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -143,32 +99,84 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Verify structure, build, and frontend tests
+      - name: Verify structure, web build, and frontend tests
         shell: bash
         run: |
           python -B tools/dev/check_structure.py
           python -B tools/dev/build.py web
-          node --test tests/demo/*.test.mjs tests/remote/*.test.mjs tests/library/*.test.mjs tests/studio/*.test.mjs tests/ai/*.test.mjs tests/workflow/*.test.mjs tests/viewer-vendor.test.mjs
+          python -B tools/dev/run_tests.py --suite frontend --require-node --jobs 4 --json-report reports/frontend-linux.json
 
-  cross-platform-tests:
+  linux-suite:
+    name: Linux · ${{ matrix.suite }}
+    needs: detect-changes
+    if: needs.detect-changes.outputs.has_linux_suites == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ needs.detect-changes.outputs.has_linux_suites == 'true' && fromJson(needs.detect-changes.outputs.linux_suite_matrix) || fromJson('[{"suite":"architecture","need_ngspice":false}]') }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Configure Git test identity
+        shell: bash
+        run: |
+          git config --global user.name "CircuitGit CI"
+          git config --global user.email "ci@circuitgit.invalid"
+          git config --global init.defaultBranch main
+          git config --global core.autocrlf false
+
+      - name: Install ngspice (simulation suite only)
+        if: matrix.need_ngspice == true
+        run: sudo apt-get update && sudo apt-get install -y ngspice && ngspice --version
+
+      - name: Run Linux ${{ matrix.suite }} suite
+        shell: bash
+        run: |
+          ARGS=("--suite" "${{ matrix.suite }}" "--jobs" "4" "--json-report" "reports/linux-${{ matrix.suite }}.json")
+          if [ "${{ inputs.mode }}" = "quick" ]; then
+            ARGS+=("--quick")
+          fi
+          if [ "${{ matrix.need_ngspice }}" = "true" ]; then
+            ARGS+=("--require-ngspice")
+          fi
+          python -B tools/dev/run_tests.py "${ARGS[@]}"
+
+      - name: Upload suite report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.suite }}-report
+          path: reports/linux-${{ matrix.suite }}.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  cross-platform:
     name: ${{ matrix.label }}
     needs: detect-changes
-    if: needs.detect-changes.outputs.run_full_matrix == 'true'
+    if: needs.detect-changes.outputs.run_cross_platform == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: macos-latest
-            label: macOS (Python 3.12 + Node 22 + ngspice)
+            label: macOS (targeted parity)
             require_ngspice: 'true'
           - os: windows-latest
-            label: Windows (Python 3.12 + Node 22 + ngspice)
+            label: Windows (targeted parity)
             require_ngspice: 'false'
-          - os: ubuntu-latest
-            label: Linux (Python 3.12 + Node 22 + ngspice)
-            require_ngspice: 'true'
 
     steps:
       - name: Configure Git line endings before checkout
@@ -188,11 +196,6 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
       - name: Configure Git test identity
         shell: bash
         run: |
@@ -201,16 +204,12 @@ jobs:
           git config --global init.defaultBranch main
           git config --global core.autocrlf false
 
-      - name: Install ngspice (macOS)
-        if: runner.os == 'macOS'
+      - name: Install ngspice (macOS, simulation suite only)
+        if: runner.os == 'macOS' && needs.detect-changes.outputs.cross_platform_need_ngspice == 'true'
         run: brew install ngspice && ngspice --version
 
-      - name: Install ngspice (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y ngspice && ngspice --version
-
-      - name: Install native Windows ngspice (MSYS2 UCRT64)
-        if: runner.os == 'Windows'
+      - name: Install native Windows ngspice (simulation suite only)
+        if: runner.os == 'Windows' && needs.detect-changes.outputs.cross_platform_need_ngspice == 'true'
         shell: pwsh
         run: |
           if (Test-Path "C:\msys64\usr\bin\bash.exe") {
@@ -225,11 +224,12 @@ jobs:
             Write-Warning "MSYS2 not present on runner; local SPICE unit tests will still run."
           }
 
-      - name: Verify OS launcher entrypoints
+      - name: Verify OS launchers and cross-platform guardrails
         shell: bash
         run: |
           if [ "${{ runner.os }}" = "Windows" ]; then
             test -f "Start CircuitGit.bat"
+            test -f "Preview Local.bat"
             python -B tools/workbench/connect_browser.py --help
             python -B tools/workbench/bootstrap_python.py --entry connect_browser --help
           else
@@ -237,42 +237,40 @@ jobs:
             bash -n "Start CircuitGit.command"
             python -B tools/workbench/connect_browser.py --help
           fi
+          python -B tools/dev/check_structure.py
+          python -B tests/architecture/test_cross_platform.py
 
-      - name: Run full cross-platform test suite
+      - name: Run routed cross-platform suites
         shell: bash
         run: |
-          ARGS=("--require-node" "--json-report" "reports/test-report-${{ matrix.os }}.json")
-          if [ "${{ inputs.mode }}" = "quick" ]; then
+          ARGS=("--suite" "${{ needs.detect-changes.outputs.cross_platform_suites }}" "--jobs" "4" "--json-report" "reports/test-report-${{ matrix.os }}.json")
+          if [ "${{ needs.detect-changes.outputs.cross_platform_quick }}" = "true" ]; then
             ARGS+=("--quick")
           fi
-          if [ -n "${{ inputs.suites }}" ]; then
-            ARGS+=("--suite" "${{ inputs.suites }}")
-          fi
-          if [ "${{ matrix.require_ngspice }}" = "true" ]; then
+          if [ "${{ matrix.require_ngspice }}" = "true" ] && [ "${{ needs.detect-changes.outputs.cross_platform_need_ngspice }}" = "true" ]; then
             ARGS+=("--require-ngspice")
           fi
           python -B tools/dev/run_tests.py "${ARGS[@]}"
 
       - name: Upload cross-platform test report
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: cross-platform-report-${{ matrix.os }}
           path: reports/test-report-${{ matrix.os }}.json
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 7
 
-  spiceowl-bootstrap-matrix:
+  spiceowl-bootstrap:
     name: SpiceOwl Bootstrap (${{ matrix.os }})
     needs: detect-changes
-    if: needs.detect-changes.outputs.run_spiceowl_matrix == 'true'
+    if: needs.detect-changes.outputs.has_spiceowl == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        # Pinned SpiceOwl (0c26d8b) natively supports macOS, Windows, and Linux via _platform.py.
-        os: [macos-latest, windows-latest, ubuntu-latest]
+        os: ${{ needs.detect-changes.outputs.has_spiceowl == 'true' && fromJson(needs.detect-changes.outputs.spiceowl_os_matrix) || fromJson('["ubuntu-latest"]') }}
 
     steps:
       - name: Configure Git line endings before checkout
@@ -308,13 +306,13 @@ jobs:
       - name: Run SpiceOwl integration tests inside bootstrapped environment
         shell: bash
         run: |
-          "$VENV_PY" -B tools/dev/run_tests.py --suite spiceowl --require-spiceowl --json-report "reports/spiceowl-report-${{ matrix.os }}.json"
+          "$VENV_PY" -B tools/dev/run_tests.py --suite spiceowl --require-spiceowl --jobs 4 --json-report "reports/spiceowl-report-${{ matrix.os }}.json"
 
       - name: Upload SpiceOwl bootstrap report
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: spiceowl-bootstrap-report-${{ matrix.os }}
           path: reports/spiceowl-report-${{ matrix.os }}.json
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 7

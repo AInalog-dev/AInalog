@@ -36,14 +36,17 @@ python -B tools/dev/run_tests.py
 # Fast smoke check across every subsystem (~20-30s)
 python3 -B tools/dev/run_tests.py --quick
 
-# Run specific suites only
-python3 -B tools/dev/run_tests.py --suite architecture,remote,simulation
+# Run specific suites in parallel (faster local & CI runs)
+python3 -B tools/dev/run_tests.py --suite architecture,remote,simulation --jobs 4
+
+# Preview which CI jobs would run for a set of changed files
+python3 -B tools/dev/route_ci.py --files apps/codex/icwb/ai_acp.py
 
 # Inspect the exact test plan without executing
 python3 -B tools/dev/run_tests.py --list
 
 # Strict CI mode (fail if Node.js or ngspice is missing) + JSON report
-python3 -B tools/dev/run_tests.py --require-node --require-ngspice --json-report reports/local.json
+python3 -B tools/dev/run_tests.py --require-node --require-ngspice --jobs 4 --json-report reports/local.json
 ```
 
 ### What the test matrix covers
@@ -62,10 +65,15 @@ python3 -B tools/dev/run_tests.py --require-node --require-ngspice --json-report
 
 ## 3. GitHub Actions Cross-Platform CI
 
-[`.github/workflows/cross-platform-ci.yml`](../.github/workflows/cross-platform-ci.yml) runs automatically on pushes, pull requests, and manual **Actions → Cross-Platform CI → Run workflow** triggers:
+[`.github/workflows/cross-platform-ci.yml`](../.github/workflows/cross-platform-ci.yml) uses [`tools/dev/route_ci.py`](../tools/dev/route_ci.py) to split and parallelize jobs by changed paths on `pull_request`, pushes to `main`, and manual **Actions → Cross-Platform CI → Run workflow** triggers:
 
-1. **`cross-platform-tests` matrix**: executes on **`macos-latest`**, **`windows-latest`**, and **`ubuntu-latest`** with Python 3.12, Node 22, and `ngspice`, running `tools/dev/run_tests.py` and uploading JSON reports as artifacts.
-2. **`spiceowl-bootstrap-matrix`**: verifies isolated virtual environment creation and pinned `spiceowl` + `adctoolbox==0.9.3` installation on **`macos-latest`**, **`windows-latest`** and **`ubuntu-latest`**, then runs the `spiceowl` integration suite.
+1. **`detect-changes`**: classifies changed paths into `frontend`, `architecture`, `remote`, `simulation`, `library`, `ai`, and `spiceowl`, avoiding redundant runs and skipping unrelated OS/tool setups (such as `ngspice` or 3-OS SpiceOwl bootstrap).
+2. **`web-and-structure` (Linux)**: runs `check_structure.py`, `build.py web`, and all Node.js frontend tests (~30s). Pure frontend changes finish here.
+3. **`linux-suite` (Linux parallel matrix)**: fans out only the impacted Python suites as parallel Ubuntu jobs with `--jobs 4`.
+4. **`cross-platform` (macOS + Windows)**: runs only when host Python/launcher/platform code changes, checking launchers, `check_structure.py`, `test_cross_platform.py`, and the impacted suites with `--jobs 4` (using `--quick` parity for heavy `library`/multi-suite runs while Linux covers the full suite).
+5. **`spiceowl-bootstrap`**: runs on `ubuntu-latest` when SpiceOwl/onboarding code changes, and expands to `macos-latest` and `windows-latest` only when cross-platform bootstrap/platform files or `submodules/spiceowl` change (or on manual full dispatch).
+
+[`.github/workflows/pages.yml`](../.github/workflows/pages.yml) is path-filtered so GitHub Pages only rebuilds and redeploys when web, library, or Pages build files change on `main`.
 
 ---
 

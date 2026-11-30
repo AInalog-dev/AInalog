@@ -6,6 +6,7 @@ simulation suites, and Node.js frontend tests with one command so developers,
 users, and CI verify the exact same matrix.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import importlib.util
 import json
 import os
@@ -14,6 +15,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -110,6 +112,7 @@ def build_plan(*, quick=False, include_spiceowl=False, has_node=True):
         ('build_pages (static site)', _py_script('tools/dev/build_pages.py')),
         ('check_links (docs audit)', _py_script('tools/dev/check_links.py')),
         ('tests/architecture/test_cross_platform.py', _py_script('tests/architecture/test_cross_platform.py')),
+        ('tests/architecture/test_route_ci.py', _py_script('tests/architecture/test_route_ci.py')),
         ('tests/architecture/test_structure.py', _py_script('tests/architecture/test_structure.py')),
         ('tests/codex_ui/test_packaging.py', _py_script('tests/codex_ui/test_packaging.py')),
     ]
@@ -277,8 +280,10 @@ def main(argv=None):
     parser.add_argument('--require-ngspice', action='store_true', help='Fail if ngspice is not installed locally')
     parser.add_argument('--require-spiceowl', action='store_true', help='Run and require SpiceOwl integration tests')
     parser.add_argument('--json-report', type=Path, help='Write structured JSON report to this path')
+    parser.add_argument('-j', '--jobs', type=int, default=1, help='Parallel workers within parallel-safe suites (default: 1)')
     parser.add_argument('--list', action='store_true', help='Print planned steps without running them')
     args = parser.parse_args(argv)
+    workers = max(1, int(args.jobs))
 
     node_bin = shutil.which('node')
     ngspice_bin = local_sim.detect_local_simulator('ngspice')
@@ -324,19 +329,47 @@ def main(argv=None):
     results = []
     started_all = time.monotonic()
     failed = 0
+    print_lock = threading.Lock()
+    # Architecture steps build shared generated outputs (web/, dist/, site/) and stay serial.
+    serial_suites = {'architecture'}
 
-    for suite in selected_suites:
-        print(f'\n=== Suite: {suite} ===', flush=True)
-        for label, cmd in plan[suite]:
-            res = _run_step(label, cmd, env=env)
-            res['suite'] = suite
-            results.append(res)
-            tag = 'PASS' if res['ok'] else 'FAIL'
-            print(f'  [{tag}] {label} ({res["seconds"]:.2f}s)', flush=True)
+    def _report_step(res):
+        tag = 'PASS' if res['ok'] else 'FAIL'
+        with print_lock:
+            print(f'  [{tag}] {res["name"]} ({res["seconds"]:.2f}s)', flush=True)
             if not res['ok']:
-                failed += 1
                 for line in res['stderr_tail'] or res['stdout_tail']:
                     print('        ' + line, flush=True)
+
+    for suite in selected_suites:
+        steps = plan[suite]
+        suite_workers = 1 if suite in serial_suites else min(workers, max(1, len(steps)))
+        mode_hint = f' ({suite_workers} workers)' if suite_workers > 1 else ''
+        print(f'\n=== Suite: {suite}{mode_hint} ===', flush=True)
+        if suite_workers <= 1:
+            for label, cmd in steps:
+                res = _run_step(label, cmd, env=env)
+                res['suite'] = suite
+                results.append(res)
+                if not res['ok']:
+                    failed += 1
+                _report_step(res)
+        else:
+            ordered = [None] * len(steps)
+            with ThreadPoolExecutor(max_workers=suite_workers) as pool:
+                future_map = {
+                    pool.submit(_run_step, label, cmd, env=env): idx
+                    for idx, (label, cmd) in enumerate(steps)
+                }
+                for future in as_completed(future_map):
+                    idx = future_map[future]
+                    res = future.result()
+                    res['suite'] = suite
+                    ordered[idx] = res
+                    if not res['ok']:
+                        failed += 1
+                    _report_step(res)
+            results.extend(ordered)
 
     total_seconds = round(time.monotonic() - started_all, 2)
     report = {
