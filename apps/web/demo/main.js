@@ -27,6 +27,9 @@ import {createLibraryBridge} from '../remote/library-bridge.js';
 import {loadSessionGrant} from '../remote/pair.js';
 import {createOnboardingBridge,snapshotOnboardingSource} from '../remote/onboarding-bridge.js';
 import {createOnboardingSync} from '../remote/onboarding-sync.js';
+import {createSpiceOwlAdapter} from '../remote/spiceowl-adapter.js';
+import {openSpiceOwlRunWaveforms} from '../remote/spiceowl-waveforms.js';
+import {mountSpiceOwlPanel} from '../../../modules/simulation/spiceowl-panel.js';
 import {onboardingWaveformsAvailable} from '../../../modules/simulation/environment/model.js';
 import {environmentAgentAssistance} from '../../../modules/simulation/agent-assistance.js';
 import {confirmLeave} from '../vendor/rnl-viewer/editor.js';
@@ -123,23 +126,167 @@ export async function mountStudio({ui:providedUI}={}) {
     waveformMount=handle;return handle;
   };
   host.onboardingSync=createOnboardingSync({bridge:host.onboarding,getSource:host.getOnboardingSource,openWaveforms:host.openOnboardingWaveforms});
+  host.spiceowl=createSpiceOwlAdapter({onboarding:host.onboarding,win:window});
+  const openExternalLoopback=url=>{
+    try{
+      const u=new URL(url);
+      if(u.protocol!=='http:'||!['127.0.0.1','localhost'].includes(u.hostname))throw Error('仅允许打开本机 SpiceOwl 页面。');
+      const opened=window.open(u.href,'_blank','noopener');
+      if(opened)opened.opener=null;
+    }catch(e){ui.notify(e?.message||'无法打开独立窗口',{kind:'warning'});}
+  };
+  const buildSpiceOwlCircuit=()=>{
+    const liveSnap=host.getOnboardingSource?.();
+    if(importedProject){
+      const metaBits=[
+        importedProject.origin==='ssh'?(importedProject.remotePath||importedProject.fileName):importedProject.name,
+        importedProject.rnlApplied&&importedProject.rnlStats?`RNL 原图几何（${importedProject.rnlStats.placed||0} 器件 · ${importedProject.rnlStats.wires||0} 连线）`:'',
+        importedProject.maestroApplied?'已合并 Maestro 配置':'',
+        importedProject.supportCount?`含 ${importedProject.supportCount} 个依赖`:'',
+      ].filter(Boolean);
+      return {
+        label:importedProject.fileName,
+        badge:importedProject.origin==='ssh'?`SSH · ${importedProject.sshTarget}`:'本地导入',
+        meta:metaBits.join(' · '),
+        entryPayload:{
+          project_name:importedProject.name||importedProject.fileName,
+          cell_name:importedProject.fileName.replace(/\.[^.]+$/,''),
+          file_name:importedProject.fileName,
+          netlist_text:liveSnap?.text||importedProject.text,
+          ...(importedProject.supportFiles&&Object.keys(importedProject.supportFiles).length?{support_files:importedProject.supportFiles}:{}),
+          ...(importedProject.sshTarget?{ssh_target:importedProject.sshTarget}:{}),
+          ...(importedProject.remotePath?{remote_path:importedProject.remotePath}:{}),
+        },
+      };
+    }
+    if(activeLibrary){
+      const libLabel=formatLibraryName(activeLibrary.library);
+      const vaCount=activeLibrary.cell.views?.flatMap(v=>v.files||[]).filter(isVerilogAFile).length||0;
+      const meta=[
+        `${activeLibrary.bundle.paths.length} 个电路文件`,
+        vaCount?'含 Verilog-A 模型':'',
+        activeLibrary.cell.requires_external_models?'需匹配远端 PDK 模型':'',
+      ].filter(Boolean).join(' · ');
+      const entryPath=activeLibrary.view.entry||'circuit.scs';
+      const entryName=entryPath.split('/').pop()||'circuit.scs';
+      const snap=activeLibrary.bundle?.source?.snapshot||{};
+      const support={};
+      let supportCount=0;
+      for(const [k,v] of Object.entries(snap)){
+        const rel=k.replace(/^\/+/,'');
+        if(!rel||rel===entryPath||rel.includes('..')||typeof v!=='string')continue;
+        if(supportCount>=48)break;
+        support[rel]=v;
+        supportCount++;
+      }
+      return {
+        label:activeLibrary.cell.name,
+        badge:libLabel,
+        meta,
+        entryPayload:{
+          project_id:activeLibrary.library.id,
+          project_name:activeLibrary.library.name,
+          library_id:activeLibrary.library.id,
+          library_name:activeLibrary.library.name,
+          cell_id:activeLibrary.cell.id,
+          cell_name:activeLibrary.cell.name,
+          view_id:activeLibrary.view.id,
+          entry_path:entryPath,
+          file_name:entryName,
+          netlist_text:liveSnap?.text||activeLibrary.bundle.text,
+          ...(supportCount?{support_files:support}:{}),
+          ...(activeLibrary.base_commit&&/^[a-f0-9]{40}$/.test(activeLibrary.base_commit)?{source_commit:activeLibrary.base_commit}:{}),
+        },
+      };
+    }
+    return {
+      label:'RC · 入门电路',
+      badge:'内置示例',
+      meta:'内置 RC 一阶示例，可同步到 SpiceOwl 体验远端 Spectre 仿真，或切换 1G 12-bit ADC 项目。',
+      entryPayload:{
+        project_id:'rc-demo',
+        project_name:'RC 入门示例',
+        cell_id:'rc-smoke',
+        cell_name:'rc_smoke',
+        file_name:'circuitgit-demo.scs',
+        netlist_text:liveSnap?.text||source,
+      },
+    };
+  };
+  const spiceowlCircuitActions=()=>importedProject
+    ? [{label:'更换网表',onClick:()=>projectImporter?.open(importedProject.origin==='ssh'?'ssh':'local')}]
+    : activeLibrary
+      ? [{label:'切换项目',onClick:()=>libraryManager?.show()},{label:'导入网表',onClick:()=>projectImporter?.open('local')}]
+      : [{label:'打开 1G 12-bit ADC',onClick:()=>void host.openProjectCanvas({libraryId:'pipetisar-real',cellId:'TB_PIPE_RS9_N06'})},{label:'导入网表…',onClick:()=>projectImporter?.open('local')}];
+  const handleSpiceOwlAskAgent=async req=>{
+    const rawPrompt=typeof req?.prompt==='string'&&req.prompt.trim()?req.prompt.trim():'请协助分析当前 SpiceOwl 仿真状态。';
+    const prompt=rawPrompt.length>650?rawPrompt.slice(0,650)+'…':rawPrompt;
+    const kind=req?.action==='watch_script_edit'?'environment':'diagnosis';
+    const ctx={
+      schema:'ic.simulation.agent-assistance.v1',
+      origin:'runtime',
+      source:'spiceowl_embed',
+      action:String(req?.action||'spiceowl_assist'),
+      title:String(req?.title||'SpiceOwl 仿真协作'),
+      run_id:req?.run_id||null,
+      scope:req?.scope||null,
+      project:req?.project||null,
+      testbench:req?.testbench||null,
+    };
+    return host.requestAgentAssistance({kind,prompt,context:ctx});
+  };
+  const handleSpiceOwlImportRnl=async msg=>{
+    if(!msg||typeof msg.text!=='string'||!msg.text.trim())throw Error('SpiceOwl 未返回有效的 RNL/Spectre 网表文本。');
+    return importNetlistProject({
+      origin:msg.ssh_target?'ssh':'local',
+      projectName:msg.project_name||msg.cell_name||msg.file_name||'Virtuoso Export',
+      fileName:msg.file_name||'exported_schematic.scs',
+      text:msg.text,
+      supportFiles:msg.support_files&&typeof msg.support_files==='object'?msg.support_files:{},
+      sshTarget:msg.ssh_target||null,
+      remotePath:msg.remote_path||null,
+      fromSchematic:Boolean(msg.from_schematic??true),
+      maestroApplied:Boolean(msg.maestro_applied),
+      rnlApplied:Boolean(msg.rnl_applied??true),
+      rnlStats:msg.rnl_stats||null,
+    });
+  };
+  const handleSpiceOwlOpenWaveforms=async(runId,runMeta)=>{
+    const generation=++onboardingWaveEpoch;
+    const waveformHost={...host,prepareOnboardingWaveformSlot(){if(generation!==onboardingWaveEpoch)throw Error('波形打开请求已被新的选择取代。');host.prepareOnboardingWaveformSlot();}};
+    const handle=await openSpiceOwlRunWaveforms(waveformHost,host.spiceowl,runId,runMeta);
+    if(generation!==onboardingWaveEpoch){handle?.destroy?.();return null;}
+    waveformMount=handle;return handle;
+  };
   const simulationShell=document.createElement('section');simulationShell.className='ic-sim-panel';simulationShell.setAttribute('aria-label','仿真配置与任务');
   const simulationNav=document.createElement('nav');simulationNav.className='ic-sim-nav';simulationNav.setAttribute('aria-label','仿真工作流');
-  const environmentTab=document.createElement('button'),runsTab=document.createElement('button');
-  environmentTab.type=runsTab.type='button';
-  environmentTab.textContent='环境与配置';environmentTab.dataset.field='page-environment';
-  runsTab.textContent='运行与波形';runsTab.dataset.field='page-runs';
-  simulationNav.append(environmentTab,runsTab);
-  simulationNav.style.gridTemplateColumns='repeat(2,minmax(0,1fr))';
-  const environmentPage=document.createElement('div'),runsPage=document.createElement('div');
-  environmentPage.className=runsPage.className='ic-sim-page';
-  environmentPage.dataset.page='environment';runsPage.dataset.page='runs';
+  const spiceowlTab=document.createElement('button'),environmentTab=document.createElement('button'),runsTab=document.createElement('button');
+  spiceowlTab.type=environmentTab.type=runsTab.type='button';
+  spiceowlTab.textContent='🦉 SpiceOwl';spiceowlTab.dataset.field='page-spiceowl';
+  environmentTab.textContent='经典向导';environmentTab.dataset.field='page-environment';
+  runsTab.textContent='历史波形';runsTab.dataset.field='page-runs';
+  simulationNav.append(spiceowlTab,environmentTab,runsTab);
+  simulationNav.style.gridTemplateColumns='repeat(3,minmax(0,1fr))';
+  const spiceowlPage=document.createElement('div'),environmentPage=document.createElement('div'),runsPage=document.createElement('div');
+  spiceowlPage.className=environmentPage.className=runsPage.className='ic-sim-page';
+  spiceowlPage.dataset.page='spiceowl';environmentPage.dataset.page='environment';runsPage.dataset.page='runs';
   const circuitSummary=document.createElement('section');circuitSummary.className='ic-sim-circuit-bar';
   const environmentRoot=document.createElement('section');
   environmentPage.append(circuitSummary,environmentRoot);
-  simulationShell.append(simulationNav,environmentPage,runsPage);ui.slots.simulation.element.replaceChildren(simulationShell);
+  simulationShell.append(simulationNav,spiceowlPage,environmentPage,runsPage);ui.slots.simulation.element.replaceChildren(simulationShell);
   const simulationStyle=document.createElement('link');simulationStyle.rel='stylesheet';simulationStyle.href=new URL('../../../modules/simulation/style.css',import.meta.url);document.head.append(simulationStyle);
-  let simulationPage='environment',environmentMount=null,unregisterEnvironment=null;
+  const spiceowlPanel=mountSpiceOwlPanel(spiceowlPage,{
+    adapter:host.spiceowl,
+    getActiveCircuit:buildSpiceOwlCircuit,
+    circuitActions:spiceowlCircuitActions,
+    onRequireConnector:feature=>workspaceHub?.requireConnector(feature),
+    onAskAgent:handleSpiceOwlAskAgent,
+    onImportRnl:handleSpiceOwlImportRnl,
+    onOpenRunWaveforms:handleSpiceOwlOpenWaveforms,
+    openExternalUrl:openExternalLoopback,
+    notify:ui.notify,
+  });
+  let simulationPage='spiceowl',environmentMount=null,unregisterEnvironment=null;
   function renderCircuitSummary(){
     circuitSummary.replaceChildren();
     const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
@@ -240,16 +387,19 @@ export async function mountStudio({ui:providedUI}={}) {
     }
   }
   function renderSimulationPage(){
-    if(simulationPage!=='environment'&&simulationPage!=='runs')simulationPage='environment';
-    environmentPage.hidden=simulationPage!=='environment';runsPage.hidden=simulationPage!=='runs';
-    for(const [tab,id] of [[environmentTab,'environment'],[runsTab,'runs']]){tab.classList.toggle('is-active',simulationPage===id);tab.setAttribute('aria-pressed',String(simulationPage===id));}
+    if(!['spiceowl','environment','runs'].includes(simulationPage))simulationPage='spiceowl';
+    spiceowlPage.hidden=simulationPage!=='spiceowl';
+    environmentPage.hidden=simulationPage!=='environment';
+    runsPage.hidden=simulationPage!=='runs';
+    for(const [tab,id] of [[spiceowlTab,'spiceowl'],[environmentTab,'environment'],[runsTab,'runs']]){tab.classList.toggle('is-active',simulationPage===id);tab.setAttribute('aria-pressed',String(simulationPage===id));}
+    spiceowlPanel.render();
     renderCircuitSummary();
     renderRunsTab();
   }
   const environmentLoader=whenVisible(ui.slots.simulation,async()=>{
     environmentRoot.textContent='正在打开环境配置…';
     try{const {mountEnvironmentWizard}=await import('../../../modules/simulation/environment/panel.js');
-      environmentMount=mountEnvironmentWizard(environmentRoot,{requestAgentAssistance:host.requestAgentAssistance,adapter:host.onboarding,pendingStore:host.onboarding.pendingStore,getSource:host.getOnboardingSource,openWaveforms:host.openOnboardingWaveforms,onRequireConnector:feature=>workspaceHub?.requireConnector(feature),onOpenSshSetup:()=>host.onboarding.openSshSetup(),notify:ui.notify,onRun:job=>{renderRunsTab();ui.notify('远端仿真已提交：'+(job.job_id||job.run_id||'')+'；可在「运行与波形」跟踪进度。');}});
+      environmentMount=mountEnvironmentWizard(environmentRoot,{requestAgentAssistance:host.requestAgentAssistance,adapter:host.onboarding,pendingStore:host.onboarding.pendingStore,getSource:host.getOnboardingSource,openWaveforms:host.openOnboardingWaveforms,onRequireConnector:feature=>workspaceHub?.requireConnector(feature),onOpenSshSetup:()=>host.onboarding.openSshSetup(),notify:ui.notify,onRun:job=>{renderRunsTab();ui.notify('远端仿真已提交：'+(job.job_id||job.run_id||'')+'；可在「历史波形」跟踪进度。');}});
       unregisterEnvironment=host.onboardingSync.register(environmentMount.controller);renderRunsTab();return environmentMount;
     }catch(error){environmentRoot.textContent='环境配置加载失败：'+error.message;throw error;}
   },{onError:error=>ui.notify(error.message,{kind:'error'})});
@@ -258,13 +408,19 @@ export async function mountStudio({ui:providedUI}={}) {
     const connected=host.onboarding.getState().connected||host.libraryBridge.getState().connected||Boolean(remoteAI?.getConnectionState?.().connected);
     $('studio-identity').textContent=connected?'本机已连接':'网页模式';
     renderRunsTab();
+    spiceowlPanel.render();
   });
+  function showSpiceOwl(opts={}){
+    simulationPage='spiceowl';renderSimulationPage();ui.slots.simulation.setVisible(true);
+    if(opts.expand)void spiceowlPanel.expand(opts);
+  }
   async function showEnvironment(){
     simulationPage='environment';renderSimulationPage();ui.slots.simulation.setVisible(true);return environmentLoader.ensure();
   }
   function showRuns(){simulationPage='runs';renderSimulationPage();ui.slots.simulation.setVisible(true);void environmentLoader.ensure().then(renderRunsTab).catch(()=>{});}
+  spiceowlTab.onclick=()=>showSpiceOwl();
   environmentTab.onclick=()=>void showEnvironment().catch(error=>ui.notify(error.message,{kind:'error'}));runsTab.onclick=showRuns;renderSimulationPage();
-  window.addEventListener('pagehide',()=>{offOnboardingSync?.();offOnboardingState?.();verilogaJump?.destroy();verilogaPanel?.destroy();projectImporter?.destroy();welcomeGuide?.destroy();workspaceHub?.destroy();agentAssistance.destroy();aiLoader.dispose();environmentLoader.dispose();unregisterEnvironment?.();environmentMount?.destroy();host.onboardingSync.destroy();host.onboarding.disconnect();},{once:true});
+  window.addEventListener('pagehide',()=>{offOnboardingSync?.();offOnboardingState?.();spiceowlPanel?.destroy();host.spiceowl?.destroy();verilogaJump?.destroy();verilogaPanel?.destroy();projectImporter?.destroy();welcomeGuide?.destroy();workspaceHub?.destroy();agentAssistance.destroy();aiLoader.dispose();environmentLoader.dispose();unregisterEnvironment?.();environmentMount?.destroy();host.onboardingSync.destroy();host.onboarding.disconnect();},{once:true});
   let waveModule=null,waveMountTask=null;
   async function mountReferenceWaves(){
     if(waveformMount||!referenceActive()||onboardingWaves)return;
@@ -302,6 +458,7 @@ export async function mountStudio({ui:providedUI}={}) {
   register({id:'window.reset',menu:'window',label:'恢复默认布局',run:()=>ui.resetLayout()});
   register({id:'git.history',menu:'git',label:'电路版本管理',run:async()=>{ui.slots.versions.setVisible(true);const versions=await versionLoader.ensure();await versions.activate();}});
   register({id:'project.source',menu:'project',label:'查看 / 下载当前网表',run:()=>showSource()});
+  register({id:'simulation.spiceowl',menu:'simulation',label:'展开完整 SpiceOwl 仿真窗口',run:()=>showSpiceOwl({expand:true,page:'quickstart'})});
   register({id:'simulation.local',menu:'simulation',label:'如何连接本地仿真',run:()=>showGuide()});
   register({id:'simulation.environment',menu:'simulation',label:'连接服务器与匹配 PDK',run:showEnvironment});
   register({id:'simulation.runs',menu:'simulation',label:'运行记录与波形',run:showRuns});
@@ -478,7 +635,7 @@ export async function mountStudio({ui:providedUI}={}) {
     const heading=document.createElement('strong'),note=document.createElement('p');heading.textContent='此视图尚未关联仿真波形';note.textContent='已清除 RC 解析参考。公开原理图与运行结果分别管理，加载电路不会启动仿真。';empty.append(heading,note);root.append(empty);
   }
   function libraryInformation(){
-    simulationPage='environment';renderSimulationPage();
+    simulationPage='spiceowl';renderSimulationPage();
   }
   async function importNetlistProject(payload){
     if(switching)return false;
@@ -553,8 +710,8 @@ export async function mountStudio({ui:providedUI}={}) {
       fit();ui.slots.schematic?.setVisible(true);
       const depNote=supportCount?`（含 ${supportCount} 个依赖文件）`:'';
       const rnlNote=payload.rnlApplied&&payload.rnlStats?` · 已保留 RNL 原图几何（${payload.rnlStats.placed||0} 器件 / ${payload.rnlStats.wires||0} 连线）`:'';
-      $('studio-native-note').textContent=`${displayLabel}${depNote}${rnlNote} · ${errors.length?errors.length+' 项 RNL 诊断':'可直接与 AI 协作或配置远端 SSH 仿真'}`;
-      simulationPage='environment';renderSimulationPage();
+      $('studio-native-note').textContent=`${displayLabel}${depNote}${rnlNote} · ${errors.length?errors.length+' 项 RNL 诊断':'可直接与 AI 协作或同步到 SpiceOwl 运行仿真'}`;
+      simulationPage='spiceowl';renderSimulationPage();
       welcomeGuide?.setStep?.(3);
       if(host.onboarding.getState().connected){
         try{
@@ -627,7 +784,7 @@ export async function mountStudio({ui:providedUI}={}) {
       if(!opened||!doc||doc.failed||doc.diagnostics.some(d=>d.severity==='error'))throw Error('RC schematic failed to compile');
       activeLibrary=null;importedProject=null;context={project:{id:'rc-demo',sourceCommit:null},run:{runId:RUN},selection:null,loading:false,loadState:'ready',file:{path:PATH,currentTextSha256:hash,dirty:false},geometry:{bundleCommit:null,manifestSha256:hash,sourceMatch:true,state:'ready'}};
       $('studio-project').replaceChildren(new Option('RC · 入门电路','rc-demo'));$('studio-entry').replaceChildren(new Option('RNL 原理图','rc'));$('studio-run').replaceChildren(new Option('未关联仿真运行',''));
-      $('studio-native-note').textContent='内置 RC 入门电路 · RNL 布局 · 连接本机后可跑真实远端 Spectre 仿真';switching=false;simulationPage='environment';renderSimulationPage();emit();if(ui.slots.waveforms.isVisible())await mountReferenceWaves();showReferenceTraces();fit();ui.slots.schematic?.setVisible(true);syncAvailableVerilogA();verilogaJump?.clear();schematicSidebar?.refresh();schematicEditor?.resetBaselines();return true;
+      $('studio-native-note').textContent='内置 RC 入门电路 · RNL 布局 · 连接本机后可跑真实远端 Spectre 仿真';switching=false;simulationPage='spiceowl';renderSimulationPage();emit();if(ui.slots.waveforms.isVisible())await mountReferenceWaves();showReferenceTraces();fit();ui.slots.schematic?.setVisible(true);syncAvailableVerilogA();verilogaJump?.clear();schematicSidebar?.refresh();schematicEditor?.resetBaselines();return true;
     }catch(error){context={...context,run:null,selection:null,loading:false,loadState:'error'};emit();$('studio-native-note').textContent='RC 参考加载失败 · 无关联波形';throw error;}
     finally{switching=false;ui.setNativeState({loading:false,hidden:false});}
   }
@@ -749,7 +906,7 @@ export async function mountStudio({ui:providedUI}={}) {
     onConnect:connectDirect,
     onDisconnect:()=>{remoteAI?.disconnect?.();host.onboarding.disconnect();},
     onOpenAI:()=>{ui.slots.ai.setVisible(true);void aiLoader.ensure();},
-    onOpenSimulation:()=>{void showEnvironment().catch(panelError);},
+    onOpenSimulation:()=>{showSpiceOwl();},
   });
   projectImporter=createProjectImporter({
     doc:document,
@@ -774,7 +931,7 @@ export async function mountStudio({ui:providedUI}={}) {
     onImportSsh:()=>projectImporter.openSsh(),
     onBrowseProjects:()=>libraryManager.show(),
     onOpenAI:()=>{ui.slots.ai.setVisible(true);void aiLoader.ensure();},
-    onOpenSimulation:()=>{void showEnvironment().catch(panelError);},
+    onOpenSimulation:()=>{showSpiceOwl();},
     onOpenHub:()=>workspaceHub?.open(),
   });
   host.requireLocalConnector=feature=>workspaceHub?.requireConnector(feature);

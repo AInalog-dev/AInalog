@@ -20,6 +20,7 @@ from ic_gateway.service import check_pdk_scope_response
 from browser_pairing import Pairing, confirmation_html
 from browser_login import LocalLogin
 from library_workflow import WorkflowError
+from spiceowl_bridge import SpiceOwlBridgeError
 from platform_compat import discard_unread_body, is_owner_private_file, lock_file, unlock_file
 
 MAX_BODY = 16 * 1024 * 1024
@@ -33,6 +34,9 @@ SIMULATION_ROUTE = '/api/simulation/execute'
 ONBOARDING_PREFIX = '/api/simulation/onboarding/'
 ONBOARDING_READS = {'ssh-hosts','session','submission','waveforms/catalog','waveforms/mapping','waveforms/window','agent-tb','source','agent-tb/review','pdk-scopes'}
 ONBOARDING_WRITES = {'netlist','ssh-browse','ssh-import','ssh-export-schematic','ssh-setup-request','probe','discover-pdk','veriloga-headers','prepare','run','inspect','agent-tb/draft','agent-tb/prepare','analysis','select-pdk-scope'}
+SPICEOWL_EMBED_PREFIX = '/api/spiceowl/embed/'
+SPICEOWL_EMBED_READS = {'status', 'summary', 'waveforms/catalog', 'waveforms/window'}
+SPICEOWL_EMBED_WRITES = {'sync-circuit', 'watch-toggle', 'direct-read', 'direct-control'}
 
 def onboarding_entry_origin(headers):
     # This header is provenance only. The bearer/pairing guards run first.
@@ -99,6 +103,34 @@ class GatewayOnboarding:
 
     def write(self,operation,args,*,origin='interactive_client'):
         return self._request(operation,args,write=True,origin=origin)
+
+
+class GatewaySpiceOwlEmbed:
+    """Proxy embedded SpiceOwl bridge requests to a configured loopback gateway."""
+    def __init__(self, gateway):
+        self.gateway = gateway
+        self.available = False
+
+    def refresh(self):
+        try:
+            health = self.gateway.request('/api/health')
+            caps = health.get('capabilities', {}) if isinstance(health, dict) else {}
+            self.available = bool(caps.get('spiceowl_embed'))
+        except (Failure, OSError, ValueError, TypeError, AttributeError):
+            self.available = False
+
+    def dispatch_get(self, sub, params, *, parent_origin=None):
+        query = dict(params or {})
+        if parent_origin and 'parent_origin' not in query:
+            query['parent_origin'] = parent_origin
+        path = SPICEOWL_EMBED_PREFIX + sub + (('?' + urlencode(query)) if query else '')
+        return self.gateway.request(path, route_timeout=45)
+
+    def dispatch_post(self, sub, body, *, parent_origin=None):
+        payload = dict(body or {})
+        if parent_origin and 'parent_origin' not in payload:
+            payload['parent_origin'] = parent_origin
+        return self.gateway.request(SPICEOWL_EMBED_PREFIX + sub, payload, route_timeout=90)
 
 def node_config(config_path=None, gateway_url='http://127.0.0.1:8766', state_dir=None, codex_bin=None):
     config = load_config(config_path) if config_path else {'gateway_url': gateway_url}
@@ -170,6 +202,7 @@ class Node:
         self.library = None
         self.simulation = None
         self.onboarding = None
+        self.spiceowl_embed = None
         self.onboarding_review_base = getattr(getattr(getattr(routes, 'service', None), 'gateway', None), 'origin', None)
 
     def onboarding_result(self, data):
@@ -192,7 +225,9 @@ class Node:
 
     def info(self):
         if isinstance(self.onboarding,GatewayOnboarding):self.onboarding.refresh()
+        if isinstance(self.spiceowl_embed,GatewaySpiceOwlEmbed):self.spiceowl_embed.refresh()
         onboarding_enabled=self.onboarding is not None and self.onboarding.enabled
+        spiceowl_embed_available=bool(getattr(self.spiceowl_embed, 'available', False))
         return {'schema': 'circuitgit.remote-node.v1', 'node_id': self.node_id,
                 'name': self.label, 'single_owner': True,
                 'auth': 'bearer', 'account_source': 'operator-configured Codex runtime' if self.routes is not None else 'isolated simulation onboarding',
@@ -202,6 +237,7 @@ class Node:
                                  'local_developer_settings': self.development is not None,
                                  'library_workflow': self.library is not None,
                                  'simulation_workflow': self.simulation is not None,
+                                 'spiceowl_embed': spiceowl_embed_available,
                                  'simulation_onboarding': onboarding_enabled,
                                  'simulation_onboarding_api_version': '1' if onboarding_enabled else None,
                                  'simulation_onboarding_native_entry': onboarding_enabled,
@@ -360,7 +396,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def fail(self, error):
         discard_unread_body(self, MAX_BODY)
-        if isinstance(error, WorkflowError):
+        if isinstance(error, SpiceOwlBridgeError):
+            status, record = error.status, {'code': error.code, 'message': str(error)}
+        elif isinstance(error, WorkflowError):
             status, record = error.status, {'code': error.code, 'message': str(error), 'details': error.details}
         elif isinstance(error, PermissionError):
             status, record = 403, {'code': 'forbidden', 'message': str(error)}
@@ -393,7 +431,8 @@ class Handler(BaseHTTPRequestHandler):
             self.guard(False)
             path, _ = self.route()
             onboarding_route=path.startswith(ONBOARDING_PREFIX) and path[len(ONBOARDING_PREFIX):] in ONBOARDING_READS|ONBOARDING_WRITES
-            if path not in ('/node/info', '/health') and path not in LIBRARY_ROUTES and path != SIMULATION_ROUTE and not onboarding_route and not (path.startswith('/api/ai/') and path[8:] in GET_ROUTES | POST_ROUTES):
+            spiceowl_embed_route=path.startswith(SPICEOWL_EMBED_PREFIX) and path[len(SPICEOWL_EMBED_PREFIX):] in SPICEOWL_EMBED_READS|SPICEOWL_EMBED_WRITES
+            if path not in ('/node/info', '/health') and path not in LIBRARY_ROUTES and path != SIMULATION_ROUTE and not onboarding_route and not spiceowl_embed_route and not (path.startswith('/api/ai/') and path[8:] in GET_ROUTES | POST_ROUTES):
                 raise ValueError('Unknown preflight route')
             if self.headers.get('Access-Control-Request-Method') not in ('GET', 'POST'):
                 raise PermissionError('Method is not allowed')
@@ -429,6 +468,37 @@ class Handler(BaseHTTPRequestHandler):
             path, qs = self.route()
             if path == '/node/info' and not qs:
                 data = self.node.info()
+            elif path.startswith(SPICEOWL_EMBED_PREFIX) and path[len(SPICEOWL_EMBED_PREFIX):] in SPICEOWL_EMBED_READS:
+                embed = self.node.spiceowl_embed
+                if embed is None:
+                    raise PermissionError('Embedded SpiceOwl is unavailable on this connection')
+                sub = path[len(SPICEOWL_EMBED_PREFIX):]
+                caller_origin = self.headers.get('Origin') or ''
+                params = {k: v[0] for k, v in qs.items()}
+                parent_origin = params.get('parent_origin') or caller_origin
+                if isinstance(embed, GatewaySpiceOwlEmbed):
+                    data = embed.dispatch_get(sub, params, parent_origin=parent_origin)
+                elif sub == 'status':
+                    if params.get('start') == '1':
+                        data = embed.ensure_started(extra_frame_ancestors=[*self.node.origins, parent_origin])
+                    else:
+                        data = embed.status(parent_origin=parent_origin)
+                elif sub == 'summary':
+                    data = embed.summary(parent_origin=parent_origin, extra_frame_ancestors=[*self.node.origins, parent_origin])
+                elif sub == 'waveforms/catalog':
+                    data = embed.waveform_catalog(params.get('run_id', ''), allow_remote=params.get('allow_remote') == '1')
+                elif sub == 'waveforms/window':
+                    sig_list = [s for s in params.get('signals', '').split(',') if s.strip()]
+                    data = embed.waveform_window(
+                        params.get('run_id', ''),
+                        dataset=params.get('dataset', ''),
+                        signals=sig_list,
+                        x_min=float(params['x_min']) if params.get('x_min') else None,
+                        x_max=float(params['x_max']) if params.get('x_max') else None,
+                        max_points=int(params.get('max_points') or 2000),
+                    )
+                else:
+                    raise ValueError('Unknown embedded SpiceOwl read route')
             elif path.startswith(ONBOARDING_PREFIX) and path[len(ONBOARDING_PREFIX):] in ONBOARDING_READS:
                 if self.node.onboarding is None:raise PermissionError('Onboarding is unavailable on this connection')
                 data=self.node.onboarding_result(self.node.onboarding.read(path[len(ONBOARDING_PREFIX):],{k:v[0] for k,v in qs.items()},origin=onboarding_entry_origin(self.headers)))
@@ -482,6 +552,32 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(200, {'ok': True, 'data': data}); return
             self.guard()
             path, qs = self.route()
+            if path.startswith(SPICEOWL_EMBED_PREFIX) and path[len(SPICEOWL_EMBED_PREFIX):] in SPICEOWL_EMBED_WRITES:
+                token, browser_origin = self.browser_identity()
+                if not self.node.pairing.accepts(token, browser_origin):
+                    raise PermissionError('Embedded SpiceOwl actions require a confirmed local browser connection')
+                if qs:
+                    raise ValueError('Embedded SpiceOwl writes do not accept query fields')
+                embed = self.node.spiceowl_embed
+                if embed is None:
+                    raise PermissionError('Embedded SpiceOwl is unavailable on this connection')
+                sub = path[len(SPICEOWL_EMBED_PREFIX):]
+                body = self.body(4 * 1024 * 1024)
+                parent_origin = body.get('parent_origin') if isinstance(body.get('parent_origin'), str) else browser_origin
+                if isinstance(embed, GatewaySpiceOwlEmbed):
+                    data = embed.dispatch_post(sub, body, parent_origin=parent_origin)
+                elif sub == 'sync-circuit':
+                    payload = {k: v for k, v in body.items() if k != 'parent_origin'}
+                    data = embed.sync_circuit(payload, parent_origin=parent_origin, extra_frame_ancestors=[*self.node.origins, parent_origin])
+                elif sub == 'watch-toggle':
+                    data = embed.watch_toggle(body.get('enabled'), note=body.get('note'), extra_frame_ancestors=[*self.node.origins, parent_origin])
+                elif sub == 'direct-read':
+                    data = embed.direct_read(body.get('operation'), body.get('arguments'), extra_frame_ancestors=[*self.node.origins, parent_origin])
+                elif sub == 'direct-control':
+                    data = embed.direct_control(body.get('operation'), body.get('arguments'), extra_frame_ancestors=[*self.node.origins, parent_origin])
+                else:
+                    raise ValueError('Unknown embedded SpiceOwl write route')
+                self.send(200, {'ok': True, 'data': data}); return
             if path.startswith(ONBOARDING_PREFIX) and path[len(ONBOARDING_PREFIX):] in ONBOARDING_WRITES:
                 token,browser_origin=self.browser_identity()
                 if not self.node.pairing.accepts(token,browser_origin):raise PermissionError('Onboarding requires the confirmed local browser connection')
@@ -580,6 +676,7 @@ def main():
             node = Node(routes, token, args.allow_origin, node_id,
                         args.public_url or 'http://127.0.0.1:' + str(args.port), args.name)
             node.onboarding = GatewayOnboarding(routes.service.gateway)
+            node.spiceowl_embed = GatewaySpiceOwlEmbed(routes.service.gateway)
             node.login = LocalLogin(config)
             server = Server(('127.0.0.1', args.port), Handler)
             server.node = node

@@ -64,6 +64,7 @@ def codex_payload():
         payload['gateway/'+name]=(ROOT/'tools/workbench'/name).read_bytes()
     payload['gateway/testbench_bundle.py']=(ROOT/'tools/ci/testbench_bundle.py').read_bytes()
     payload['gateway/spiceowl_readonly.py']=(ROOT/'tools/workbench/spiceowl_readonly.py').read_bytes()
+    payload['gateway/spiceowl_bridge.py']=(ROOT/'tools/workbench/spiceowl_bridge.py').read_bytes()
     payload['library-testbenches.json']=(ROOT/'config/library-testbenches.json').read_bytes()
     payload['gateway-web/index.html']=b'<!doctype html><meta charset="utf-8"><title>IC Workbench</title><p>IC Workbench gateway is running. Open the schematic, waveform or simulation window in Codex.</p>'
     return payload

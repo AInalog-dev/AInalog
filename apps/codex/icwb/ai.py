@@ -136,7 +136,8 @@ observation times and synthetic labels; read_at is only a local read. SpiceOwl n
 and CircuitGit Runner records are separate identities. Use ic_sim_runtime for the current CircuitGit project's cached
 host/resources and diagnostics, and ic_sim_saved_run for an exact saved Runner run and its report/history. Missing
 resource history remains unavailable. Use the existing ic_onboarding_* and ic_sim_* execution/review chain for actions;
-read-only evidence never approves a plan, grants execution scope, or authorizes replay.'''
+read-only evidence never approves a plan, grants execution scope, or authorizes replay.
+For the embedded SpiceOwl workspace (SSH host pool, direct runs, interactive HTML/SVG reports, Night Watch night_watch.py, and SpiceOwl skills), use ic_spiceowl_direct_read to inspect live state and ic_spiceowl_direct_control to generate/save reports, dry-run or update Night Watch rules, or query/collect/cancel direct runs through this single unified Agent channel; never spawn a second Agent or separate SpiceOwl connector.'''
 
 SUPERVISED_INSTRUCTIONS = '''You are the IC Workbench circuit engineering assistant running in supervised full-capability mode.
 You have full native Codex capabilities (Shell/unified_exec, Python, freeform file patching, skill search, image viewing, js_repl)

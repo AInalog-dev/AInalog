@@ -481,7 +481,11 @@ export function createOnboardingBridge({gateway=null,win=globalThis.window,pair=
       },
     });
   }
+  async function requestSpiceOwl(subpath,{method='GET',body,timeout=30000}={}){
+    requireValue(transport&&connectionId,'请先连接 CircuitGit 本机连接器。','onboarding_disconnected');
+    return transport.request('/spiceowl/embed/'+subpath,{method,body,timeout});
+  }
   const methods=Object.fromEntries(Object.keys(ONBOARDING_OPERATIONS).map(name=>[name,args=>request(name,args)]));
-  return Object.freeze({...methods,openAgentTestbenchReview,openSshSetup,waveformApi,getState,connect,bindClient,unbindClient,adoptIntake,disconnect,pendingStore,
+  return Object.freeze({...methods,openAgentTestbenchReview,openSshSetup,waveformApi,requestSpiceOwl,getState,connect,bindClient,unbindClient,adoptIntake,disconnect,pendingStore,
     getSessionState:()=>clone(sessions.get(selectedIntakeId)||null),subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn);}});
 }

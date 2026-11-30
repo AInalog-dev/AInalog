@@ -265,6 +265,7 @@ def build_plan(*, quick=False, include_spiceowl=False, has_node=True):
             ('tools/workbench/test_onboarding_discovery_budget.py', _py_unit('tools/workbench/test_onboarding_discovery_budget.py')),
             ('tools/workbench/test_onboarding_foundation.py', _py_unit('tools/workbench/test_onboarding_foundation.py')),
             ('tools/workbench/test_onboarding_http.py', _py_unit('tools/workbench/test_onboarding_http.py')),
+            ('tools/workbench/test_spiceowl_bridge.py', _py_unit('tools/workbench/test_spiceowl_bridge.py')),
             ('tools/workbench/test_spiceowl_pool.py', _py_unit('tools/workbench/test_spiceowl_pool.py')),
             ('tools/workbench/test_spiceowl_readonly.py', _py_unit('tools/workbench/test_spiceowl_readonly.py')),
         ]

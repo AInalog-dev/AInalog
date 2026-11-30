@@ -14,6 +14,7 @@ import rnl_sync
 from supervision import Supervision, execution_target
 from simulation_runtime import SimulationRuntime
 from spiceowl_readonly import SpiceReadAdapter,SpiceReadError
+from spiceowl_bridge import ManagedSpiceOwl,SpiceOwlBridgeError
 from library_workflow import LibraryWorkflow,WorkflowError,relative_path as library_relative_path
 from platform_compat import discard_unread_body
 
@@ -181,6 +182,17 @@ class Application:
         self.simulation=SimulationRuntime(self)
         from onboarding_runtime import OnboardingRuntime
         self.onboarding=OnboardingRuntime(self)
+        embed_cfg=cfg.get('spiceowl_embed') if isinstance(cfg.get('spiceowl_embed'),dict) else {}
+        ssh_cfg_path=(cfg.get('onboarding') or {}).get('ssh_config') if isinstance(cfg.get('onboarding'),dict) else None
+        ssh_dir=Path(ssh_cfg_path).expanduser().parent if isinstance(ssh_cfg_path,str) and ssh_cfg_path else None
+        self.spiceowl_embed=ManagedSpiceOwl(
+            fallback_data_dir=runtime/'spiceowl',
+            preferred_data_dir=Path(embed_cfg['data_dir']) if isinstance(embed_cfg.get('data_dir'),str) and embed_cfg.get('data_dir') else None,
+            ssh_dir=ssh_dir,
+            allowed_origins=embed_cfg.get('allowed_origins') or (),
+            frame_ancestors=embed_cfg.get('frame_ancestors') or (),
+            use_home_store=bool(embed_cfg.get('use_home_store',True)),
+        )
         self.mount_ai()
     def mount_ai(self):
         """Build the AI routes from the configured client file; None means no agent is configured."""
@@ -192,7 +204,7 @@ class Application:
         from icwb.host import AiRoutes
         from icwb.service import Service,load_config
         client_config=load_config(self.cfg['ai_client_config'])
-        client_config={**client_config,'spiceowl_readonly':{'enabled':self.spiceowl_reads.enabled}}
+        client_config={**client_config,'spiceowl_readonly':{'enabled':self.spiceowl_reads.enabled},'spiceowl_embed':{'enabled':bool(getattr(self,'spiceowl_embed',None) and self.spiceowl_embed.available)}}
         if self.onboarding.enabled:
             client_config={**client_config,'onboarding_review_authority_key_file':str(self.onboarding.review_authority_key_file)}
         self.ai=AiRoutes(Service(client_config))
@@ -298,12 +310,14 @@ class Handler(BaseHTTPRequestHandler):
         # A rejected POST may still have unread body bytes. Do not interpret them
         # as the next request after a token/Origin/size error.
         if status>=400:self.close_connection=True
-        self.send_response(status);self.send_header('Content-Type',ctype);self.send_header('Content-Length',str(len(raw)));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Referrer-Policy','no-referrer');self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self'; frame-src 'self'; object-src 'none'; frame-ancestors 'self'")
+        self.send_response(status);self.send_header('Content-Type',ctype);self.send_header('Content-Length',str(len(raw)));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Referrer-Policy','no-referrer');self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self'; frame-src 'self' http://127.0.0.1:* http://localhost:*; object-src 'none'; frame-ancestors 'self'")
         for key,value in (headers or {}).items():self.send_header(key,value)
         self.end_headers();self.wfile.write(raw)
     def response(self,data,status=200):self.send(status,{'ok':True,'data':data})
     def error(self,e):
         discard_unread_body(self,2*1024*1024)
+        if isinstance(e,SpiceOwlBridgeError):
+            return self.send(e.status,{'ok':False,'error':{'code':e.code,'message':str(e),'details':{}}})
         if isinstance(e,SpiceReadError):
             return self.send(e.status,{'ok':False,'error':{'code':e.code,'message':str(e),'details':{}}})
         if isinstance(e,VersionControlError):
@@ -348,7 +362,29 @@ class Handler(BaseHTTPRequestHandler):
                 return self.response({'api_version':'1','mode':'live','mutation_token':self.app.token,
                     'connection_id':getattr(onboarding,'connection_id',None),
                     'ai_activity':{'running_summaries':self.app.ai.commit_summary_activity()['running_count'] if self.app.ai else 0},
-                    'capabilities':{'ai':self.app.ai is not None,'library_workflow':getattr(self.app,'library',None) is not None,'git':not cfg.get('onboarding_only',False),'runner':True,'publish':not cfg.get('local_only',False),'supervision':True,'submission_lookup':True,'spiceowl_readonly':getattr(getattr(self.app,'spiceowl_reads',None),'enabled',False),'simulation_onboarding':onboarding_enabled,'simulation_onboarding_api_version':'1' if onboarding_enabled else None,'simulation_onboarding_native_entry':onboarding_enabled,'simulation_onboarding_ssh_import':onboarding_enabled,'simulation_backend':simulation_backend_info(getattr(self.app,'site',None)),'viewer':(self.app.web/'viewer-adapter/index.js').exists(),**({'chat':False} if cfg.get('onboarding_only') else {})}})
+                    'capabilities':{'ai':self.app.ai is not None,'library_workflow':getattr(self.app,'library',None) is not None,'git':not cfg.get('onboarding_only',False),'runner':True,'publish':not cfg.get('local_only',False),'supervision':True,'submission_lookup':True,'spiceowl_readonly':getattr(getattr(self.app,'spiceowl_reads',None),'enabled',False),'spiceowl_embed':bool(getattr(getattr(self.app,'spiceowl_embed',None),'available',False)),'simulation_onboarding':onboarding_enabled,'simulation_onboarding_api_version':'1' if onboarding_enabled else None,'simulation_onboarding_native_entry':onboarding_enabled,'simulation_onboarding_ssh_import':onboarding_enabled,'simulation_backend':simulation_backend_info(getattr(self.app,'site',None)),'viewer':(self.app.web/'viewer-adapter/index.js').exists(),**({'chat':False} if cfg.get('onboarding_only') else {})}})
+            if path.startswith('/api/spiceowl/embed/'):
+                embed=getattr(self.app,'spiceowl_embed',None)
+                if embed is None:raise FileNotFoundError('Embedded SpiceOwl bridge is not configured')
+                local_origin='http://127.0.0.1:'+str(self.server.server_port)
+                sub=path[len('/api/spiceowl/embed/'):]
+                parent_origin=get('parent_origin') or local_origin
+                if sub=='status':
+                    if get('start')=='1':return self.response(embed.ensure_started(extra_frame_ancestors=[local_origin,parent_origin]))
+                    return self.response(embed.status(parent_origin=parent_origin))
+                if sub=='summary':
+                    return self.response(embed.summary(parent_origin=parent_origin,extra_frame_ancestors=[local_origin,parent_origin]))
+                if sub=='waveforms/catalog':
+                    return self.response(embed.waveform_catalog(get('run_id'),allow_remote=get('allow_remote')=='1'))
+                if sub=='waveforms/window':
+                    sig_list=[s for s in get('signals').split(',') if s.strip()]
+                    return self.response(embed.waveform_window(
+                        get('run_id'),dataset=get('dataset'),signals=sig_list,
+                        x_min=float(get('x_min')) if get('x_min') else None,
+                        x_max=float(get('x_max')) if get('x_max') else None,
+                        max_points=int(get('max_points') or 2000),
+                    ))
+                raise FileNotFoundError('Unknown embedded SpiceOwl route')
             if path.startswith('/api/spiceowl/read/'):
                 if len(u.query)>1024:raise ValueError('SpiceOwl read query exceeds its bound')
                 query=parse_qs(u.query,keep_blank_values=True,strict_parsing=True,max_num_fields=2) if u.query else {}
@@ -530,6 +566,22 @@ class Handler(BaseHTTPRequestHandler):
                 if b['operation'] not in LibraryWorkflow.READ_OPERATIONS:
                     raise ValueError('Unsupported library read operation')
                 return self.response(lib.dispatch(b['operation'],b['args']))
+            if path.startswith('/api/spiceowl/embed/'):
+                embed=getattr(self.app,'spiceowl_embed',None)
+                if embed is None:raise FileNotFoundError('Embedded SpiceOwl bridge is not configured')
+                local_origin='http://127.0.0.1:'+str(self.server.server_port)
+                sub=path[len('/api/spiceowl/embed/'):]
+                parent_origin=b.get('parent_origin') if isinstance(b.get('parent_origin'),str) else local_origin
+                if sub=='sync-circuit':
+                    payload={k:v for k,v in b.items() if k!='parent_origin'}
+                    return self.response(embed.sync_circuit(payload,parent_origin=parent_origin,extra_frame_ancestors=[local_origin,parent_origin]))
+                if sub=='watch-toggle':
+                    return self.response(embed.watch_toggle(b.get('enabled'),note=b.get('note'),extra_frame_ancestors=[local_origin,parent_origin]))
+                if sub=='direct-read':
+                    return self.response(embed.direct_read(b.get('operation'),b.get('arguments'),extra_frame_ancestors=[local_origin,parent_origin]))
+                if sub=='direct-control':
+                    return self.response(embed.direct_control(b.get('operation'),b.get('arguments'),extra_frame_ancestors=[local_origin,parent_origin]))
+                raise FileNotFoundError('Unknown embedded SpiceOwl write route')
             if path=='/api/simulation/backend':
                 return self.response(configure_local_simulation_backend(self.app,b))
             if path=='/api/simulation/resources/scan':
@@ -591,6 +643,8 @@ def main():
     try:server.serve_forever()
     except KeyboardInterrupt:pass
     finally:
-        server.server_close();app.onboarding.close();app.simulation.close();app.pool.shutdown(wait=False)
+        server.server_close();app.onboarding.close();app.simulation.close()
+        if getattr(app,'spiceowl_embed',None) is not None:app.spiceowl_embed.close()
+        app.pool.shutdown(wait=False)
         if app.ai is not None:app.ai.close()
 if __name__=='__main__':main()

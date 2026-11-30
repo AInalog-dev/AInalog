@@ -6,6 +6,7 @@ import {mountEnvironmentWizard} from './environment/panel.js';
 import {onboardingWaveformsAvailable} from './environment/model.js';
 import {environmentAgentAssistance} from './agent-assistance.js';
 import {mountLocalBackend} from './local-backend.js';
+import {mountSpiceOwlPanel} from './spiceowl-panel.js';
 
 const ANALYSIS_FIELDS=[['stop','结束时间','s（n / p）'],['maxstep','最大步长','s（n / p）'],['errpreset','精度预设',''],['method','积分方法',''],['maxiters','迭代上限','次']];
 const RUN_LABELS={queued:'排队中',preflight:'预检中',submitted:'已提交',running:'运行中',running_observed:'运行中（已观察）',collecting:'收集中',archiving:'归档中',archived:'已归档',collected:'已收集',simulator_complete_pending_measurements:'仿真结束 · 待测量',simulator_failed:'仿真失败',input_hash_failure:'输入校验失败',job_setup_failed:'任务准备失败',preflight_failed:'预检失败',unknown:'状态未知',reconcile_required:'待核对'};
@@ -29,12 +30,30 @@ export function mount(host) {
   const sheet=document.createElement('link');sheet.rel='stylesheet';sheet.href=new URL('./style.css',import.meta.url).href;document.head.append(sheet);
   const supervisionRoot=document.createElement('section');
   const supervision=mountSupervision(supervisionRoot,{host});
-  let controller=null,disposed=false,page='environment',pageIdentity=null,parameterQuery='',identity=null,targetKind='voltage',targetPath='',targetTerminal='';
+  const hasSpiceOwl=Boolean(host.spiceowl);
+  let controller=null,disposed=false,page=hasSpiceOwl?'spiceowl':'environment',pageIdentity=null,parameterQuery='',identity=null,targetKind='voltage',targetPath='',targetTerminal='';
+  const spiceowlRoot=document.createElement('section');
   const runtimeRoot=document.createElement('section');
   const environmentRoot=document.createElement('section');
   const localBackendRoot=document.createElement('section');
   const localBackend=mountLocalBackend(localBackendRoot,{gateway:host.gateway,notify:host.notify,onConfigured:async()=>{await host.refresh?.({project:true});await controller?.reload?.();}});
   const requestAgentAssistance=typeof host.requestAgentAssistance==='function'?request=>host.requestAgentAssistance(request):null;
+  const spiceowlPanel=hasSpiceOwl?mountSpiceOwlPanel(spiceowlRoot,{
+    adapter:host.spiceowl,
+    getActiveCircuit:()=>host.getSpiceOwlCircuit?.()||null,
+    onAskAgent:requestAgentAssistance?(req=>{
+      const raw=typeof req?.prompt==='string'&&req.prompt.trim()?req.prompt.trim():'请协助分析当前 SpiceOwl 仿真状态。';
+      return requestAgentAssistance({
+        kind:req?.action==='watch_script_edit'?'environment':'diagnosis',
+        prompt:raw.length>650?raw.slice(0,650)+'…':raw,
+        context:{schema:'ic.simulation.agent-assistance.v1',origin:'runtime',source:'spiceowl_embed',action:String(req?.action||'spiceowl_assist'),title:String(req?.title||'SpiceOwl 仿真协作'),run_id:req?.run_id||null,scope:req?.scope||null,project:req?.project||null,testbench:req?.testbench||null},
+      });
+    }):null,
+    onOpenRunWaveforms:host.openSpiceOwlWaveforms||null,
+    openExternalUrl:host.openExternalUrl||null,
+    localBackendRoot,
+    notify:host.notify,
+  }):null;
   const environment=mountEnvironmentWizard(environmentRoot,{adapter:host.onboarding,pendingStore:host.onboarding?.pendingStore,getSource:host.getOnboardingSource,onRun:host.onboarding?.onRun,openWaveforms:host.openOnboardingWaveforms,canOpenWaveforms:host.canOpenOnboardingWaveforms,requestAgentAssistance,notify:host.notify});
   const unregisterEnvironment=host.onboardingSync?.register(environment.controller);
   const offOnboardingSync=host.onboardingSync?.subscribe?.(()=>render());
@@ -92,12 +111,12 @@ export function mount(host) {
     const key=JSON.stringify([s.projectId,s.configurationId,s.sourceCommit]);
     if(identity!==key){identity=key;parameterQuery='';targetPath='';targetTerminal='';}
     const mode=host.getSimulationMode?.()||(s.configurations.length?'project':'environment'),entry=JSON.stringify([s.projectId,mode]);
-    if(pageIdentity!==entry){pageIdentity=entry;page=mode==='environment'?'environment':'config';}
+    if(pageIdentity!==entry){pageIdentity=entry;page=mode==='environment'?(hasSpiceOwl?'spiceowl':'environment'):'config';}
     root.replaceChildren();
     const dirty=controller.draftDirty(),blocked=!!s.busy||controller.receipts.busy||s.contextBlocked||s.suspended;
     const head=el('header',undefined,'ic-sim-heading');
-    head.append(el('h2','仿真'),badge(page==='environment'?'环境与 PDK':s.busy||(s.suspended?'操作已暂停':s.contextBlocked?'等待配置身份':dirty?'未保存草稿':'已保存配置'),s.busy?'active':dirty?'draft':''));root.append(head);
-    if(page!=='environment'){
+    head.append(el('h2','仿真'),badge(page==='spiceowl'?'SpiceOwl 引擎':page==='environment'?'环境与 PDK':s.busy||(s.suspended?'操作已暂停':s.contextBlocked?'等待配置身份':dirty?'未保存草稿':'已保存配置'),s.busy?'active':dirty?'draft':''));root.append(head);
+    if(page!=='environment'&&page!=='spiceowl'){
     const selector=el('div',undefined,'ic-sim-config-selector');
     select(selector,'配置','configuration',s.configurations.map(c=>[c.id,c.name||c.id]),s.configurationId||'',id=>controller.chooseConfiguration(id),!!s.busy||controller.receipts.busy);
     const reload=button('重新读取',()=>controller.reload(),!!s.busy||controller.receipts.busy,'ic-sim-quiet');selector.append(reload);root.append(selector);
@@ -116,12 +135,14 @@ export function mount(host) {
     }
     const envSession=environment.controller?.state?.session||null,envJob=envSession?.job||null;
     const nav=el('nav',undefined,'ic-sim-nav');nav.setAttribute('aria-label','仿真工作流');
-    for(const [id,label] of [['environment','环境与 PDK'],['config','配置'],['workflow','提交'],['jobs','运行 · '+(projectRuns(s).length+(envJob?1:0))],['runtime','资源与监控']]){
+    const tabs=[...(hasSpiceOwl?[['spiceowl','🦉 SpiceOwl']]:[]),['environment','经典向导'],['config','配置'],['workflow','提交'],['jobs','运行 · '+(projectRuns(s).length+(envJob?1:0))],['runtime','资源与监控']];
+    for(const [id,label] of tabs){
       const tab=button(label,()=>showPage(id),false,page===id?'is-active':'');tab.dataset.field='page-'+id;tab.setAttribute('aria-pressed',String(page===id));nav.append(tab);
     }root.append(nav);
-    const configPage=el('div',undefined,'ic-sim-page'),workflowPage=el('div',undefined,'ic-sim-page'),jobsPage=el('div',undefined,'ic-sim-page'),runtimePage=el('div',undefined,'ic-sim-page'),environmentPage=el('div',undefined,'ic-sim-page');
-    for(const [node,id] of [[environmentPage,'environment'],[configPage,'config'],[workflowPage,'workflow'],[jobsPage,'jobs'],[runtimePage,'runtime']]){node.dataset.page=id;node.hidden=page!==id;root.append(node);}
-    environmentPage.append(el('h3','连接远端服务器 & 自动匹配商业 PDK'),environmentRoot,localBackendRoot);
+    const spiceowlPage=el('div',undefined,'ic-sim-page'),configPage=el('div',undefined,'ic-sim-page'),workflowPage=el('div',undefined,'ic-sim-page'),jobsPage=el('div',undefined,'ic-sim-page'),runtimePage=el('div',undefined,'ic-sim-page'),environmentPage=el('div',undefined,'ic-sim-page');
+    for(const [node,id] of [...(hasSpiceOwl?[[spiceowlPage,'spiceowl']]:[]),[environmentPage,'environment'],[configPage,'config'],[workflowPage,'workflow'],[jobsPage,'jobs'],[runtimePage,'runtime']]){node.dataset.page=id;node.hidden=page!==id;root.append(node);}
+    if(hasSpiceOwl){spiceowlPage.append(spiceowlRoot);spiceowlPanel?.render();}
+    environmentPage.append(el('h3','连接远端服务器 & 自动匹配商业 PDK'),environmentRoot,...(hasSpiceOwl?[]:[localBackendRoot]));
     runtimePage.append(runtimeRoot);runtime.setActive(page==='runtime');
     if(s.descriptor){
       let conf=null;try{conf=readDraft(s.draftText);}catch(error){note(configPage,'JSON：'+error.message,'ic-sim-error');}
@@ -359,6 +380,7 @@ export function mount(host) {
   const selectedReceipt=()=>{const id=controller.receipts.selectedId();if(!id)throw Error('请先选择一个任务。');return id;};
   const selectedPolicy=()=>controller.receipts.policy(controller.receipts.selectedId());
   const commands=[
+    ...(hasSpiceOwl?[{id:'simulation.spiceowl',menu:'simulation',label:'展开完整 SpiceOwl 窗口',run:()=>{slot.setVisible(true);showPage('spiceowl');void spiceowlPanel?.expand({page:'quickstart'});}}]:[]),
     {id:'simulation.environment',menu:'simulation',label:'环境与 PDK…',run:()=>{slot.setVisible(true);showPage('environment');}},
     {id:'simulation.configure',menu:'simulation',label:'仿真配置…',run:()=>{slot.setVisible(true);showPage('config');}},
     {id:'simulation.plan',menu:'simulation',label:'生成配置计划',run:call(()=>controller.plan()),enabled:()=>!!controller.state.descriptor&&!controller.state.busy&&!controller.draftDirty()&&!controller.state.contextBlocked&&!controller.state.suspended},
@@ -368,5 +390,5 @@ export function mount(host) {
     {id:'git.archive-run',menu:'git',label:'归档选中任务至私有 GitHub',run:call(()=>controller.receipts.archive(selectedReceipt())),enabled:()=>selectedPolicy().archive===true},
     {id:'simulation.receipt',menu:'simulation',label:'查看选中任务的本地回执',run:call(()=>{slot.setVisible(true);const id=selectedReceipt();page='jobs';opened.add('receipt-'+id);const box=[...root.querySelectorAll('[data-detail]')].find(e=>e.dataset.detail==='receipt-'+id);if(box)box.open=true;return controller.receipts.inspect(id);}),enabled:()=>!!controller.receipts.selectedId()&&!controller.receipts.busy}
   ].map(c=>host.registerCommand(c));
-  return {environment,destroy(){disposed=true;window.removeEventListener('beforeunload',protectDrafts);offOnboardingSync?.();offOnboardingBridge?.();unregisterEnvironment?.();controller.destroy();supervision.destroy();runtime.destroy();localBackend.destroy();environment.destroy();commands.forEach(remove=>remove());sheet.remove();root.remove();}};
+  return {environment,spiceowl:spiceowlPanel,destroy(){disposed=true;window.removeEventListener('beforeunload',protectDrafts);offOnboardingSync?.();offOnboardingBridge?.();unregisterEnvironment?.();spiceowlPanel?.destroy();controller.destroy();supervision.destroy();runtime.destroy();localBackend.destroy();environment.destroy();commands.forEach(remove=>remove());sheet.remove();root.remove();}};
 }

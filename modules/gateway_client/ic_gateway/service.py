@@ -733,6 +733,14 @@ class Service:
         check(op not in self.disabled, 'Operation disabled by installed policy', 'forbidden', 4)
         a = arguments
         if op in ONBOARDING_ROUTES:return self.onboarding(op,a)
+        if op == 'spiceowl_direct_read':
+            check((self.config.get('spiceowl_embed') or {}).get('enabled') is True,
+                  'Embedded SpiceOwl tools are not enabled in this installed client.', 'spiceowl_embed_unavailable', 4)
+            return self.gateway.request('/api/spiceowl/embed/direct-read', {'operation': a['operation'], 'arguments': a.get('arguments') or {}}, route_timeout=45)
+        if op == 'spiceowl_direct_control':
+            check((self.config.get('spiceowl_embed') or {}).get('enabled') is True,
+                  'Embedded SpiceOwl tools are not enabled in this installed client.', 'spiceowl_embed_unavailable', 4)
+            return self.gateway.request('/api/spiceowl/embed/direct-control', {'operation': a['operation'], 'arguments': a['arguments']}, route_timeout=90)
         if op in SPICEOWL_READS:
             check((self.config.get('spiceowl_readonly') or {}).get('enabled') is True,
                   'SpiceOwl stored reads are not enabled in this installed client.', 'spiceowl_read_unavailable', 4)

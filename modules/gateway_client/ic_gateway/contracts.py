@@ -255,13 +255,52 @@ DESCRIPTIONS.update({
 DESCRIPTIONS['onboarding_netlist'] += ' Use mode:agent-tb for a general circuit and optional literal support_files; support names are relative include identities, never filesystem paths to read.'
 DESCRIPTIONS['onboarding_run'] += ' An agent-authored testbench returns a pending host-human review request; only the correlated human review can dispatch it. Never approve it as an agent.'
 
+# Embedded SpiceOwl workspace bridge: drives the latest in-process SpiceOwl
+# direct runs, interactive HTML/SVG reports, Night Watch script, host pool, and
+# engineering skills through CircuitGit's single unified Agent channel.
+SPICEOWL_DIRECT_READ_OPS = [
+    'summary', 'hosts', 'runs', 'run_detail', 'watch_script', 'watch_events',
+    'scope_report', 'waveform_index', 'waveform_measure', 'skills',
+]
+SPICEOWL_DIRECT_CONTROL_OPS = [
+    'instant_report', 'save_ai_report', 'instant_scope_report', 'save_scope_report',
+    'update_watch_config', 'save_watch_script', 'test_watch_script', 'record_watch_decision',
+    'run_status', 'run_collect', 'run_cancel', 'sync_circuit',
+]
+SCHEMAS.update({
+    'spiceowl_direct_read': obj({
+        'operation': {'type': 'string', 'enum': SPICEOWL_DIRECT_READ_OPS},
+        'arguments': SEMANTIC_OBJECT,
+    }, ('operation',)),
+    'spiceowl_direct_control': obj({
+        'operation': {'type': 'string', 'enum': SPICEOWL_DIRECT_CONTROL_OPS},
+        'arguments': SEMANTIC_OBJECT,
+    }, ('operation', 'arguments')),
+})
+READ_ONLY.add('spiceowl_direct_read')
+DESCRIPTIONS.update({
+    'spiceowl_direct_read': 'Read live local state from the embedded SpiceOwl engine (hosts, direct runs, run details, Night Watch script/events, scope reports, saved waveform index/measurements, and built-in skills) through this single Agent channel. Never starts a second Agent or implicit SSH.',
+    'spiceowl_direct_control': 'Drive the embedded SpiceOwl engine through this single Agent channel: generate/save interactive HTML/SVG run or scope reports, edit/dry-run Night Watch night_watch.py or record recovery decisions, sync active circuit netlists, or query/collect/cancel direct runs. Respects approval and permission mode; never spawns a second Agent.',
+})
+
+
+SPICEOWL_DIRECT_TOOLS = frozenset({'spiceowl_direct_read', 'spiceowl_direct_control'})
+
+
+def _tool_visible(name, config):
+    if config is None:
+        return True
+    if name in SPICEOWL_READS:
+        return isinstance(config, dict) and isinstance(config.get('spiceowl_readonly'), dict) and config['spiceowl_readonly'].get('enabled') is True
+    if name in SPICEOWL_DIRECT_TOOLS:
+        return isinstance(config, dict) and isinstance(config.get('spiceowl_embed'), dict) and config['spiceowl_embed'].get('enabled') is True
+    return True
+
 
 def tools(config=None):
     return [{'name': 'ic_' + name, 'description': DESCRIPTIONS[name], 'inputSchema': schema,
-             'annotations': {'readOnlyHint': name in READ_ONLY, 'destructiveHint': name in MUTATIONS or name in {'sim_execute','onboarding_probe','onboarding_run','onboarding_inspect'},
-                             'idempotentHint': name not in {'onboarding_netlist','onboarding_probe','onboarding_discover_pdk','onboarding_veriloga_headers','onboarding_select_pdk_scope','onboarding_prepare','onboarding_agent_tb_draft','onboarding_agent_tb_prepare'},
-                             'openWorldHint': name in {'sim_preflight','sim_status','sim_execute','onboarding_probe','onboarding_discover_pdk','onboarding_veriloga_headers','onboarding_prepare','onboarding_run','onboarding_inspect'} | MUTATIONS}}
+             'annotations': {'readOnlyHint': name in READ_ONLY, 'destructiveHint': name in MUTATIONS or name in {'sim_execute','onboarding_probe','onboarding_run','onboarding_inspect','spiceowl_direct_control'},
+                             'idempotentHint': name not in {'onboarding_netlist','onboarding_probe','onboarding_discover_pdk','onboarding_veriloga_headers','onboarding_select_pdk_scope','onboarding_prepare','onboarding_agent_tb_draft','onboarding_agent_tb_prepare','spiceowl_direct_control'},
+                             'openWorldHint': name in {'sim_preflight','sim_status','sim_execute','onboarding_probe','onboarding_discover_pdk','onboarding_veriloga_headers','onboarding_prepare','onboarding_run','onboarding_inspect','spiceowl_direct_control'} | MUTATIONS}}
             for name, schema in SCHEMAS.items()
-            if name not in SPICEOWL_READS or config is None or
-                isinstance(config,dict) and isinstance(config.get('spiceowl_readonly'),dict) and
-                config['spiceowl_readonly'].get('enabled') is True]
+            if _tool_visible(name, config)]

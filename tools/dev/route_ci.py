@@ -21,7 +21,7 @@ DOCS_RE = re.compile(
 )
 
 FRONTEND_RE = re.compile(
-    r'^(?:apps/web/|modules/(?:context|waveforms|library|workspace)/|'
+    r'^(?:apps/web/|modules/(?:context|waveforms|library|workspace|simulation)/|'
     r'tools/viewer/|tools/dev/build_pages\.py$|package\.json$|workspace\.json$|'
     r'tests/(?:demo|context|native|waveforms)/[^/]+\.mjs$|'
     r'tests/(?:studio|remote|library|ai|workflow)/[^/]+\.mjs$|'

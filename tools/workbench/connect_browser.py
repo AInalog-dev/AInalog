@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'apps/codex'))
 from icwb.host import AiRoutes
 from icwb.service import Service
-from remote_node import Server, Handler, Node, GatewayOnboarding, node_config, node_identity
+from remote_node import Server, Handler, Node, GatewayOnboarding, GatewaySpiceOwlEmbed, node_config, node_identity
 from browser_login import LocalLogin
 from browser_development import LocalDevelopment
 from browser_ssh_setup import LocalSshSetup
@@ -171,6 +171,8 @@ def main():
             config.update(library_configuration(ROOT, state))
             if app is not None and getattr(app.onboarding, 'review_authority_key_file', None):
                 config['onboarding_review_authority_key_file'] = str(app.onboarding.review_authority_key_file)
+            if app is not None and getattr(app, 'spiceowl_embed', None) is not None and app.spiceowl_embed.available:
+                config['spiceowl_embed'] = {'enabled': True}
             if cfg and cfg.get('simulation_direct'):
                 config['simulation_direct'] = dict(cfg['simulation_direct'])
             token, identity, _ = node_identity(Path(config['state_dir']))
@@ -181,8 +183,12 @@ def main():
             node = Node(routes, token, ['https://circuitgit-dev.github.io', *args.allow_origin], identity, 'http://127.0.0.1:'+str(browser.server_port), '本机 Codex')
             if gateway:
                 node.onboarding = gateway.app.onboarding
+                node.spiceowl_embed = gateway.app.spiceowl_embed
+                if node.spiceowl_embed is not None:
+                    node.spiceowl_embed.register_frame_ancestors(node.origins)
             else:
                 node.onboarding = GatewayOnboarding(routes.service.gateway)
+                node.spiceowl_embed = GatewaySpiceOwlEmbed(routes.service.gateway)
             node.onboarding_review_base = gateway_url
             node.login = LocalLogin(config)
             if config.get('simulation_direct', {}).get('enabled') and callable(getattr(routes.service, 'execute_simulation', None)):
@@ -220,6 +226,8 @@ def main():
                 app.onboarding.close()
                 if getattr(app, 'simulation', None) is not None:
                     app.simulation.close()
+                if getattr(app, 'spiceowl_embed', None) is not None:
+                    app.spiceowl_embed.close()
                 app.pool.shutdown(wait=False)
             if remote_lock:
                 unlock_file(remote_lock)

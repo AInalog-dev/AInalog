@@ -119,7 +119,9 @@ export function createNodeClient({url,accessCode,fetchImpl=fetch,timeout=45000,o
   async function request(path,{method='GET',body,timeout:requestTimeout}={}) {
     if(closed)throw Error('节点已断开。');
     const library=['/library/read','/library/prepare','/library/review-request','/library/execute'].includes(path);
-    const onboarding=isOnboardingRequest(path,method),simulation=path==='/simulation/execute'||onboarding;
+    const onboarding=isOnboardingRequest(path,method);
+    const spiceowlEmbed=typeof path==='string'&&path.startsWith('/spiceowl/embed/')&&['GET','POST'].includes(method);
+    const simulation=path==='/simulation/execute'||onboarding||spiceowlEmbed;
     if(!['GET','POST'].includes(method)||(!path.startsWith('/ai/')&&path!=='/node/info'&&!library&&!simulation))throw Error('请求不属于运行节点接口。');
     const target=new URL(base+(path==='/node/info'?path:'/api'+path));
     const expected=new URL(base);

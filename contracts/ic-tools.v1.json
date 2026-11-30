@@ -1929,6 +1929,87 @@
         "idempotentHint": true,
         "openWorldHint": false
       }
+    },
+    {
+      "name": "ic_spiceowl_direct_read",
+      "description": "Read live local state from the embedded SpiceOwl engine (hosts, direct runs, run details, Night Watch script/events, scope reports, saved waveform index/measurements, and built-in skills) through this single Agent channel. Never starts a second Agent or implicit SSH.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "operation": {
+            "type": "string",
+            "enum": [
+              "summary",
+              "hosts",
+              "runs",
+              "run_detail",
+              "watch_script",
+              "watch_events",
+              "scope_report",
+              "waveform_index",
+              "waveform_measure",
+              "skills"
+            ]
+          },
+          "arguments": {
+            "type": "object",
+            "additionalProperties": true,
+            "maxProperties": 128
+          }
+        },
+        "required": [
+          "operation"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "ic_spiceowl_direct_control",
+      "description": "Drive the embedded SpiceOwl engine through this single Agent channel: generate/save interactive HTML/SVG run or scope reports, edit/dry-run Night Watch night_watch.py or record recovery decisions, sync active circuit netlists, or query/collect/cancel direct runs. Respects approval and permission mode; never spawns a second Agent.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "operation": {
+            "type": "string",
+            "enum": [
+              "instant_report",
+              "save_ai_report",
+              "instant_scope_report",
+              "save_scope_report",
+              "update_watch_config",
+              "save_watch_script",
+              "test_watch_script",
+              "record_watch_decision",
+              "run_status",
+              "run_collect",
+              "run_cancel",
+              "sync_circuit"
+            ]
+          },
+          "arguments": {
+            "type": "object",
+            "additionalProperties": true,
+            "maxProperties": 128
+          }
+        },
+        "required": [
+          "operation",
+          "arguments"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
     }
   ]
 }

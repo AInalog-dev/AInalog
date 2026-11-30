@@ -21,6 +21,8 @@ import {whenVisible} from './lazy-slot.js';
 import {createCommitMessage} from '../../../modules/workspace/commit-message.js';
 import {createOnboardingBridge,snapshotOnboardingSource} from '../remote/onboarding-bridge.js';
 import {createOnboardingSync} from '../remote/onboarding-sync.js';
+import {createSpiceOwlAdapter} from '../remote/spiceowl-adapter.js';
+import {openSpiceOwlRunWaveforms} from '../remote/spiceowl-waveforms.js';
 import {createLibraryBridge} from '../remote/library-bridge.js';
 import {mountLibraryManager} from '../library/panel.js';
 import {createLibraryClient} from '../library/model.js';
@@ -204,6 +206,48 @@ export async function mountStudio({ui:providedUI}={}){
   }
   const getOnboardingSource=()=>snapshotOnboardingSource(doc,{hasBuffer,fileText});
   const onboardingSync=createOnboardingSync({bridge:onboarding,getSource:getOnboardingSource,openWaveforms:ui.slots.waveforms?openOnboardingWaveforms:undefined});
+  const spiceowl=createSpiceOwlAdapter({gateway:api,onboarding,win:window});
+  const openExternalUrl=url=>{
+    try{
+      const u=new URL(url);
+      if(u.protocol!=='http:'||!['127.0.0.1','localhost'].includes(u.hostname))throw Error('仅允许打开本机 SpiceOwl 页面。');
+      const opened=window.open(u.href,'_blank','noopener');
+      if(opened)opened.opener=null;
+    }catch(error){notify(error.message,{kind:'warning'});}
+  };
+  const getSpiceOwlCircuit=()=>{
+    const live=getOnboardingSource();
+    const activeText=live?.text||text||'';
+    const filePath=state.file?.path||live?.file_name||'circuit.scs';
+    const fileName=filePath.split('/').pop()||'circuit.scs';
+    return {
+      label:state.active?.name||activeLibrarySelection?.cell?.name||fileName,
+      badge:state.project?.branch?`Git · ${state.project.branch}`:'本地工作区',
+      meta:filePath+(state.project?.source_commit?` · ${state.project.source_commit.slice(0,8)}`:''),
+      entryPayload:activeText?{
+        project_id:projectId(state.active)||undefined,
+        project_name:state.active?.name||activeLibrarySelection?.library?.name||fileName,
+        cell_name:activeLibrarySelection?.cell?.name||fileName.replace(/\.[^.]+$/,''),
+        entry_path:filePath,
+        file_name:fileName,
+        netlist_text:activeText,
+        ...(state.project?.source_commit&&/^[a-f0-9]{40}$/.test(state.project.source_commit)?{source_commit:state.project.source_commit}:{}),
+      }:null,
+    };
+  };
+  async function openSpiceOwlWaveforms(runId,runMeta){
+    const request=++waveformSwitch,sourceEpoch=epoch;
+    const current=()=>request===waveformSwitch&&sourceEpoch===epoch;
+    const scopedHost={...host,async prepareOnboardingWaveformSlot(){
+      await addonsReady;await lazyPlot?.ensure();
+      if(!current())throw Error('窗口或电路已变化；未替换波形。');
+      setPlotMode('none');legacyWaveformMount?.destroy();legacyWaveformMount=null;
+      onboardingWaveformMount?.destroy();onboardingWaveformMount=null;
+    }};
+    const next=await openSpiceOwlRunWaveforms(scopedHost,spiceowl,runId,runMeta);
+    if(!current()){next.destroy();throw Error('窗口或电路已变化；请重新打开波形。');}
+    onboardingWaveformMount=next;return next;
+  }
   const libraryBridge=createLibraryBridge();
   let libraryManager=null,activeLibrarySelection=null;
   const librarySelectionListeners=new Set();
@@ -215,9 +259,9 @@ export async function mountStudio({ui:providedUI}={}){
   };
   const emitLibrarySelection=()=>{const scope=librarySelectionScope();for(const fn of librarySelectionListeners)try{fn(scope);}catch{}};
   const getSimulationMode=()=>!state.active?.configurations?.length||!!doc&&(!manifest||!doc.path.startsWith('/'+manifest.id+'/'))?'environment':'project';
-  const host=Object.freeze({version:1,agentAssistance,requestAgentAssistance:request=>agentAssistance.request(request),context:contextOwner.api,gateway:api,slots:ui.slots,registerCommand:register,notify,plot,onboarding,onboardingSync,libraryBridge,getSimulationMode,
+  const host=Object.freeze({version:1,agentAssistance,requestAgentAssistance:request=>agentAssistance.request(request),context:contextOwner.api,gateway:api,slots:ui.slots,registerCommand:register,notify,plot,onboarding,onboardingSync,spiceowl,openExternalUrl,getSpiceOwlCircuit,libraryBridge,getSimulationMode,
     openLibraryManager:()=>libraryManager?.show?.(),getLibrarySelection:librarySelectionScope,subscribeLibrarySelection:fn=>{librarySelectionListeners.add(fn);return()=>librarySelectionListeners.delete(fn);},
-    ...(ui.slots.waveforms?{openOnboardingWaveforms}:{}),getOnboardingSource,getProject:identity,getRuns:()=>clone(state.jobs),selectRun,openSource:openCanonicalEditor,createCommitMessage:options=>createCommitMessage({gateway:api,...options}),versioning:Object.freeze({sync:syncRepository}),async refresh({project=false,runs=false}={}){if(project)await loadProject();if(runs)await refreshRuns();}});
+    ...(ui.slots.waveforms?{openOnboardingWaveforms,openSpiceOwlWaveforms}:{}),getOnboardingSource,getProject:identity,getRuns:()=>clone(state.jobs),selectRun,openSource:openCanonicalEditor,createCommitMessage:options=>createCommitMessage({gateway:api,...options}),versioning:Object.freeze({sync:syncRepository}),async refresh({project=false,runs=false}={}){if(project)await loadProject();if(runs)await refreshRuns();}});
   let healthCaps=null;
   const workspaceHub=mountWorkspaceHub({
     toolbar:$('studio-toolbar'),
@@ -232,7 +276,7 @@ export async function mountStudio({ui:providedUI}={}){
     onOpenSimulation:()=>{ui.slots.simulation.setVisible(true);},
     onOpenAI:()=>{ui.slots.ai.setVisible(true);},
   });
-  window.addEventListener('pagehide',()=>{libraryManager?.destroy?.();libraryBridge.unbind();workspaceHub.destroy();agentAssistance.destroy();onboardingSync.destroy();onboarding.disconnect();},{once:true});
+  window.addEventListener('pagehide',()=>{libraryManager?.destroy?.();libraryBridge.unbind();workspaceHub.destroy();agentAssistance.destroy();spiceowl.destroy();onboardingSync.destroy();onboarding.disconnect();},{once:true});
   Object.defineProperty(window,'ICRNLStudio',{value:host,writable:false});
   register({id:'project.choose',menu:'project',label:'选择项目…',run:()=>$('studio-project').focus()});
   register({id:'project.source',menu:'project',label:'查看 / 编辑源码…',run:()=>openCanonicalEditor(),enabled:()=>!!state.file});

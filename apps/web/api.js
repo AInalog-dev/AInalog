@@ -35,6 +35,14 @@ export class Gateway{
   archive(id){return this.request('/jobs/'+encodeURIComponent(id)+'/publish',{method:'POST',body:{complete:true},timeout:30000});}
   simulationBackend(){return this.request('/simulation/backend');}
   configureSimulationBackend(body){return this.request('/simulation/backend',{method:'POST',body,timeout:30000});}
+  spiceowlStatus(params={}){const q=new URLSearchParams(params).toString();return this.request('/spiceowl/embed/status'+(q?'?'+q:''));}
+  spiceowlSummary(params={}){const q=new URLSearchParams(params).toString();return this.request('/spiceowl/embed/summary'+(q?'?'+q:''),{timeout:30000});}
+  spiceowlSyncCircuit(body){return this.request('/spiceowl/embed/sync-circuit',{method:'POST',body,timeout:30000});}
+  spiceowlWatchToggle(body){return this.request('/spiceowl/embed/watch-toggle',{method:'POST',body,timeout:20000});}
+  spiceowlDirectRead(operation,args={}){return this.request('/spiceowl/embed/direct-read',{method:'POST',body:{operation,arguments:args},timeout:45000});}
+  spiceowlDirectControl(operation,args={}){return this.request('/spiceowl/embed/direct-control',{method:'POST',body:{operation,arguments:args},timeout:90000});}
+  spiceowlWaveformCatalog(runId){return this.request('/spiceowl/embed/waveforms/catalog?'+new URLSearchParams({run_id:runId}));}
+  spiceowlWaveformWindow(params){return this.request('/spiceowl/embed/waveforms/window?'+new URLSearchParams(params));}
   schematic(projectId,path,sourceHash){return this.request('/schematic?'+new URLSearchParams({project_id:projectId,path,...(sourceHash?{source_hash:sourceHash}:{})}));}
   liveSchematic(projectId,path,sourceHash){return this.request('/schematic/live?'+new URLSearchParams({project_id:projectId,path,...(sourceHash?{source_hash:sourceHash}:{})}));}
 }
