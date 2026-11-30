@@ -82,19 +82,27 @@ def _from_root(root):
     symlink (``/var`` on macOS); reporting the unresolved spelling would make
     the same agent look like two different executables.
     """
-    exe = root / ('DeepSeek Harness.exe' if os.name == 'nt' else 'DeepSeek Harness')
-    cli = root / CLI_RELATIVE
-    if exe.is_file() and cli.is_file():
-        return {'path': str(exe.resolve()), 'launcher': str(cli.resolve()),
-                'command': [str(exe.resolve()), '--expose-internals', str(cli.resolve())],
-                'env': {'ELECTRON_RUN_AS_NODE': '1'}}
-    launcher = root / LAUNCHER_RELATIVE
-    if launcher.is_file():
-        resolved = str(launcher.resolve())
-        return {'path': resolved, 'launcher': resolved, 'command': None, 'env': {}}
-    if exe.is_file():
-        resolved = str(exe.resolve())
-        return {'path': resolved, 'launcher': resolved, 'command': None, 'env': {}}
+    candidates = []
+    if os.name == 'nt':
+        candidates.append((root / 'DeepSeek Harness.exe', root / CLI_RELATIVE, root / LAUNCHER_RELATIVE))
+    else:
+        # macOS .app bundles place binaries under Contents/MacOS and assets under Contents/Resources.
+        macos_cli = root / 'Contents' / 'Resources' / 'app.asar' / 'dsh' / 'node_modules' / '@deepseek-ai' / 'dsh-desktop-host' / 'lib' / 'cli.js'
+        macos_launcher = root / 'Contents' / 'Resources' / 'runtime' / 'cli' / 'bin' / 'dsh'
+        candidates.append((root / 'Contents' / 'MacOS' / 'DeepSeek Harness', macos_cli, macos_launcher))
+        candidates.append((root / 'DeepSeek Harness', root / CLI_RELATIVE, root / LAUNCHER_RELATIVE))
+        candidates.append((root / 'DeepSeek Harness', root / CLI_RELATIVE, root / 'resources' / 'runtime' / 'cli' / 'bin' / 'dsh'))
+    for exe, cli, launcher in candidates:
+        if exe.is_file() and cli.is_file():
+            return {'path': str(exe.resolve()), 'launcher': str(cli.resolve()),
+                    'command': [str(exe.resolve()), '--expose-internals', str(cli.resolve())],
+                    'env': {'ELECTRON_RUN_AS_NODE': '1'}}
+        if launcher.is_file():
+            resolved = str(launcher.resolve())
+            return {'path': resolved, 'launcher': resolved, 'command': None, 'env': {}}
+        if exe.is_file():
+            resolved = str(exe.resolve())
+            return {'path': resolved, 'launcher': resolved, 'command': None, 'env': {}}
     return None
 
 

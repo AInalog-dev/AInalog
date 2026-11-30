@@ -23,7 +23,17 @@ for(const view of source.rnl_views){
     const doc=core.build({entry:'/'+view.entry,files,svg:true,primitives:false});
     row.errors=(doc.diagnostics||[]).filter(d=>d.severity==='error').slice(0,50);
     row.levels=(doc.levels||[]).length;
-    if(row.errors.length||!row.levels)row.status='failed';
+    if(row.errors.length)row.status='failed';
+    else if(!row.levels&&view.entry.endsWith('.rnl')){
+      // Standalone .rnl files are RNL symbol/style packages rather than netlists.
+      const pkgDir='/'+view.entry.split('/').slice(0,-1).join('/');
+      const catalog=core.catalog({catalog:{},files,package_dirs:[pkgDir]});
+      const entryBase=view.entry.split('/').pop();
+      const matchedPackages=(catalog.packages||[]).filter(p=>p.file===entryBase||p.file==='/'+view.entry);
+      row.package_symbols=(catalog.symbols||[]).filter(s=>s.file===entryBase||s.file==='/'+view.entry).length;
+      if(!matchedPackages.length)row.status='failed';
+    }
+    else if(!row.levels)row.status='failed';
     else {
       if(view.level!==undefined&&(typeof view.level!=='string'||!view.level.length||view.level.length>256))throw Error('Invalid declared RNL display level');
       const selected=view.level===undefined||view.level==='@top'?0:doc.levels.findIndex(level=>level.title===view.level);

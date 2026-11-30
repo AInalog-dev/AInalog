@@ -468,5 +468,31 @@ export function mountLibraryManager({
   views.ondblclick=()=>void openSelected();views.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();void openSelected();}};
   dialog.addEventListener('keydown',event=>event.stopPropagation());dialog.addEventListener('cancel',event=>{if(busy||crudBusy)event.preventDefault();});
   render();
-  return {show,openProjectTop,ensureLoaded,getLibraries:()=>data,getClient:()=>client,destroy(){disposed=true;offBridge?.();offMutation?.();request?.abort();hidePreview();dialog.remove();launcher.remove();entry.remove();css.remove();}};
+  function resolveLiveCellForPath(path,{libraryId=null,cellId=null}={}){
+    const target=String(path||'').replace(/^\/+/,'');
+    if(!target)return null;
+    if(libraryId&&cellId)return {library_id:libraryId,cell_id:cellId};
+    for(const lib of data){
+      if(libraryId&&lib.id!==libraryId)continue;
+      for(const cell of lib.cells||[]){
+        const dir=(cell.directory||'').replace(/\/+$/,'')+'/';
+        const inView=(cell.views||[]).some(v=>v.entry===target||(v.files||[]).includes(target));
+        if(inView||(dir.length>1&&target.startsWith(dir)))return {library_id:lib.id,cell_id:cell.id};
+      }
+    }
+    return null;
+  }
+  async function readFile(path,{libraryId=null,cellId=null,signal}={}){
+    const target=String(path||'').replace(/^\/+/,'');
+    if(usingLiveCatalog&&bridgeConnected()){
+      const scope=resolveLiveCellForPath(target,{libraryId,cellId});
+      if(scope){
+        const file=await bridge.request('read_file',{...scope,path:target});
+        if(file.path===target&&typeof(file.text??file.content)==='string')return file.text??file.content;
+      }
+    }
+    const bundle=await client.loadView({id:'veriloga',kind:'veriloga',label:'Verilog-A',entry:target,files:[target]},{signal});
+    return bundle.text;
+  }
+  return {show,openProjectTop,ensureLoaded,readFile,getLibraries:()=>data,getClient:()=>client,destroy(){disposed=true;offBridge?.();offMutation?.();request?.abort();hidePreview();dialog.remove();launcher.remove();entry.remove();css.remove();}};
 }

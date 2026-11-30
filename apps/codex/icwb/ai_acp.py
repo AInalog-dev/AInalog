@@ -26,6 +26,7 @@ import time
 from .acp import AcpTransport
 from .ai_prompt import MAX_INPUT_BYTES, build_prompt, safe_error_record
 from .dsh import command_line, discover_dsh, mcp_servers, process_environment
+from .library import library_identity, source as library_source
 from .service import Failure, atom, check, digest
 
 PROTOCOL_VERSION = 1
@@ -473,8 +474,12 @@ class AcpSession:
         started = time.monotonic()
         if context.get('onboarding') is not None:
             raise Failure('unsupported_context', 'Onboarding context is Codex-specific in this release', 4)
-        actual = self.service.call('read', {'project_id': project.get('id'),
-                                           **({'path': file['path']} if file.get('path') else {})})
+        if isinstance(project.get('id'), str) and project['id'].startswith('library:'):
+            check(context.get('library') == library_identity(project['id']), 'Library context identity mismatch', 'conflict', 3)
+            actual = library_source(self.service, project['id'], file.get('path'))
+        else:
+            actual = self.service.call('read', {'project_id': project.get('id'),
+                                               **({'path': file['path']} if file.get('path') else {})})
         check(file.get('baseCommit') == actual['file']['base_commit'] and file.get('persistedSha256') == actual['file']['sha256'],
               'Context commit/hash changed; refresh context', 'conflict', 3)
         self.timings['source_read_ms'] = round((time.monotonic() - started) * 1000)
@@ -632,8 +637,9 @@ class AcpSession:
             if isinstance(content, dict) and content.get('type') == 'text':
                 self.event('turn/thought/delta', {'delta': content.get('text', '')})
         elif kind == 'tool_call':
+            call_id = update.get('toolCallId')
             self.event('tool/call', {'tool': str(update.get('title') or 'tool')[:240],
-                                     'tool_call_id': update.get('toolCallId'), 'status': update.get('status'),
+                                     'call_id': call_id, 'tool_call_id': call_id, 'status': update.get('status'),
                                      'kind': update.get('kind'), 'input': update.get('rawInput')})
         elif kind == 'tool_call_update':
             text = []
@@ -641,8 +647,9 @@ class AcpSession:
                 inner = (block or {}).get('content') or {}
                 if isinstance(inner, dict) and inner.get('type') == 'text':
                     text.append(str(inner.get('text') or ''))
+            call_id = update.get('toolCallId')
             self.event('tool/result', {'tool': str(update.get('title') or 'tool')[:240],
-                                       'tool_call_id': update.get('toolCallId'), 'status': update.get('status'),
+                                       'call_id': call_id, 'tool_call_id': call_id, 'status': update.get('status'),
                                        'result': ''.join(text)[:200000]})
         elif kind == 'usage_update':
             self.event('turn/usage/updated', {'used': update.get('used'), 'size': update.get('size')})

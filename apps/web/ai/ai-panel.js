@@ -434,7 +434,7 @@ export function mountAI(root, {contextAdapter, apiBase='/api/ai', healthPath='/a
   function approval(a){approvalAllowed.set(a.approval_id,a.kind==='workbench'||a.kind==='agent'&&a.can_approve===true||a.kind==='codex'&&a.can_approve===true&&nativeApprovalMethods.has(a.method));if(rendered.has(a.approval_id))return;rendered.add(a.approval_id);approvalStates.set(a.approval_id,a.status||'pending');const card=make('article','ic-ai-approval');card.dataset.approvalId=a.approval_id;card.dataset.kind=a.kind;
     if(root.dataset.stale==='true')invalidApprovals.add(a.approval_id);
     const native=a.kind==='codex'&&nativeApprovalMethods.has(a.method),params=a.params||{};
-    card.append(make('strong','',a.kind==='workbench'?'待人工批准：'+a.request.operation:native?'待人工批准：'+(a.method.includes('commandExecution')?'运行命令':'修改应用文件'):a.kind==='agent'?'智能体请求批准：'+(a.tool?.title||a.method||'执行操作'):'AI 审批请求：'+a.method));
+    card.append(make('strong','',a.kind==='workbench'?'待人工批准：'+a.request.operation:native?'待人工批准：'+(a.method.includes('commandExecution')?'运行命令':'修改应用文件'):a.kind==='agent'?'智能体请求批准：'+((typeof a.tool==='string'?a.tool:a.tool?.title)||a.method||'执行操作'):'AI 审批请求：'+a.method));
     if(native){
       if(typeof a.development_workspace==='string')card.append(make('p','','开发工作目录：'+a.development_workspace));
       const commandItem=params.itemId?currentRun?.stepMap.get('command:'+params.itemId)?.payload:null,command=params.command??(commandItem&&commandItem.id===params.itemId?commandItem.command:null),cwd=params.cwd??(commandItem&&commandItem.id===params.itemId?commandItem.cwd:null);
@@ -478,7 +478,8 @@ export function mountAI(root, {contextAdapter, apiBase='/api/ai', healthPath='/a
         }
       }
     }
-    else if(e.method==='tool/result'){add('实际工具结果 · '+p.tool,p.result);progressStep('tool:'+p.call_id,'工具返回 '+p.tool,p.result,true);if(onToolResult)void Promise.resolve().then(()=>onToolResult(p)).catch(error=>add('仿真界面同步',error.message,'error'));}
+    else if(e.method==='tool/call'){const tid=p.call_id||p.tool_call_id||p.tool;progressLabel('正在调用工具');progressStep('tool:'+tid,'调用 '+(p.tool||'工具'),p,false);}
+    else if(e.method==='tool/result'){const tid=p.call_id||p.tool_call_id||p.tool;add('实际工具结果 · '+p.tool,p.result);progressStep('tool:'+tid,'工具返回 '+p.tool,p.result,true);if(onToolResult)void Promise.resolve().then(()=>onToolResult(p)).catch(error=>add('仿真界面同步',error.message,'error'));}
     else if(e.method==='approval/required'){approval(p);progressLabel('等待批准');progressStep('approval:'+p.approval_id,'等待人工批准',{kind:p.kind,operation:p.request?.operation});}
     else if(e.method==='approval/resolved'){approvalStates.set(p.approval_id,'resolved');removeApprovalCard(p.approval_id);add('审批回执',p);progressStep('approval:'+p.approval_id,p.decision==='approve'?'已批准':'已拒绝',p,true);progressLabel('等待响应');}
     else if(e.method==='session/ready'){phase='running';const who=p.agent&&typeof p.agent.name==='string'&&p.agent.name?p.agent.name:'Codex';status.textContent=[who,p.model,p.approvalsReviewer].filter(Boolean).join(' · ');add('会话连接',p);}

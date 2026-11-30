@@ -65,6 +65,21 @@ class Tests(unittest.TestCase):
         self.assertEqual(runtime['launcher'], str(Path(launcher).resolve()))
         self.assertIn('--profile', dsh.command_line(runtime, {}))
 
+    def test_macos_app_bundle_discovery(self):
+        if os.name == 'nt':
+            self.skipTest('macOS .app bundle layout is POSIX-only')
+        exe = self.touch('DeepSeek Harness.app', 'Contents', 'MacOS', 'DeepSeek Harness')
+        cli = self.touch('DeepSeek Harness.app', 'Contents', 'Resources', 'app.asar',
+                         'dsh', 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'cli.js')
+        meta, runtime = dsh.discover_dsh({}, environment={'PATH': ''},
+                                         install_roots=[Path(self.tmp.name) / 'DeepSeek Harness.app'])
+        self.assertEqual(meta['dsh']['source'], 'desktop_install')
+        self.assertEqual(runtime['path'], str(Path(exe).resolve()))
+        self.assertEqual(runtime['launcher'], str(Path(cli).resolve()))
+        self.assertEqual(runtime['env'], {'ELECTRON_RUN_AS_NODE': '1'})
+        self.assertEqual(dsh.command_line(runtime, {}),
+                         [str(Path(exe).resolve()), '--expose-internals', str(Path(cli).resolve()), '--profile', 'acp'])
+
     def test_cmd_launcher_is_wrapped_only_on_windows(self):
         launcher = r'C:\tools\dsh.cmd'
         command = dsh.command_line({'path': launcher}, {'acp_profile': 'acp', 'acp_args': ['--x']})

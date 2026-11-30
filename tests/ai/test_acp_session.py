@@ -267,6 +267,46 @@ class Tests(unittest.TestCase):
         self.assertEqual(report['errors'][0]['code'], 'runtime_unavailable')
         self.assertEqual(FakeTransport.created, [])
 
+    def test_library_context_reads_library_source_and_emits_call_id(self):
+        fake_actual = {
+            'project': {'id': 'library:demo/gain', 'repository': 'fixture/circuits', 'branch': 'main',
+                        'library_id': 'demo', 'cell_id': 'gain'},
+            'file': {'path': 'lib/demo/gain/schematic/gain.scs', 'base_commit': 'a' * 40,
+                     'sha256': 'b' * 64, 'content': 'subckt gain IN OUT\nends gain\n', 'editable': True},
+            'geometry': {'mode': 'library-owned-rnl', 'state': 'unknown', 'native_ready': False},
+        }
+        lib_ctx = {
+            'version': 1, 'revision': 1, 'mode': 'live',
+            'library': {'library_id': 'demo', 'cell_id': 'gain'},
+            'project': {'id': 'library:demo/gain', 'sourceCommit': 'a' * 40},
+            'file': {'path': 'lib/demo/gain/schematic/gain.scs', 'baseCommit': 'a' * 40,
+                     'persistedSha256': 'b' * 64, 'currentTextSha256': 'b' * 64, 'dirty': False},
+        }
+        with patch.object(ai_acp, 'library_source', return_value=fake_actual) as mocked:
+            session = self.session()
+            receipt = session.turn('Inspect gain', lib_ctx, 'turn-key-lib-1')
+            self.assertEqual(receipt['state'], 'running')
+            mocked.assert_called_once_with(self.service, 'library:demo/gain', 'lib/demo/gain/schematic/gain.scs')
+            transport = FakeTransport.created[0]
+            transport.callback({'method': 'session/update', 'params': {'sessionId': 'acp-session-1', 'update': {
+                'sessionUpdate': 'tool_call', 'toolCallId': 'tc-42', 'title': 'ic_library_read', 'status': 'running'}}})
+            transport.callback({'method': 'session/update', 'params': {'sessionId': 'acp-session-1', 'update': {
+                'sessionUpdate': 'tool_call_update', 'toolCallId': 'tc-42', 'title': 'ic_library_read',
+                'status': 'completed', 'content': [{'content': {'type': 'text', 'text': 'ok'}}]}}})
+            events = session.poll(0)['events']
+            call_ev = next(e for e in events if e['method'] == 'tool/call')
+            res_ev = next(e for e in events if e['method'] == 'tool/result')
+            self.assertEqual(call_ev['params']['call_id'], 'tc-42')
+            self.assertEqual(call_ev['params']['tool_call_id'], 'tc-42')
+            self.assertEqual(res_ev['params']['call_id'], 'tc-42')
+
+        # Mismatched library identity must fail closed with conflict.
+        bad_ctx = {**lib_ctx, 'library': {'library_id': 'other', 'cell_id': 'gain'}}
+        session2 = self.session()
+        with self.assertRaises(Exception) as caught:
+            session2.turn('Inspect gain', bad_ctx, 'turn-key-lib-bad')
+        self.assertEqual(getattr(caught.exception, 'code', None), 'conflict')
+
 
 if __name__ == '__main__':
     unittest.main()

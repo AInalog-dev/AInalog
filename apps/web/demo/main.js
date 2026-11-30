@@ -337,7 +337,10 @@ export async function mountStudio({ui:providedUI}={}) {
   let libraryManager=null,verilogaPanel=null,verilogaJump=null,schematicSidebar=null,schematicEditor=null;
   verilogaPanel=mountVerilogAPanel({
     slot:ui.slots.veriloga,
-    loadLibraryFile:async path=>{
+    loadLibraryFile:async(path,entry)=>{
+      if(typeof libraryManager?.readFile==='function'){
+        return libraryManager.readFile(path,{libraryId:entry?.libraryId||null,cellId:entry?.cellId||null});
+      }
       const client=libraryManager?.getClient?.()||createLibraryClient();
       const bundle=await client.loadView({id:'veriloga',kind:'veriloga',label:'Verilog-A',entry:path,files:[path]});
       return bundle.text;
@@ -596,11 +599,12 @@ export async function mountStudio({ui:providedUI}={}) {
     try{
       const opened=await openSource(value.bundle.source,false,undefined,false,null,null,true);
       if(!opened||!doc||doc.path!==value.bundle.source.path||doc.failed)throw Error('库视图未能完成加载；请查看 RNL 诊断。');
-      if(value.view.level!==undefined){const level=value.view.level==='@top'?0:doc.levels.findIndex(l=>l.title===value.view.level);if(level<0)throw Error('清单指定的原生层级不存在：'+value.view.level);await enterRoot(level,{here:true,newWindow:false});}
+      if(value.view.level!==undefined&&doc.levels?.length){const level=value.view.level==='@top'?0:doc.levels.findIndex(l=>l.title===value.view.level);if(level<0)throw Error('清单指定的原生层级不存在：'+value.view.level);await enterRoot(level,{here:true,newWindow:false});}
       const errors=doc.diagnostics.filter(d=>d.severity==='error');
       context={...context,loading:false,loadState:errors.length?'error':'ready',file:{...context.file,currentTextSha256:await sha256(value.bundle.text)}};emit();
       fit();ui.slots.schematic?.setVisible(true);
       if(value.view?.virtualSymbol){setSidebar(true);setPane('symbol');}
+      else if(!doc.levels?.length&&value.view?.entry?.endsWith('.rnl')){setSidebar(true);setPane('netlist');}
       syncAvailableVerilogA();verilogaJump?.clear();schematicSidebar?.refresh();schematicEditor?.resetBaselines();
       if(!libraryManager.getLibraries().length)void libraryManager.ensureLoaded().then(syncAvailableVerilogA).catch(()=>{});
       $('studio-native-note').textContent=[formatLibraryName(value.library),value.cell.name,viewLabel].join(' / ')+(value.origin==='working'?' · 本机快照 · ':' · 公开文件 · ')+(errors.length?errors.length+' 项 RNL 诊断':'未关联仿真');

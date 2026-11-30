@@ -117,7 +117,7 @@ class DiscoveryTests(unittest.TestCase):
     def test_windows_msix_registered_package_root_is_discovered(self):
         package = self.root / 'WindowsApps/OpenAI.Codex_26.1120.6357.0_x64__publisher'
         binary = self.exe(package / 'app/resources/codex.exe')
-        public, selected = discover_runtime({}, search_path='', app_roots=None, msix_roots=[package])
+        public, selected = discover_runtime({}, search_path='', app_roots=[], msix_roots=[package])
         self.assertEqual(selected, str(binary))
         self.assertEqual(public['codex']['source'], 'official_app')
         self.assertIsNone(public['codex']['reason'])

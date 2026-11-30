@@ -125,9 +125,16 @@ class LibraryCrudBranchesPrTests(unittest.TestCase):
         )
         self.assertEqual(cell_res["state"], "complete")
         self.assertEqual(cell_res["entry"], "lib/analog-blocks/ota_two_stage/schematic/ota_two_stage.scs")
+        starter_scs = (self.root / cell_res["entry"]).read_text(encoding="utf-8")
+        self.assertIn('@VERSION("0.3")', starter_scs)
+        self.assertIn('$IO_PORT @ATTACH &"IN"', starter_scs)
+        self.assertNotIn("@PLACE(-18, 0)", starter_scs)
         desc = self.workflow.describe("analog-blocks", "ota_two_stage")
         self.assertTrue(desc["capabilities"]["create_cell"])
         self.assertTrue(desc["capabilities"]["create_branch"])
+        ota_cat = next(c for l in self.workflow.catalog()["libraries"] if l["id"] == "analog-blocks" for c in l["cells"] if c["id"] == "ota_two_stage")
+        schem_view = next(v for v in ota_cat["views"] if v["id"] == "schematic")
+        self.assertEqual(schem_view.get("level"), "ota_two_stage")
 
         # Clone the new cell into a second variant.
         clone_res = self.workflow.execute(
@@ -406,6 +413,9 @@ class LibraryCrudBranchesPrTests(unittest.TestCase):
         self.assertEqual(sym_res["view_id"], "symbol")
         self.assertEqual(sym_res["entry"], "lib/demo/gain/symbol/gain.rnl")
         self.assertEqual(sym_res["view"]["level"], "GAIN_SYM")
+        sym_text = (self.root / sym_res["entry"]).read_text(encoding="utf-8")
+        self.assertIn('@PACKAGE(name="gain_symbol", version="0.1")', sym_text)
+        self.assertIn("$GAIN = @DEFINE-SYMBOL", sym_text)
         # Idempotent replay with the original request args returns exact receipt.
         self.assertEqual(
             self.workflow.execute(

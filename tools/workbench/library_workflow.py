@@ -1017,20 +1017,29 @@ class LibraryWorkflow:
             library_id=lid,
         )
 
-    def _default_cell_netlist(self, cell_id):
+    @staticmethod
+    def _safe_identifier(cell_id):
         safe_subckt = re.sub(r"[^A-Za-z0-9_]", "_", cell_id)
         if not safe_subckt or not safe_subckt[0].isalpha():
             safe_subckt = "CELL_" + safe_subckt
+        return safe_subckt
+
+    def _default_cell_netlist(self, cell_id):
+        safe_subckt = self._safe_identifier(cell_id)
         return (
+            f"// CircuitGit starter schematic for {safe_subckt}\n"
+            '// @RNL(type="header") { @VERSION("0.3") }\n'
             "simulator lang=spectre\n"
             f"subckt {safe_subckt} IN OUT VDD VSS\n"
             "    R0 (IN OUT) resistor r=1k\n"
-            "// @RNL(author=\"circuitgit-starter\") {\n"
-            "//   #\"R0\" @PLACE(0, 0) => @ORIENT(\"R0\");\n"
-            "//   %in = @PLACE(-18, 0);\n"
-            "//   %out = @PLACE(18, 0);\n"
-            "//   &\"IN\" @WIRE(mode=\"straight\") {%in #\"R0\":1};\n"
-            "//   &\"OUT\" @WIRE(mode=\"straight\") {#\"R0\":2 %out};\n"
+            '// @RNL(author="circuitgit-starter") {\n'
+            '//   #"R0" @PLACE(0, 0) => @ORIENT("R90");\n'
+            '//   %in = $IO_PORT @ATTACH &"IN" => @PLACE(-12, 0) => @ORIENT("R0");\n'
+            '//   %out = $IO_PORT @ATTACH &"OUT" => @PLACE(12, 0) => @ORIENT("R180");\n'
+            '//   %vdd = $IO_PORT @ATTACH &"VDD" => @PLACE(0, 10) => @ORIENT("R270");\n'
+            '//   %vss = $IO_PORT @ATTACH &"VSS" => @PLACE(0, -10) => @ORIENT("R90");\n'
+            '//   &"IN" @WIRE(mode="straight") {%in:1 #"R0":1};\n'
+            '//   &"OUT" @WIRE(mode="straight") {#"R0":2 %out:1}\n'
             "// }\n"
             f"ends {safe_subckt}\n"
         )
@@ -1063,6 +1072,9 @@ class LibraryWorkflow:
         self._content(scs_path, scs_text)
         self._content(readme_path, readme_text)
 
+        schematic_view = {"id": "schematic", "label": "Schematic", "kind": "rnl", "entry": scs_path, "files": [scs_path]}
+        if content is None:
+            schematic_view["level"] = self._safe_identifier(cid)
         new_cell = {
             "id": cid,
             "name": cell_name,
@@ -1073,7 +1085,7 @@ class LibraryWorkflow:
             "project_id": None,
             "requires_external_models": requires_external_models,
             "views": [
-                {"id": "schematic", "label": "Schematic", "kind": "rnl", "entry": scs_path, "files": [scs_path]},
+                schematic_view,
                 {"id": "docs", "label": "Documentation", "kind": "markdown", "entry": readme_path, "files": [readme_path]},
             ],
         }
@@ -1214,22 +1226,24 @@ class LibraryWorkflow:
         )
 
     def _default_view_content(self, library_id, cell_id, cell_name, view_id):
-        safe_name = re.sub(r"[^A-Za-z0-9_]", "_", cell_id)
-        if not safe_name or not safe_name[0].isalpha():
-            safe_name = "CELL_" + safe_name
+        safe_name = self._safe_identifier(cell_id)
         if view_id == "schematic":
             return self._default_cell_netlist(cell_id)
         if view_id == "symbol":
             sym_name = safe_name.upper()
+            pkg_name = f"{safe_name.lower()}_symbol"
             return (
-                '@RNL(type="header") { @VERSION("0.3"); }\n'
+                '@RNL(type="header") {\n'
+                '  @VERSION("0.3");\n'
+                f'  @PACKAGE(name="{pkg_name}", version="0.1")\n'
+                "}\n"
                 "@RNL {\n"
                 f"  ${sym_name} = @DEFINE-SYMBOL(box=[-4, -3, 4, 3]) {{\n"
                 "    @LINE {(-3, -2) (3, -2) (3, 2) (-3, 2) (-3, -2)};\n"
                 '    (-4, 0) @PIN(terminal=1, direction="left");\n'
                 '    (4, 0) @PIN(terminal=2, direction="right");\n'
-                '    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(0, 3);\n'
-                "  };\n"
+                '    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(0, 3)\n'
+                "  }\n"
                 "}\n"
             )
         if view_id == "veriloga":
@@ -1318,6 +1332,8 @@ class LibraryWorkflow:
         }
         if resolved_level is not None:
             new_view["level"] = resolved_level
+        elif vid == "schematic" and content is None:
+            new_view["level"] = self._safe_identifier(cid)
 
         updated_cell = {**cell, "views": [*views, new_view]}
         updated_cells = [*manifest["cells"][:cell_idx], updated_cell, *manifest["cells"][cell_idx + 1:]]

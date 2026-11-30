@@ -108,7 +108,7 @@ def main():
     static_thread.start()
 
     helper_cmd = [
-        sys.executable, '-E', '-s', '-B',
+        sys.executable, '-X', 'utf8', '-E', '-s', '-B',
         str(ROOT / 'tools/workbench/connect_browser.py'),
         '--no-browser',
         '--port', str(args.helper_port),
@@ -120,7 +120,7 @@ def main():
 
     proc = None
     try:
-        proc = subprocess.Popen(helper_cmd, cwd=str(ROOT))
+        proc = subprocess.Popen(helper_cmd, cwd=str(ROOT), env=utf8_env)
         ready, exit_code = wait_for_helper(proc, '127.0.0.1', args.helper_port)
         if not ready:
             if exit_code is not None:

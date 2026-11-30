@@ -382,6 +382,9 @@ export async function mountStudio({ui:providedUI}={}){
           const file=await api.file(path);
           return file.content??file.text??'';
         }
+        if(typeof libraryManager?.readFile==='function'){
+          return libraryManager.readFile(path,{libraryId:entry?.libraryId||null,cellId:entry?.cellId||null});
+        }
         const client=libraryManager?.getClient?.()||createLibraryClient({baseURL:new URL('/api/library/files/',location.origin)});
         const bundle=await client.loadView({id:'veriloga',kind:'veriloga',label:'Verilog-A',entry:path,files:[path]});
         return bundle.text;
