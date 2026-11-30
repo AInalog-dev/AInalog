@@ -1,4 +1,5 @@
 import {buildConfigs} from './config.js';
+import {mountAgentSettings} from './agent-settings.js';
 import {mountLocalCodex} from './local-codex.js';
 
 const mounted = new WeakMap();
@@ -48,7 +49,7 @@ export function mount(host, {connection} = {}) {
   if (mounted.has(host)) return mounted.get(host);
 
   let config = buildConfigs(connection);
-  let dialog, localCodex, status, issues, format, code, hint, copy, feedback, notes, releaseStyle;
+  let dialog, agentSettings, localCodex, status, issues, format, code, hint, copy, feedback, notes, releaseStyle;
   let escapeWindow = null;
   let destroyed = false;
   let revision = 0;
@@ -130,10 +131,17 @@ export function mount(host, {connection} = {}) {
     header.append(title, close);
 
     const local = make('section');
-    localCodex = mountLocalCodex(local, {request: typeof host.gateway?.request === 'function' ? (...args) => host.gateway.request(...args) : undefined});
+    const request = typeof host.gateway?.request === 'function' ? (...args) => host.gateway.request(...args) : undefined;
+    const codexSection = make('section', '', 'ic-agent-codex');
+    agentSettings = mountAgentSettings(local, {request, onApplied: next => {
+      codexSection.hidden = next !== 'codex';
+      if (next === 'codex') void localCodex?.refresh();
+    }});
+    localCodex = mountLocalCodex(codexSection, {request});
+    local.append(codexSection);
     const mcp = make('details', '', 'ic-agent-connections-mcp');
     mcp.append(make('summary', 'IC工具（外部 agent MCP 配置）'),
-      make('p', 'MCP 供外部 agent 调用电路工具；本页聊天使用 Codex app-server，无需复制这里的配置。', 'ic-agent-connections-hint'));
+      make('p', 'MCP 供外部 agent 调用电路工具；本页聊天使用上方选定的智能体，无需复制这里的配置。', 'ic-agent-connections-hint'));
 
     status = make('p', '', 'ic-agent-connections-status');
     status.setAttribute('role', 'status');
@@ -210,6 +218,7 @@ export function mount(host, {connection} = {}) {
       dialog.showModal();
       escapeWindow = dialog.ownerDocument.defaultView;
       escapeWindow?.addEventListener('keydown', captureEscape, true);
+      void agentSettings?.refresh();
       void localCodex.refresh();
     }
   }
@@ -235,6 +244,7 @@ export function mount(host, {connection} = {}) {
       if (destroyed) return;
       destroyed = true;
       hide();
+      agentSettings?.destroy();
       localCodex?.destroy();
       dialog?.remove();
       releaseStyle?.();

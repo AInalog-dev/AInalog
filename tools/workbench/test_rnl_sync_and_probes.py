@@ -90,6 +90,97 @@ class IncrementalRnlSyncTests(unittest.TestCase):
         self.assertEqual(b1['payload']['geometry']['mode'], 'live-rnl')
 
 
+class RnlClosureTests(unittest.TestCase):
+    """Included cells and package symbols must reach the live viewer, blocks must stay in one piece."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix='ic-rnl-closure-')
+        self.root = Path(self.tmp.name).resolve()
+        self.addCleanup(self.tmp.cleanup)
+
+    def write(self, relative, text):
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding='utf-8')
+        return path
+
+    def test_closure_resolves_includes_and_package_files(self):
+        self.write('lib/_shared/rnl/abc123/eda.rnl', '$VSIN = @DEFINE-SYMBOL(box=[-2, -3, 2, 3]) {\n// geometry\n};\n')
+        self.write('lib/acme/CELL/schematic/CELL.scs', (
+            'subckt CELL IN OUT\n'
+            'MN0 (OUT IN 0 0) nch w=1u l=180n\n'
+            '// @RNL(author="virtuoso") {\n'
+            '//   #"MN0" @PLACE(0, 0) => @ORIENT("R0");\n'
+            '// }\n'
+            'ends CELL\n'
+        ))
+        top = (
+            '// @RNL(type="header") {\n'
+            '//   @VERSION("0.3");\n'
+            '//   @USE-PACKAGE(name="eda", version="0.1", path="eda.rnl");\n'
+            '// }\n'
+            'include "CELL.scs"\n'
+            'XDUT (OUT IN) CELL\n'
+            'V0 (IN 0) vsource\n'
+        )
+        self.write('lib/acme/TOP/schematic/TOP.scs', top)
+
+        closure = rnl_sync.include_closure(self.root, 'lib/acme/TOP/schematic/TOP.scs', top)
+        by_path = {item['path']: item for item in closure}
+        self.assertIn('eda.rnl', by_path)
+        self.assertEqual(by_path['eda.rnl']['source'], 'lib/_shared/rnl/abc123/eda.rnl')
+        self.assertIn('CELL.scs', by_path)
+        self.assertIn('$VSIN', by_path['eda.rnl']['text'])
+        cell = by_path['CELL.scs']['text']
+        self.assertIn('MN0 (OUT IN 0 0) nch', cell)
+        self.assertNotIn('@PLACE', cell)
+
+    def test_block_scanning_survives_nested_symbol_braces(self):
+        text = (
+            'simulator lang=spectre\n'
+            '// @RNL(type="header") {\n'
+            '//   @USE-PACKAGE(name="eda", version="0.1", path="eda.rnl");\n'
+            '// }\n'
+            '// @RNL(author="virtuoso") {\n'
+            '//   $BOX = @DEFINE-SYMBOL(box=[-1, -1, 1, 1]) {\n'
+            '//     &"A" @WIRE() {(-1, 0) (1, 0)};\n'
+            '//   };\n'
+            '//   #"V0" @PLACE(0, 0) => @ORIENT("R0");\n'
+            '// }\n'
+            'V0 (in 0) vsource\n'
+            'R0 (in out) resistor r=1k\n'
+        )
+        stripped = rnl_sync.strip_rnl_blocks(text)
+        self.assertIn('V0 (in 0) vsource', stripped)
+        self.assertIn('R0 (in out) resistor r=1k', stripped)
+        self.assertIn('@USE-PACKAGE(name="eda"', stripped)   # package block is kept
+        self.assertNotIn('@PLACE', stripped)
+        self.assertEqual(len(rnl_sync.rnl_block_ranges(text)), 2)
+
+    def test_normalizer_terminates_records_that_swallowed_the_next_one(self):
+        text = (
+            '// @RNL(author="virtuoso") {\n'
+            '//   (16, 112) @TEXT("note")\n'
+            '//   #"V0" @PLACE(0, 0) => @ORIENT("R0");\n'
+            '// }\n'
+        )
+        fixed = rnl_sync.normalize_rnl_records(text)
+        self.assertIn('@TEXT("note");', fixed)
+
+    def test_merged_block_keeps_package_declarations(self):
+        after = (
+            '// @RNL(type="header") {\n'
+            '//   @VERSION("0.3");\n'
+            '//   @USE-PACKAGE(name="eda", version="0.1", path="eda.rnl");\n'
+            '// }\n'
+            'simulator lang=spectre\nV0 (in 0) vsource\nR0 (in out) resistor r=1k\n'
+        )
+        merged = rnl_sync.merge_incremental_rnl(after)
+        self.assertIn('@USE-PACKAGE(name="eda"', merged['rnl_text'])
+        self.assertNotIn('@USE-PACKAGE(name="eda"', rnl_sync.strip_rnl_blocks(merged['rnl_text'], keep_packages=False))
+        self.assertIn('@"V0" @PLACE', merged['rnl_text'].replace('#"', '@"'))
+
+
 class LiveSchematicAndProbeHttpTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='ic-step3-live-')
