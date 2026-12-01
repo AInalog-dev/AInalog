@@ -88,23 +88,31 @@ class AgentSettingsTests(unittest.TestCase):
         os.chdir(self.previous)
         self.temp.cleanup()
 
-    def test_catalog_marks_unsupported_agents(self):
+    def test_catalog_exposes_all_seven_supported_agents_plus_custom_acp(self):
         catalog = {item['kind']: item for item in agent_settings.catalog()}
-        self.assertTrue(catalog['codex']['supported'])
-        self.assertTrue(catalog['dsh']['supported'])
-        self.assertEqual(catalog['dsh']['backend'], 'acp')
-        self.assertFalse(catalog['antigravity']['supported'])
-        self.assertTrue(catalog['antigravity']['reason'])
+        for kind in ('gemini', 'codex', 'claude', 'dsh', 'cursor', 'opencode', 'kimi', 'acp'):
+            self.assertIn(kind, catalog)
+            self.assertTrue(catalog[kind]['supported'], kind)
+        self.assertEqual(catalog['codex']['backend'], 'codex')
+        for kind in ('gemini', 'claude', 'dsh', 'cursor', 'opencode', 'kimi', 'acp'):
+            self.assertEqual(catalog[kind]['backend'], 'acp', kind)
 
-    def test_normalize_rejects_cross_backend_fields_and_unsupported_agents(self):
+    def test_normalize_rejects_cross_backend_fields_and_unknown_agents(self):
         with self.assertRaises(ValueError):
-            agent_settings.normalize({'kind': 'antigravity'})
+            agent_settings.normalize({'kind': 'unknown_agent_xyz'})
         with self.assertRaises(ValueError):
             agent_settings.normalize({'kind': 'codex', 'acp_bin': sys.executable})
         with self.assertRaises(ValueError):
             agent_settings.normalize({'kind': 'dsh', 'acp_bin': 'relative/dsh'})
         with self.assertRaises(ValueError):
             agent_settings.normalize({'kind': 'dsh', 'mcp_connection': {'python': sys.executable}})
+        # Aliases map cleanly to canonical kinds
+        self.assertEqual(agent_settings.normalize({'kind': 'antigravity'})['agent_kind'], 'gemini')
+        self.assertEqual(agent_settings.normalize({'kind': 'deepseek'})['agent_kind'], 'dsh')
+        self.assertEqual(agent_settings.normalize({'kind': 'cursor'})['agent_backend'], 'acp')
+        self.assertEqual(agent_settings.normalize({'kind': 'claude'})['agent_backend'], 'acp')
+        self.assertEqual(agent_settings.normalize({'kind': 'opencode'})['agent_backend'], 'acp')
+        self.assertEqual(agent_settings.normalize({'kind': 'kimi'})['agent_backend'], 'acp')
 
     def test_normalize_defaults_for_a_custom_acp_agent(self):
         value = agent_settings.normalize({'kind': 'acp', 'acp_bin': sys.executable, 'acp_args': ['--x']})

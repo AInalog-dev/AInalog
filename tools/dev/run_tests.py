@@ -207,6 +207,7 @@ def build_plan(*, quick=False, include_spiceowl=False, has_node=True):
         ai_selected = ai_files
     ai_steps = [(f, _py_script(f)) for f in ai_selected]
     ai_steps.append(('tools/workbench/test_agent_settings.py', _py_unit('tools/workbench/test_agent_settings.py')))
+    ai_steps.append(('tools/workbench/test_mcp_connector.py', _py_unit('tools/workbench/test_mcp_connector.py')))
     ai_steps.append(('tests/plugin/test_runtime.py', _py_script('tests/plugin/test_runtime.py')))
     if py_ver >= (3, 11):
         ai_steps.append(('tests/plugin/test_install.py', _py_script('tests/plugin/test_install.py')))

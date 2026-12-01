@@ -145,6 +145,9 @@ class Application:
     def __init__(self,cfg,web_root,config_path=None):
         self.spiceowl_reads=SpiceReadAdapter(cfg.get('spiceowl_readonly'))
         self.cfg=cfg;self.web=Path(web_root).resolve();runtime=Path(cfg['runtime_root']).resolve();runtime.mkdir(parents=True,exist_ok=True)
+        self.runtime_root=runtime
+        self.mcp_base_url=None
+        self._mcp_token_cache=None
         self.config_path=Path(config_path).resolve() if config_path else None
         keyfile=runtime/'signing.key'
         if not keyfile.exists():keyfile.write_bytes(secrets.token_bytes(32));os.chmod(keyfile,0o600)
@@ -204,10 +207,28 @@ class Application:
         from icwb.host import AiRoutes
         from icwb.service import Service,load_config
         client_config=load_config(self.cfg['ai_client_config'])
-        client_config={**client_config,'spiceowl_readonly':{'enabled':self.spiceowl_reads.enabled},'spiceowl_embed':{'enabled':bool(getattr(self,'spiceowl_embed',None) and self.spiceowl_embed.available)}}
+        client_config={
+            **client_config,
+            'spiceowl_readonly':{'enabled':self.spiceowl_reads.enabled},
+            'spiceowl_embed':{'enabled':bool(getattr(self,'spiceowl_embed',None) and self.spiceowl_embed.available)},
+            'mcp_http':lambda: ({'url':self.mcp_base_url+'/mcp','token':self.get_mcp_token()} if self.mcp_base_url else None),
+        }
         if self.onboarding.enabled:
             client_config={**client_config,'onboarding_review_authority_key_file':str(self.onboarding.review_authority_key_file)}
         self.ai=AiRoutes(Service(client_config))
+    def get_mcp_token(self):
+        if self._mcp_token_cache is None:
+            import mcp_connector
+            tok,_=mcp_connector.ensure_mcp_token(self.runtime_root)
+            self._mcp_token_cache=tok
+        return self._mcp_token_cache
+    def mcp_status(self,ui_base_url):
+        import mcp_connector
+        return mcp_connector.build_mcp_setup_payload(
+            mcp_url=ui_base_url.rstrip('/')+'/mcp',
+            ui_url=ui_base_url.rstrip('/'),
+            token=self.get_mcp_token(),
+        )
     def reload_ai(self):
         """Switch agents without restarting: a configuration that cannot start keeps the previous routes live."""
         previous=self.ai
@@ -332,10 +353,42 @@ class Handler(BaseHTTPRequestHandler):
         if isinstance(e,InvalidGeometry):return self.send(422,{'ok':False,'error':{'code':'invalid_geometry','message':str(e),'details':{}}})
         status,code=(409,'conflict') if isinstance(e,Conflict) else (403,'forbidden') if isinstance(e,PermissionError) else (404,'not_found') if isinstance(e,FileNotFoundError) else (400,'invalid_input') if isinstance(e,(ValueError,KeyError,TypeError)) else (500,'backend_failure')
         self.send(status,{'ok':False,'error':{'code':code,'message':str(e),'details':{}}})
+    def _ui_base_url(self):
+        base='http://127.0.0.1:'+str(self.server.server_port)
+        self.app.mcp_base_url=base
+        return base
+    def _verify_mcp_request(self):
+        port=str(self.server.server_port)
+        host=(self.headers.get('Host') or '').strip()
+        if host not in ('127.0.0.1:'+port,'localhost:'+port):
+            raise PermissionError('unexpected Host header')
+        origin=self.headers.get('Origin')
+        if origin is not None and origin not in ('http://127.0.0.1:'+port,'http://localhost:'+port):
+            raise PermissionError('cross-origin MCP request rejected')
+        if self.headers.get('Sec-Fetch-Site') in ['cross-site','same-site']:
+            raise PermissionError('cross-site MCP request rejected')
+        auth=(self.headers.get('Authorization') or '').strip()
+        supplied=auth[7:].strip() if auth.lower().startswith('bearer ') else (self.headers.get('X-CircuitGit-MCP-Token') or '').strip()
+        expected=self.app.get_mcp_token()
+        return bool(supplied and secrets.compare_digest(supplied,expected))
     def do_OPTIONS(self):self.send(403,{'ok':False,'error':{'code':'forbidden','message':'CORS is disabled','details':{}}})
+    def do_DELETE(self):
+        try:
+            path=unquote(urlsplit(self.path).path)
+            if path=='/mcp':
+                if not self._verify_mcp_request():
+                    return self.send(401,{'jsonrpc':'2.0','error':{'code':-32001,'message':'Missing or invalid CircuitGit MCP bearer token.'}})
+                return self.send(204,b'','application/json')
+            raise FileNotFoundError('unknown DELETE route')
+        except Exception as e:self.error(e)
     def do_GET(self):
         try:
-            self.guard();u=urlsplit(self.path);path=unquote(u.path)
+            u=urlsplit(self.path);path=unquote(u.path)
+            if path=='/mcp':
+                if not self._verify_mcp_request():
+                    return self.send(401,{'jsonrpc':'2.0','error':{'code':-32001,'message':'Missing or invalid CircuitGit MCP bearer token.'}})
+                return self.send(405,{'jsonrpc':'2.0','error':{'code':-32000,'message':'Use POST /mcp for Streamable HTTP JSON-RPC requests.'}},headers={'Allow':'POST, DELETE'})
+            self.guard()
             qs={} if path in ('/api/version-control','/api/version-control/commit') else parse_qs(u.query)
             get=lambda k:qs.get(k,[''])[0]
             if path=='/agent-tb/review':
@@ -355,6 +408,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.response(self.app.ai.get(path,qs))
             if path=='/api/agents':
                 return self.response(self.app.agent_settings())
+            if path=='/api/mcp/status':
+                return self.response(self.app.mcp_status(self._ui_base_url()))
             if path=='/api/health':
                 cfg=getattr(self.app,'cfg',{})
                 onboarding=getattr(self.app,'onboarding',None)
@@ -362,7 +417,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.response({'api_version':'1','mode':'live','mutation_token':self.app.token,
                     'connection_id':getattr(onboarding,'connection_id',None),
                     'ai_activity':{'running_summaries':self.app.ai.commit_summary_activity()['running_count'] if self.app.ai else 0},
-                    'capabilities':{'ai':self.app.ai is not None,'library_workflow':getattr(self.app,'library',None) is not None,'git':not cfg.get('onboarding_only',False),'runner':True,'publish':not cfg.get('local_only',False),'supervision':True,'submission_lookup':True,'spiceowl_readonly':getattr(getattr(self.app,'spiceowl_reads',None),'enabled',False),'spiceowl_embed':bool(getattr(getattr(self.app,'spiceowl_embed',None),'available',False)),'simulation_onboarding':onboarding_enabled,'simulation_onboarding_api_version':'1' if onboarding_enabled else None,'simulation_onboarding_native_entry':onboarding_enabled,'simulation_onboarding_ssh_import':onboarding_enabled,'simulation_backend':simulation_backend_info(getattr(self.app,'site',None)),'viewer':(self.app.web/'viewer-adapter/index.js').exists(),**({'chat':False} if cfg.get('onboarding_only') else {})}})
+                    'capabilities':{'ai':self.app.ai is not None,'mcp_server':True,'library_workflow':getattr(self.app,'library',None) is not None,'git':not cfg.get('onboarding_only',False),'runner':True,'publish':not cfg.get('local_only',False),'supervision':True,'submission_lookup':True,'spiceowl_readonly':getattr(getattr(self.app,'spiceowl_reads',None),'enabled',False),'spiceowl_embed':bool(getattr(getattr(self.app,'spiceowl_embed',None),'available',False)),'simulation_onboarding':onboarding_enabled,'simulation_onboarding_api_version':'1' if onboarding_enabled else None,'simulation_onboarding_native_entry':onboarding_enabled,'simulation_onboarding_ssh_import':onboarding_enabled,'simulation_backend':simulation_backend_info(getattr(self.app,'site',None)),'viewer':(self.app.web/'viewer-adapter/index.js').exists(),**({'chat':False} if cfg.get('onboarding_only') else {})}})
             if path.startswith('/api/spiceowl/embed/'):
                 embed=getattr(self.app,'spiceowl_embed',None)
                 if embed is None:raise FileNotFoundError('Embedded SpiceOwl bridge is not configured')
@@ -513,6 +568,19 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:self.error(e)
     def do_POST(self):
         try:
+            raw_path=unquote(urlsplit(self.path).path)
+            if raw_path=='/mcp':
+                if not self._verify_mcp_request():
+                    discard_unread_body(self,2*1024*1024)
+                    return self.send(401,{'jsonrpc':'2.0','error':{'code':-32001,'message':'Missing or invalid CircuitGit MCP bearer token.'}})
+                length=int(self.headers.get('Content-Length','0'))
+                if length<0 or length>2*1024*1024:raise ValueError('request body too large')
+                self.body_read=True;raw_body=self.rfile.read(length);req_obj=json.loads(raw_body) if raw_body else {}
+                import mcp_connector
+                status_code,payload=mcp_connector.dispatch_streamable_mcp_request(req_obj,app=self.app,ui_base_url=self._ui_base_url())
+                if payload is None:
+                    return self.send(status_code,b'','application/json')
+                return self.send(status_code,payload,'application/json')
             if self.path=='/agent-tb/review/confirm':
                 self.guard()
                 if self.headers.get('Origin')!='http://127.0.0.1:'+str(self.server.server_port):raise PermissionError('Confirm in the local human review window')
@@ -534,6 +602,29 @@ class Handler(BaseHTTPRequestHandler):
                 return self.response(self.app.save_agent_settings(b,'http://'+(self.headers.get('Host') or '127.0.0.1:'+str(self.server.server_port))))
             if path=='/api/agents/probe':
                 return self.response(self.app.probe_agent(b))
+            if path.startswith('/api/mcp/'):
+                import mcp_connector
+                sub_mcp=path[len('/api/mcp/'):]
+                ui_base=self._ui_base_url()
+                live_mcp=ui_base+'/mcp'
+                live_tok=self.app.get_mcp_token()
+                if sub_mcp=='install':
+                    if set(b)!={'backend'}:raise ValueError('MCP install requires only backend')
+                    res=mcp_connector.install_mcp_config(b['backend'],mcp_url=live_mcp,token=live_tok)
+                    res['setup']=self.app.mcp_status(ui_base)
+                    return self.response(res)
+                if sub_mcp=='uninstall':
+                    if set(b)!={'backend'}:raise ValueError('MCP uninstall requires only backend')
+                    res=mcp_connector.uninstall_mcp_config(b['backend'])
+                    res['setup']=self.app.mcp_status(ui_base)
+                    return self.response(res)
+                if sub_mcp=='launch':
+                    if set(b)!={'backend'}:raise ValueError('MCP launch requires only backend')
+                    return self.response(mcp_connector.launch_agent_desktop_app(b['backend']))
+                if sub_mcp=='open-ui':
+                    if set(b)-{'project_id','open_browser'}:raise ValueError('MCP open-ui accepts only optional project_id and open_browser')
+                    return self.response(mcp_connector.open_circuitgit_ui(ui_base,project_id=b.get('project_id'),open_browser=bool(b.get('open_browser',True))))
+                raise FileNotFoundError('unknown MCP route')
             if path=='/api/sync':return self.response(self.app.workspace.sync())
             if path=='/api/version-control/restore-preview':
                 if set(b)!={'project_id','commit','base_commit'}:raise ValueError('exact restore preview identity required')
@@ -634,7 +725,7 @@ def main():
     p=argparse.ArgumentParser();p.add_argument('--config',required=True,type=Path);p.add_argument('--web-root',required=True,type=Path);p.add_argument('--host',default='127.0.0.1');p.add_argument('--port',type=int,default=8766);a=p.parse_args()
     if a.host!='127.0.0.1':p.error('only 127.0.0.1 is supported; public bind is forbidden')
     cfg=default_onboarding_configuration(json.loads(a.config.read_text()))
-    app=Application(cfg,a.web_root,a.config);server=Server((a.host,a.port),Handler);server.app=app;atomic(Path(app.cfg['runtime_root'])/'gateway-process.json',{'pid':os.getpid(),'port':server.server_port,'host':a.host});print(json.dumps({'url':f'http://127.0.0.1:{server.server_port}','api':'v1','mode':'live','pid':os.getpid()}),flush=True)
+    app=Application(cfg,a.web_root,a.config);server=Server((a.host,a.port),Handler);server.app=app;app.mcp_base_url=f'http://127.0.0.1:{server.server_port}';atomic(Path(app.cfg['runtime_root'])/'gateway-process.json',{'pid':os.getpid(),'port':server.server_port,'host':a.host});print(json.dumps({'url':f'http://127.0.0.1:{server.server_port}','api':'v1','mode':'live','pid':os.getpid()}),flush=True)
     from platform_compat import install_sigterm_handler
     def stop_server(signum, frame):
         raise KeyboardInterrupt

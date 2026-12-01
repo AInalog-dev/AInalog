@@ -417,3 +417,69 @@ test('a custom ACP agent is not probed or saved until an executable is given', a
     assert.equal(calls.filter(call => call.options?.method === 'POST').length, 0);
   } finally {controller?.destroy(); globalThis.document = previous;}
 });
+
+test('switching to MCP mode lazily fetches /mcp/status and supports one-click install and open-ui', async () => {
+  const previous = globalThis.document, document = documentFixture(), calls = [];
+  globalThis.document = document;
+  let command, controller;
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const byText = text => document.all(document.body).find(node => node.tagName === 'button' && node.textContent === text);
+  const mcpSetupFixture = {
+    schema: 'circuitgit.mcp-setup.v1',
+    enabled: true,
+    mcp_url: 'http://127.0.0.1:8766/mcp',
+    ui_url: 'http://127.0.0.1:8766',
+    tool_count: 9,
+    starter_prompt: '请调用 circuitgit_open_ui 打开工作台。',
+    clients: {
+      dsh: {
+        id: 'dsh', configured: false, can_install: true,
+        config_path: '~/.dsh/profiles/desktop/cordis.patch.yml',
+        config_snippet: '- id: mcp-manager', cli_snippet: '',
+        supports_inline_browser_preview: true,
+        inline_preview_hint: 'DeepSeek Harness 右侧内置浏览器支持直接打开。',
+        can_launch_app: true, desktop_app_name: 'DeepSeek Harness',
+        starter_prompt: '请调用 circuitgit_open_ui 打开工作台。',
+      },
+      codex: {
+        id: 'codex', configured: false, can_install: true,
+        config_path: '~/.codex/config.toml',
+        config_snippet: '[mcp_servers.circuitgit]', cli_snippet: 'codex mcp add circuitgit',
+        supports_inline_browser_preview: false,
+        inline_preview_hint: '终端 CLI 调用 circuitgit_open_ui 打开系统浏览器。',
+        can_launch_app: false, desktop_app_name: null,
+        starter_prompt: '请调用 circuitgit_open_ui 打开工作台。',
+      },
+    },
+  };
+  const request = async (path, options) => {
+    calls.push({path, options});
+    if (path === '/agents') return structuredClone(agentsFixture);
+    if (path === '/ai/discovery') return structuredClone(discoveryFixture);
+    if (path === '/ai/sessions') return structuredClone(sessionFixture);
+    if (path === '/mcp/status') return structuredClone(mcpSetupFixture);
+    if (path === '/mcp/install') {
+      const next = structuredClone(mcpSetupFixture);
+      next.clients.dsh.configured = true;
+      return {ok: true, installed: true, config_path: '~/.dsh/profiles/desktop/cordis.patch.yml', setup: next};
+    }
+    if (path === '/mcp/open-ui') return {ok: true, url: 'http://127.0.0.1:8766/', browser_opened: true};
+    assert.fail('Unexpected request: ' + path);
+  };
+  try {
+    controller = mount({registerCommand(spec) {command = spec; return () => {};}, gateway: {request}});
+    command.run(); await settle();
+    assert.ok(!calls.some(call => call.path === '/mcp/status'));
+    const select = document.all(document.body).find(node => node.tagName === 'select');
+    select.value = 'dsh'; select.fire('change'); await settle();
+    byText('MCP · 接入原客户端').fire('click'); await settle();
+    assert.ok(calls.some(call => call.path === '/mcp/status'));
+    assert.match(document.body.textContent, /http:\/\/127\.0\.0\.1:8766\/mcp/);
+    byText('⚡ 一键写入 DeepSeek Harness MCP 配置').fire('click'); await settle();
+    assert.deepEqual(calls.at(-1), {path: '/mcp/install', options: {method: 'POST', body: {backend: 'dsh'}, timeout: 30000}});
+    assert.match(document.body.textContent, /已写入配置 ✓/);
+    byText('🌐 测试唤起浏览器界面').fire('click'); await settle();
+    assert.deepEqual(calls.at(-1), {path: '/mcp/open-ui', options: {method: 'POST', body: {open_browser: true}, timeout: 15000}});
+    assert.match(document.body.textContent, /已在系统浏览器打开|已通过 circuitgit_open_ui 在系统浏览器打开/);
+  } finally {controller?.destroy(); globalThis.document = previous;}
+});

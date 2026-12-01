@@ -184,7 +184,7 @@ export function mountAI(root, {contextAdapter, apiBase='/api/ai', healthPath='/a
   let development={available:false,workspace:null,reason:null,access:'manual',can_configure:false},developmentState='unread',developmentLoading=null,developerOption=null,developmentInfo=null,developmentNote=null,developmentDetails=null,developmentPath=null,configureDevelopment=null,configuringDevelopment=false,settingsStateNote=null,settingsStateActions=null,newSessionButton=null,deleteSessionButton=null;
   const developmentAccessLabel=access=>access==='full'?'完全访问':'人工批准';
   const nativeApprovalMethods=new Set(['item/commandExecution/requestApproval','item/fileChange/requestApproval']);
-  const effortLabels={none:'关闭',minimal:'极低',low:'低',medium:'中',high:'高',xhigh:'很高',max:'最高',ultra:'极高'};
+  const effortLabels={off:'关闭',none:'关闭',minimal:'极低',low:'低',medium:'中',high:'高',xhigh:'很高',max:'最高',ultra:'极高'};
   const effortLabel=value=>value==='model_default'?'模型默认':value?effortLabels[value]||value:'沿用会话';
   function selectedModel(models=[...modelChoices.values()],fallback=defaultModel){return nextModel?models.find(m=>m.id===nextModel):models.find(m=>m.id===fallback||m.model===fallback);}
   function supportedEfforts(model){return new Map((Array.isArray(model?.supportedReasoningEfforts)?model.supportedReasoningEfforts:[]).flatMap(item=>{const value=typeof item==='string'?item:item?.reasoningEffort;return typeof value==='string'&&value&&value!=='model_default'?[[value,typeof item==='object'?item.description||'':'']]:[];}));}

@@ -133,9 +133,9 @@ export function mount(host, {connection} = {}) {
     const local = make('section');
     const request = typeof host.gateway?.request === 'function' ? (...args) => host.gateway.request(...args) : undefined;
     const codexSection = make('section', '', 'ic-agent-codex');
-    agentSettings = mountAgentSettings(local, {request, onApplied: next => {
-      codexSection.hidden = next !== 'codex';
-      if (next === 'codex') void localCodex?.refresh();
+    agentSettings = mountAgentSettings(local, {request, onApplied: (next, protoMode = 'acp') => {
+      codexSection.hidden = protoMode !== 'acp' || next !== 'codex';
+      if (protoMode === 'acp' && next === 'codex') void localCodex?.refresh();
     }});
     localCodex = mountLocalCodex(codexSection, {request});
     local.append(codexSection);

@@ -95,3 +95,17 @@
 .ic-agent-settings-result { display: grid; gap: 4px; }
 .ic-agent-settings-ok { color: #1d6b3f; font-weight: 600; }
 .ic-agent-settings-bad { color: #8d2b2b; font-weight: 600; }
+.ic-agent-proto-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 3px; border: 1px solid #d5dbe4; border-radius: 7px; background: #f3f5f8; }
+.ic-agent-proto-btn { padding: 6px 10px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: #515b6a; font-weight: 600; }
+.ic-agent-proto-btn.is-active { background: #fff; border-color: #c2cad6; color: #1b2430; box-shadow: 0 1px 2px #18223214; }
+.ic-agent-acp-pane, .ic-agent-mcp-pane { display: grid; gap: 8px; }
+.ic-agent-mcp-pane { padding: 10px 12px; border: 1px solid #d5dbe4; border-radius: 7px; background: #fafbfc; }
+.ic-agent-mcp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ic-agent-mcp-badge { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: #fef3c7; color: #92400e; }
+.ic-agent-mcp-badge.is-ok { background: #dcfce7; color: #166534; }
+.ic-agent-mcp-ui-box { display: grid; gap: 6px; padding: 8px 10px; border: 1px solid #e2e5ea; border-radius: 6px; background: #fff; }
+.ic-agent-mcp-check { display: flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; }
+.ic-agent-mcp-check input { width: auto; margin: 0; }
+.ic-agent-btn-primary { background: #1758a9 !important; border-color: #1758a9 !important; color: #fff !important; font-weight: 600; }
+.ic-agent-btn-primary:disabled { opacity: .6; }
+.ic-agent-mcp-pre { margin: 8px 0 0; padding: 8px 10px; border: 1px solid #d5dbe4; border-radius: 5px; background: #f4f6f9; color: #243042; font: 11.5px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; overflow-x: auto; white-space: pre-wrap; word-break: break-word; }

@@ -24,6 +24,7 @@ import re
 import threading
 import time
 from .acp import AcpTransport
+from .acp_presets import agent_environment, build_acp_command, canonical_kind, discover_agent
 from .ai_prompt import MAX_INPUT_BYTES, build_prompt, safe_error_record
 from .dsh import command_line, discover_dsh, mcp_servers, process_environment
 from .library import library_identity, source as library_source
@@ -93,8 +94,10 @@ class AcpSession:
         self.agent_info = {}
         self.capabilities = {}
         self.options = []
+        self.session_models = {}
         self.runtime_source = 'none'
         self.runtime_launcher = None
+        self.agent_kind = canonical_kind(service.config.get('agent_kind') or 'dsh')
         self.metadata_busy = False
         self.metadata_start_failed = False
         self.metadata_error = None
@@ -221,20 +224,29 @@ class AcpSession:
             check(not self.metadata_start_failed,
                   'Previous agent startup failed; create a new session instead of replaying', 'conflict', 3)
             if executable is None:
-                discovery, runtime = discover_dsh(self.service.config)
-                check(runtime is not None, 'DeepSeek Harness is not available: '
-                      + (discovery['dsh']['reason'] or 'runtime_unavailable'), 'runtime_unavailable', 4)
-                self.runtime_source, self.runtime_launcher = discovery['dsh']['source'], discovery['dsh']['launcher']
+                kind = canonical_kind(self.service.config.get('agent_kind') or 'dsh')
+                if kind == 'dsh':
+                    discovery, runtime = discover_dsh(self.service.config)
+                    info = discovery['dsh']
+                else:
+                    discovery, runtime = discover_agent(self.service.config, kind=kind)
+                    info = discovery.get('agent') or discovery['dsh']
+                check(runtime is not None, f'ACP agent ({kind}) is not available: '
+                      + (info.get('reason') or 'runtime_unavailable'), 'runtime_unavailable', 4)
+                self.runtime_source, self.runtime_launcher = info.get('source', 'none'), info.get('launcher')
+                cmd = command_line(runtime, self.service.config) if kind == 'dsh' else build_acp_command(runtime, self.service.config)
+                env = process_environment(runtime) if kind == 'dsh' else agent_environment(runtime)
             else:
-                runtime = {'path': executable, 'command': None, 'env': {}}
+                runtime = {'kind': self.agent_kind, 'path': executable, 'command': None, 'env': {}}
                 self.runtime_source, self.runtime_launcher = 'configured', executable
+                cmd = command_line(runtime, self.service.config) if self.agent_kind == 'dsh' else build_acp_command(runtime, self.service.config)
+                env = process_environment(runtime) if self.agent_kind == 'dsh' else agent_environment(runtime)
             factory = self.factory
             try:
-                transport = factory(command_line(runtime, self.service.config), str(self.scratch),
-                                    self._receive, self._permission, process_environment(runtime))
+                transport = factory(cmd, str(self.scratch), self._receive, self._permission, env)
             except OSError as error:
                 self.metadata_start_failed = True
-                raise Failure('runtime_unavailable', 'Unable to start the DeepSeek Harness agent: '
+                raise Failure('runtime_unavailable', 'Unable to start the ACP agent: '
                               + type(error).__name__, 4) from error
             self.transport = transport
             try:
@@ -253,18 +265,43 @@ class AcpSession:
             self.capabilities = reply.get('agentCapabilities') or {}
             self._open()
 
+    def _mcp_server_entries(self):
+        servers = list(mcp_servers(self.service.config))
+        http_cfg = self.service.config.get('mcp_http')
+        if callable(http_cfg):
+            try:
+                http_cfg = http_cfg()
+            except Exception:
+                http_cfg = None
+        supports_http = bool((self.capabilities.get('mcpCapabilities') or {}).get('http'))
+        if supports_http and isinstance(http_cfg, dict) and http_cfg.get('url') and http_cfg.get('token'):
+            existing_names = {row.get('name') for row in servers if isinstance(row, dict)}
+            if 'circuitgit' not in existing_names:
+                servers.append({
+                    'type': 'http',
+                    'name': 'circuitgit',
+                    'url': str(http_cfg['url']),
+                    'headers': [{'name': 'Authorization', 'value': 'Bearer ' + str(http_cfg['token'])}],
+                })
+        return servers
+
     def _open(self):
         """Create the agent-side session and read its model/effort selectors."""
-        servers = mcp_servers(self.service.config)
+        servers = self._mcp_server_entries()
         reply = self.transport.call('session/new', {'cwd': str(self.scratch), 'mcpServers': servers}, timeout=180)
         check(isinstance(reply, dict) and isinstance(reply.get('sessionId'), str) and reply['sessionId'],
               'Invalid ACP session reply', 'invalid_agent_reply', 4)
         self.acp_session_id = reply['sessionId']
+        self.session_models = reply.get('models') if isinstance(reply.get('models'), dict) else {}
         self._apply_options(reply.get('configOptions') or [])
+        if not self.default_model and isinstance(self.session_models.get('currentModelId'), str):
+            self.default_model = model_name(self.session_models['currentModelId'])
+            self.last_model = self.last_model or self.default_model
         self.event('session/ready', {'model': self.last_model or self.default_model,
                                      'approvalsReviewer': 'manual',
                                      'agent': {'name': self.agent_info.get('name'),
                                                'version': self.agent_info.get('version'),
+                                               'kind': self.agent_kind,
                                                'transport': 'acp-stdio'}})
 
     def _apply_options(self, options):
@@ -276,7 +313,7 @@ class AcpSession:
         if model is not None and isinstance(model.get('currentValue'), str):
             self.default_model = model_name(model['currentValue'])
             self.last_model = self.last_model or self.default_model
-        effort = next((row for row in rows if row['id'] == 'reasoning_effort'), None)
+        effort = next((row for row in rows if row['id'] in ('reasoning_effort', 'thought_level', 'thinking_level')), None)
         if effort is not None and isinstance(effort.get('currentValue'), str):
             self.reasoning_effort = effort['currentValue'] or None
         self.catalog = None
@@ -286,16 +323,18 @@ class AcpSession:
     def connection(self):
         """Public description of this bridge; no inference is performed."""
         with self.lock:
+            declared = self._mcp_server_entries()
             result = {'schema': 'ic.ai.connection.v1', 'session_id': self.session_id,
                       'status': 'configured', 'transport': 'acp', 'tool_protocol': 'mcp',
                       'runtime': {'source': self.runtime_source, 'launcher': self.runtime_launcher,
                                   'reused_rpc': self.transport is not None, 'process_started': self.transport is not None},
                       'agent': {'name': self.agent_info.get('name'), 'version': self.agent_info.get('version'),
+                                'kind': self.agent_kind,
                                 'protocol_version': PROTOCOL_VERSION,
                                 'session_open': self.acp_session_id is not None,
                                 'supports_mcp_http': bool((self.capabilities.get('mcpCapabilities') or {}).get('http'))},
-                      'tools': {'transport': 'mcp', 'servers': [row['name'] for row in mcp_servers(self.service.config)],
-                                'status': 'declared' if mcp_servers(self.service.config) else 'unconfigured'},
+                      'tools': {'transport': 'mcp', 'servers': [row['name'] for row in declared],
+                                'status': 'declared' if declared else 'unconfigured'},
                       'chat': {'status': 'configured' if self.acp_session_id else 'blocked',
                                'reason': None if self.acp_session_id else 'agent_session_not_open'},
                       'inference': {'checked': False},
@@ -307,35 +346,57 @@ class AcpSession:
 
     @_operation()
     def models(self, refresh=False):
-        """Model selector choices advertised by the agent for this session."""
+        """Model selector choices advertised by the agent (configOptions or session.models)."""
         with self.lock:
             if not refresh and self.catalog is not None and time.monotonic() - self.catalog_at < 60:
                 return copy.deepcopy(self.catalog)
             self.connect()
             option = next((row for row in self.options if row['id'] == 'model'), None)
-            check(option is not None, 'The agent did not advertise a model selector', 'model_catalog_unavailable', 4)
-            effort = next((row for row in self.options if row['id'] == 'reasoning_effort'), None)
+            effort = next((row for row in self.options if row['id'] in ('reasoning_effort', 'thought_level', 'thinking_level')), None)
             efforts = []
             for choice in (effort or {}).get('options') or []:
                 value = str(choice.get('value') if isinstance(choice, dict) else choice)
                 if value and EFFORT.fullmatch(value):
-                    efforts.append({'reasoningEffort': value, 'description': (choice or {}).get('name')})
+                    efforts.append({'reasoningEffort': value, 'description': (choice or {}).get('name') if isinstance(choice, dict) else None})
             rows, seen = [], set()
-            for group in option.get('options') or []:
-                for choice in (group.get('options') or []) if isinstance(group, dict) else []:
-                    value = choice.get('value')
+            current = None
+            source_label = 'acp session/new configOptions'
+            if option is not None:
+                current = option.get('currentValue')
+                for entry in option.get('options') or []:
+                    if not isinstance(entry, dict):
+                        continue
+                    items = entry.get('options') if isinstance(entry.get('options'), list) else [entry]
+                    for choice in items:
+                        if not isinstance(choice, dict):
+                            continue
+                        value = choice.get('value')
+                        if not isinstance(value, str) or not value or value in seen:
+                            continue
+                        seen.add(value)
+                        rows.append({'id': value, 'model': model_name(value), 'displayName': choice.get('name') or model_name(value),
+                                     'description': choice.get('description'), 'isDefault': value == current,
+                                     'defaultReasoningEffort': (efforts[0]['reasoningEffort'] if efforts else None),
+                                     'supportedReasoningEfforts': copy.deepcopy(efforts), 'inputModalities': ['text']})
+            if not rows and isinstance(self.session_models, dict):
+                source_label = 'acp session/new models'
+                current = self.session_models.get('currentModelId')
+                for item in self.session_models.get('availableModels') or []:
+                    if not isinstance(item, dict):
+                        continue
+                    value = item.get('modelId') or item.get('id')
                     if not isinstance(value, str) or not value or value in seen:
                         continue
                     seen.add(value)
-                    rows.append({'id': value, 'model': model_name(value), 'displayName': choice.get('name') or model_name(value),
-                                 'description': choice.get('description'), 'isDefault': value == option.get('currentValue'),
+                    rows.append({'id': value, 'model': model_name(value), 'displayName': item.get('name') or model_name(value),
+                                 'description': item.get('description'), 'isDefault': value == current,
                                  'defaultReasoningEffort': (efforts[0]['reasoningEffort'] if efforts else None),
                                  'supportedReasoningEfforts': copy.deepcopy(efforts), 'inputModalities': ['text']})
-            check(rows, 'The agent advertised an empty model catalog', 'model_catalog_unavailable', 4)
-            current = option.get('currentValue')
+            check(rows, 'The agent did not advertise a model selector' if option is None and not self.session_models else 'The agent advertised an empty model catalog',
+                  'model_catalog_unavailable', 4)
             self.catalog = {'models': rows, 'provider': model_provider(current) if isinstance(current, str) else None,
                             'default_model': model_name(current) if isinstance(current, str) else None,
-                            'inference_verified': False, 'source': 'acp session/new configOptions'}
+                            'inference_verified': False, 'source': source_label}
             self.catalog_at = time.monotonic()
             return copy.deepcopy(self.catalog)
 
@@ -536,15 +597,21 @@ class AcpSession:
             raise
 
     def _select(self, model, effort, mode):
-        """Apply turn-level model/effort selection through the ACP config selectors."""
+        """Apply turn-level model/effort selection through ACP configOptions or session/set_model."""
+        has_model_option = any(row.get('id') == 'model' for row in self.options)
+        effort_opt = next((row for row in self.options if row.get('id') in ('reasoning_effort', 'thought_level', 'thinking_level')), None)
         changes = []
         if model is not None:
             catalog = self.models(refresh=True)
             check(any(row['id'] == model for row in catalog['models']),
                   'Unknown model id; choose from the current agent catalog', 'invalid_model', 4)
-            changes.append(('model', model))
+            if has_model_option:
+                changes.append(('model', model))
+            else:
+                self.transport.call('session/set_model', {'sessionId': self.acp_session_id, 'modelId': model})
         if effort is not None and effort != 'model_default':
-            changes.append(('reasoning_effort', effort))
+            effort_id = effort_opt['id'] if effort_opt is not None else 'reasoning_effort'
+            changes.append((effort_id, effort))
         for config_id, value in changes:
             reply = self.transport.call('session/set_config_option',
                                         {'sessionId': self.acp_session_id, 'configId': config_id, 'value': value})

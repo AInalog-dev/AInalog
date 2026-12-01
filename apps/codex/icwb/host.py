@@ -13,6 +13,7 @@ from .sessions import SessionRegistry
 from .service import Failure, canonical, check
 from .connections import agent_backend, describe_connection
 from .ai_prompt import geometry_summary
+from .acp_presets import canonical_kind, discover_agent
 from .connection_metadata import discover_runtime
 from .dsh import discover_dsh
 from .commit_summary import CommitSummaries
@@ -68,7 +69,10 @@ class AiRoutes:
         if path == '/api/ai/discovery':
             check(not query, 'Runtime discovery does not accept query fields')
             if agent_backend(self.service.config) == 'acp':
-                return discover_dsh(self.service.config)[0]
+                kind = canonical_kind(self.service.config.get('agent_kind') or 'dsh')
+                if kind == 'dsh':
+                    return discover_dsh(self.service.config)[0]
+                return discover_agent(self.service.config, kind=kind)[0]
             return discover_runtime(self.service.config)[0]
         if path == '/api/ai/image':
             check(set(query) == {'session_id', 'image_id'} and all(isinstance(v, list) and len(v) == 1 for v in query.values()),

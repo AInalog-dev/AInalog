@@ -26,32 +26,83 @@ PROFILE = re.compile(r'[A-Za-z0-9._-]{1,64}\Z')
 ARGUMENT = re.compile(r'[^\r\n\0]{1,200}\Z')
 
 CATALOG = (
+    {'kind': 'gemini', 'label': 'Gemini / Antigravity（ACP）', 'backend': 'acp', 'supported': True,
+     'executable': 'acp_bin', 'discovery': 'auto',
+     'summary': '自动发现本机 Antigravity (`agy acp`) 或 Gemini CLI (`gemini --experimental-acp`)。'},
     {'kind': 'codex', 'label': 'Codex（app-server）', 'backend': 'codex', 'supported': True,
      'executable': 'codex_bin', 'discovery': 'auto',
      'summary': '工作台自带适配器：启动 codex app-server，经 stdio 对话与调用工具。'},
+    {'kind': 'claude', 'label': 'Claude Code（ACP）', 'backend': 'acp', 'supported': True,
+     'executable': 'acp_bin', 'discovery': 'auto',
+     'summary': '优先使用 claude-agent-acp，若无则自动使用内置零依赖 Python ACP 封装驱动本机 `claude` CLI。'},
     {'kind': 'dsh', 'label': 'DeepSeek Harness（ACP）', 'backend': 'acp', 'supported': True,
      'executable': 'acp_bin', 'discovery': 'auto',
      'summary': '本机安装的 DeepSeek Harness 以 ACP stdio 启动；留空则自动查找安装目录。'},
+    {'kind': 'cursor', 'label': 'Cursor（ACP）', 'backend': 'acp', 'supported': True,
+     'executable': 'acp_bin', 'discovery': 'auto',
+     'summary': '本机安装的 Cursor Agent (`cursor-agent acp` / `agent acp`)，直接复用订阅模型。'},
+    {'kind': 'opencode', 'label': 'OpenCode（ACP）', 'backend': 'acp', 'supported': True,
+     'executable': 'acp_bin', 'discovery': 'auto',
+     'summary': '本机安装的 OpenCode (`opencode acp`)，支持多供应商与内置免费模型。'},
+    {'kind': 'kimi', 'label': 'Kimi Code（ACP）', 'backend': 'acp', 'supported': True,
+     'executable': 'acp_bin', 'discovery': 'auto',
+     'summary': '本机安装的 Kimi Code (`kimi acp`)，支持设备码登录与 ACP 对话。'},
     {'kind': 'acp', 'label': '其他 ACP agent（自定义命令）', 'backend': 'acp', 'supported': True,
      'executable': 'acp_bin', 'discovery': 'manual',
-     'summary': '任何实现 Agent Client Protocol 的本地命令；需要填写可执行文件并给出 profile。'},
-    {'kind': 'antigravity', 'label': 'Antigravity', 'backend': None, 'supported': False,
-     'executable': None, 'discovery': 'none',
-     'summary': '本版没有 Antigravity 适配器。',
-     'reason': 'Antigravity 目前既没有内置适配器，也没有确认的 ACP 入口；先按“其他 ACP agent”验证。'},
+     'summary': '任何实现 Agent Client Protocol 的本地命令；需要填写可执行文件。'},
 )
 
+KIND_ALIASES = {
+    'deepseek': 'dsh',
+    'antigravity': 'gemini',
+}
 
-def catalog():
-    """Display-safe list of agent kinds; unsupported ones carry a reason."""
-    return [{key: item[key] for key in ('kind', 'label', 'backend', 'supported', 'executable', 'discovery', 'summary')}
-            | ({'reason': item['reason']} if item.get('reason') else {})
-            for item in CATALOG]
+
+def _discover_installed(item):
+    """Best-effort zero-subprocess availability check for catalog display."""
+    try:
+        _, connection_metadata, dsh, acp_presets = _adapter_full()
+    except Exception:
+        return False, ''
+    kind = item['kind']
+    if kind == 'codex':
+        try:
+            meta, prog = connection_metadata.discover_runtime({})
+            return bool(prog), 'codex app-server' if prog else ''
+        except Exception:
+            return False, ''
+    if kind == 'acp':
+        return False, ''
+    try:
+        meta, runtime = acp_presets.discover_agent({}, kind=kind)
+        info = meta.get('agent') or meta.get('dsh') or {}
+        disp = info.get('display_command') or (Path(info['launcher']).name if info.get('launcher') else '')
+        if kind == 'dsh' and runtime is not None:
+            disp = 'dsh --profile acp'
+        return runtime is not None, disp
+    except Exception:
+        return False, ''
+
+
+def catalog(include_installed=False):
+    """Display-safe list of agent kinds; optionally enriches with zero-subprocess installed flags."""
+    rows = []
+    for item in CATALOG:
+        row = {key: item[key] for key in ('kind', 'label', 'backend', 'supported', 'executable', 'discovery', 'summary')}
+        if item.get('reason'):
+            row['reason'] = item['reason']
+        if include_installed:
+            installed, cmd = _discover_installed(item)
+            row['installed'] = installed
+            row['display_command'] = cmd
+        rows.append(row)
+    return rows
 
 
 def _kind(kind):
+    canonical = KIND_ALIASES.get(str(kind or '').strip().lower(), kind)
     for item in CATALOG:
-        if item['kind'] == kind:
+        if item['kind'] == canonical:
             return item
     return None
 
@@ -104,7 +155,8 @@ def normalize(body):
         raise ValueError('unknown agent kind: ' + str(kind))
     if not entry['supported']:
         raise ValueError(entry.get('reason') or 'unsupported agent kind')
-    values = {'agent_kind': kind, 'agent_backend': entry['backend']}
+    canonical_kind = entry['kind']
+    values = {'agent_kind': canonical_kind, 'agent_backend': entry['backend']}
     if entry['backend'] == 'codex':
         if body.get('acp_bin') or body.get('acp_args'):
             raise ValueError('ACP fields are not accepted for the Codex backend')
@@ -116,7 +168,7 @@ def normalize(body):
     else:
         if body.get('codex_bin'):
             raise ValueError('codex_bin is not accepted for an ACP backend')
-        if kind == 'acp' and not body.get('acp_bin'):
+        if canonical_kind == 'acp' and not body.get('acp_bin'):
             raise ValueError('acp_bin is required for a custom ACP agent')
         if body.get('acp_bin'):
             values['acp_bin'] = str(executable(body['acp_bin'], 'acp_bin'))
@@ -162,11 +214,13 @@ def _cwd():
 
 
 def _options(session):
-    """Flatten ACP select options (its groups nest one more level) for a plain chooser."""
+    """Flatten ACP select options (grouped or flat configOptions, plus session.models) for a plain chooser."""
     result = []
+    seen_ids = set()
     for option in session.get('configOptions') or []:
         if not isinstance(option, dict):
             continue
+        oid = option.get('id')
         choices = []
         for entry in option.get('options') or []:
             if not isinstance(entry, dict):
@@ -176,8 +230,22 @@ def _options(session):
                 if isinstance(item, dict) and isinstance(item.get('value'), str):
                     choices.append({'group': entry.get('group') or entry.get('name'),
                                     'value': item['value'], 'label': item.get('name') or item['value']})
-        result.append({'id': option.get('id'), 'name': option.get('name'), 'type': option.get('type'),
+        if oid:
+            seen_ids.add(oid)
+        result.append({'id': oid, 'name': option.get('name') or oid, 'type': option.get('type') or 'select',
                        'current': option.get('currentValue'), 'choices': choices[:40]})
+    models_obj = session.get('models')
+    if 'model' not in seen_ids and isinstance(models_obj, dict):
+        avail = models_obj.get('availableModels') or []
+        choices = []
+        for item in avail:
+            if isinstance(item, dict) and isinstance(item.get('modelId') or item.get('id'), str):
+                val = item.get('modelId') or item.get('id')
+                choices.append({'group': None, 'value': val, 'label': item.get('name') or val})
+        if choices:
+            result.insert(0, {'id': 'model', 'name': 'Model', 'type': 'select',
+                              'current': models_obj.get('currentModelId') or choices[0]['value'],
+                              'choices': choices[:40]})
     return result[:8]
 
 
@@ -209,19 +277,19 @@ def _write_json(path, data):
 
 def read(gateway_config_path, cfg):
     """Current settings for the dialog; never returns the mutation token or credentials."""
-    base = Path(gateway_config_path).resolve().parent
     path = client_path(gateway_config_path, cfg)
     configured = path.is_file()
     data = _read_json(path) if configured else {}
     backend = data.get('agent_backend') if data.get('agent_backend') in BACKENDS else 'codex'
-    kind = data.get('agent_kind') if data.get('agent_kind') in {item['kind'] for item in CATALOG} else ('codex' if backend == 'codex' else 'acp')
+    raw_kind = KIND_ALIASES.get(str(data.get('agent_kind') or '').strip().lower(), data.get('agent_kind'))
+    kind = raw_kind if raw_kind in {item['kind'] for item in CATALOG} else ('codex' if backend == 'codex' else 'acp')
     agent = {'kind': kind, 'backend': backend}
     for key in ('codex_bin', 'acp_bin', 'acp_profile', 'acp_args', 'mcp_connection'):
         if data.get(key) is not None:
             agent[key] = data[key]
     return {'schema': SCHEMA, 'client_config': _display(path, _cwd()), 'configured': configured,
             'active': bool(cfg.get('ai_client_config')),
-            'agent': agent, 'catalog': catalog(),
+            'agent': agent, 'catalog': catalog(include_installed=True),
             'notes': ['保存后立即切换到新 agent；已打开的对话会被关闭。',
                       '文件写入 config/ 下的本地配置，不进入版本库。']}
 
@@ -261,10 +329,17 @@ def probe(body, gateway_config_path, cfg, timeout=25):
 def _adapter():
     import sys
     root = Path(__file__).resolve().parents[2]
-    if str(root / 'tools' / 'ai') not in sys.path:
-        sys.path.insert(0, str(root / 'tools' / 'ai'))
+    for cand in (root / 'apps' / 'codex', root / 'tools' / 'ai', root / 'modules' / 'gateway_client'):
+        if cand.is_dir() and str(cand) not in sys.path:
+            sys.path.insert(0, str(cand))
     from icwb import acp, connection_metadata, dsh
     return acp, connection_metadata, dsh
+
+
+def _adapter_full():
+    acp, connection_metadata, dsh = _adapter()
+    from icwb import acp_presets
+    return acp, connection_metadata, dsh, acp_presets
 
 
 def _result(**fields):
@@ -302,11 +377,21 @@ def _probe_codex(values, cfg, timeout):
 
 def _probe_acp(values, cfg, gateway_config_path, timeout):
     acp, _, dsh = _adapter()
-    settings = {key: values[key] for key in ('acp_bin', 'acp_profile', 'acp_args') if key in values}
+    kind = values.get('agent_kind') or 'dsh'
+    settings = {key: values[key] for key in ('agent_kind', 'acp_bin', 'acp_profile', 'acp_args') if key in values}
     if values.get('mcp_connection'):
         settings['mcp_connection'] = values['mcp_connection']
-    metadata, runtime = dsh.discover_dsh(settings)
-    found = metadata['dsh']
+    if kind == 'dsh':
+        metadata, runtime = dsh.discover_dsh(settings)
+        found = metadata['dsh']
+        cmd_fn = dsh.command_line
+        env_fn = dsh.process_environment
+    else:
+        _, _, _, acp_presets = _adapter_full()
+        metadata, runtime = acp_presets.discover_agent(settings, kind=kind)
+        found = metadata.get('agent') or metadata['dsh']
+        cmd_fn = acp_presets.build_acp_command
+        env_fn = acp_presets.agent_environment
     if runtime is None:
         return _result(status='missing', transport='acp-stdio', agent=None,
                        reason=found.get('reason') or 'executable_not_found', executable=None,
@@ -315,8 +400,8 @@ def _probe_acp(values, cfg, gateway_config_path, timeout):
     scratch.mkdir(parents=True, exist_ok=True)
     transport = None
     try:
-        transport = acp.AcpTransport(dsh.command_line(runtime, settings), str(scratch), lambda message: None,
-                                     env=dsh.process_environment(runtime),
+        transport = acp.AcpTransport(cmd_fn(runtime, settings), str(scratch), lambda message: None,
+                                     env=env_fn(runtime),
                                      timeout=max(5, min(int(timeout), 60)))
         agent = transport.call('initialize', {'protocolVersion': 1,
               'clientInfo': {'name': 'circuitgit-workbench', 'version': '0.4.1'},
