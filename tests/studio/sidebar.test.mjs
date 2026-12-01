@@ -147,10 +147,10 @@ test('buildProjectExplorerSummary formats library, imported, and RC reference pr
   assert.equal(sshSummary.badge, 'SSH 导入');
   assert.equal(sshSummary.supportCount, 3);
 
-  const rcSummary = buildProjectExplorerSummary({
+  const otaSummary = buildProjectExplorerSummary({
     isReference: true,
-    doc: { path: '/circuitgit-demo.scs' },
+    doc: { path: '/five-t-ota.scs' },
   });
-  assert.equal(rcSummary.kind, 'reference');
-  assert.match(rcSummary.title, /RC/);
+  assert.equal(otaSummary.kind, 'reference');
+  assert.match(otaSummary.title, /5T-OTA/);
 });

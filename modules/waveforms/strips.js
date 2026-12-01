@@ -1,0 +1,663 @@
+/**
+ * Multi-Strip Professional Analog Waveform & Performance Metrics Viewer.
+ *
+ * Pure shared browser module (zero imports from apps/).
+ * Renders stacked high-DPI oscilloscope strips with:
+ * - Per-strip inline trace legend + live Cursor A exact numeric readout
+ * - Synchronized Cursor A (click) & Cursor B (Shift+click) across all strips
+ * - AC logarithmic Bode plots (Gain dB + Phase deg with annotated A0 / GBW / PM)
+ * - TRAN step response (Vin / Vout / Vtail + SR / settling markers)
+ * - DC transfer & ICMR sweep + DC operating-point transistor table (Id, gm, Vdsat, region)
+ * - CMRR / PSRR & Input-referred Noise log-frequency strips
+ * - Previous-iteration dashed comparison overlay (`comparePrev`)
+ * - Live Cursor A back-annotation callback for the schematic HUD overlay
+ */
+
+import { niceTicks, logTicks, sampleAtTime } from './rendering.js';
+
+const STRIP_COLORS = ['#d62728', '#1d5fa7', '#0f7a54', '#b45309', '#7c3aed', '#0891b2'];
+
+export function fmtEng(value, unit = '', sig = 4) {
+  if (value === null || value === undefined || !Number.isFinite(value)) return '—';
+  if (unit === 'dB' || unit === '°' || unit === 'deg' || unit === '%') {
+    const u = unit === 'deg' ? '°' : unit;
+    return `${value.toFixed(Math.abs(value) >= 100 ? 1 : 2)} ${u}`.trim();
+  }
+  if (value === 0) return unit ? `0 ${unit}` : '0';
+  const exp = Math.max(-15, Math.min(9, Math.floor(Math.log10(Math.abs(value)) / 3) * 3));
+  const prefix = ({ '-15': 'f', '-12': 'p', '-9': 'n', '-6': 'µ', '-3': 'm', '0': '', '3': 'k', '6': 'M', '9': 'G' })[exp] || '';
+  const scaled = Number((value / (10 ** exp)).toPrecision(sig));
+  return `${scaled}${prefix || unit ? ' ' : ''}${prefix}${unit}`;
+}
+
+export function fmtAxisTick(value, unit = '', isLog = false) {
+  if (!Number.isFinite(value)) return '';
+  if (isLog) {
+    const exp = Math.round(Math.log10(value));
+    const labels = {
+      0: '1', 1: '10', 2: '100', 3: '1k', 4: '10k', 5: '100k',
+      6: '1M', 7: '10M', 8: '100M', 9: '1G', 10: '10G',
+    };
+    return (labels[exp] || fmtEng(value, '', 2)) + (unit === 'Hz' ? '' : unit);
+  }
+  if (unit === 'dB' || unit === '°') return `${Number(value.toFixed(1))}`;
+  return fmtEng(value, '', 3);
+}
+
+/**
+ * Sample a series at x (supports both linear and log-x interpolation).
+ */
+export function sampleSeries(points, x, isLog = false) {
+  if (!Array.isArray(points) || !points.length || !Number.isFinite(x)) return null;
+  if (!isLog) return sampleAtTime(points, x);
+  if (x < points[0][0] || x > points[points.length - 1][0]) return null;
+  let lo = 0, hi = points.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >>> 1;
+    if (points[mid][0] <= x) lo = mid; else hi = mid;
+  }
+  const p = points[lo], q = points[hi];
+  if (!p || !q) return null;
+  const lx0 = Math.log10(Math.max(1e-30, p[0]));
+  const lx1 = Math.log10(Math.max(1e-30, q[0]));
+  const lx = Math.log10(Math.max(1e-30, x));
+  const dx = lx1 - lx0;
+  if (!(dx > 0)) return p[1];
+  return p[1] + (q[1] - p[1]) * ((lx - lx0) / dx);
+}
+
+export function mountMultiStripView(container, {
+  dataset = null,
+  onCursorChange = null,
+  onViewChange = null,
+} = {}) {
+  const doc = container.ownerDocument;
+  const win = doc.defaultView || globalThis.window;
+  const el = (tag, cls, text) => {
+    const n = doc.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = text;
+    return n;
+  };
+
+  const root = el('section', 'cd-ms-root');
+  root.dataset.multiStrip = 'true';
+  container.replaceChildren(root);
+
+  let data = dataset;
+  let activeViewId = dataset?.default_view || dataset?.views?.[0]?.id || '';
+  let comparePrev = Boolean(dataset?.previous_iteration);
+  let annotateSchematic = true;
+  let cursorA = null;
+  let cursorB = null;
+  let disposed = false;
+  const stripCanvases = [];
+  let resizeObserver = null;
+
+  function activeView() {
+    if (!data?.views?.length) return null;
+    return data.views.find(v => v.id === activeViewId) || data.views[0];
+  }
+
+  function prevViewFor(viewId) {
+    if (!comparePrev || !data?.previous_iteration?.views) return null;
+    return data.previous_iteration.views.find(v => v.id === viewId) || null;
+  }
+
+  function defaultCursorFor(view) {
+    if (!view) return null;
+    if (Number.isFinite(view.default_cursor_x)) return view.default_cursor_x;
+    const strip = view.strips?.[0];
+    const pts = strip?.traces?.[0]?.points;
+    if (!pts?.length) return null;
+    return pts[Math.floor(pts.length * 0.45)][0];
+  }
+
+  function emitCursorAnnotation() {
+    if (typeof onCursorChange !== 'function') return;
+    const view = activeView();
+    if (!annotateSchematic || !view) {
+      onCursorChange(null);
+      return;
+    }
+    if (view.kind === 'op' && data?.dc_nodes) {
+      onCursorChange({
+        label: 'DC 静态工作点',
+        nodes: data.dc_nodes,
+      });
+      return;
+    }
+    const nodes = {};
+    const x = cursorA ?? defaultCursorFor(view);
+    if (Number.isFinite(x)) {
+      for (const strip of view.strips || []) {
+        for (const tr of strip.traces || []) {
+          if (!tr.node) continue;
+          const y = sampleSeries(tr.points, x, view.x_scale === 'log');
+          if (y !== null) nodes[tr.node] = fmtEng(y, tr.unit || strip.y_unit || '', 4);
+        }
+      }
+    }
+    if (!Object.keys(nodes).length && data?.dc_nodes) {
+      onCursorChange({ label: 'DC 节点电压', nodes: data.dc_nodes });
+      return;
+    }
+    onCursorChange({
+      label: `光标 A @ ${fmtEng(x, view.x_unit || '', 3)}`,
+      x,
+      viewId: view.id,
+      nodes,
+    });
+  }
+
+  function drawStrip(canvas, strip, view, prevStrip) {
+    const width = canvas.clientWidth || 640;
+    const height = canvas.clientHeight || 112;
+    const dpr = win?.devicePixelRatio || 1;
+    const pw = Math.max(1, Math.round(width * dpr));
+    const ph = Math.max(1, Math.round(height * dpr));
+    if (canvas.width !== pw) canvas.width = pw;
+    if (canvas.height !== ph) canvas.height = ph;
+    const c = canvas.getContext?.('2d');
+    if (!c) return;
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const isLog = view.x_scale === 'log';
+    const left = 52;
+    const right = Math.max(left + 30, width - 14);
+    const top = 8;
+    const bottom = Math.max(top + 24, height - 20);
+    const plotW = right - left;
+    const plotH = bottom - top;
+
+    // Pure white crisp instrument surface
+    c.fillStyle = '#ffffff';
+    c.fillRect(0, 0, width, height);
+
+    // Compute X & Y domain across current + optional previous comparison traces
+    let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity;
+    const allTraces = [...(strip.traces || [])];
+    if (prevStrip?.traces) allTraces.push(...prevStrip.traces);
+    for (const tr of allTraces) {
+      for (const pt of tr.points || []) {
+        if (!Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) continue;
+        if (isLog && pt[0] <= 0) continue;
+        if (pt[0] < xMin) xMin = pt[0];
+        if (pt[0] > xMax) xMax = pt[0];
+        if (pt[1] < yMin) yMin = pt[1];
+        if (pt[1] > yMax) yMax = pt[1];
+      }
+    }
+    if (!Number.isFinite(xMin) || !Number.isFinite(yMin)) return;
+    if (Array.isArray(strip.y_range) && strip.y_range.length === 2) {
+      yMin = Math.min(yMin, strip.y_range[0]);
+      yMax = Math.max(yMax, strip.y_range[1]);
+    }
+    const ySpan = yMax - yMin;
+    const yPad = (ySpan || Math.abs(yMax) * 0.12 || 1) * 0.12;
+    const dYMin = yMin - yPad;
+    const dYMax = yMax + yPad;
+
+    const lxMin = isLog ? Math.log10(xMin) : xMin;
+    const lxMax = isLog ? Math.log10(xMax) : xMax;
+    const xMap = vx => {
+      const val = isLog ? Math.log10(Math.max(1e-30, vx)) : vx;
+      return left + ((val - lxMin) / Math.max(1e-30, lxMax - lxMin)) * plotW;
+    };
+    const xInv = px => {
+      const frac = Math.max(0, Math.min(1, (px - left) / Math.max(1, plotW)));
+      const val = lxMin + frac * (lxMax - lxMin);
+      return isLog ? (10 ** val) : val;
+    };
+    const yMap = vy => bottom - ((vy - dYMin) / Math.max(1e-30, dYMax - dYMin)) * plotH;
+
+    canvas._xInv = xInv;
+    canvas._plotBounds = { left, right };
+
+    // Subtle plot box
+    c.strokeStyle = '#d8dee4';
+    c.lineWidth = 1;
+    c.strokeRect(left + 0.5, top + 0.5, plotW - 1, plotH - 1);
+
+    // Optional shaded regions (e.g., clock phase / settling window / passband)
+    for (const band of strip.bands || []) {
+      const bx0 = Math.max(left, Math.min(right, xMap(band.x0)));
+      const bx1 = Math.max(left, Math.min(right, xMap(band.x1)));
+      if (bx1 > bx0) {
+        c.fillStyle = band.color || 'rgba(29, 95, 167, 0.045)';
+        c.fillRect(bx0, top + 1, bx1 - bx0, plotH - 2);
+      }
+    }
+
+    // Horizontal Y gridlines & tabular ticks
+    const yTicks = niceTicks(dYMin, dYMax, plotH < 84 ? 3 : 4);
+    c.font = '10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    c.textAlign = 'right';
+    c.textBaseline = 'middle';
+    for (const yv of yTicks) {
+      const py = Math.round(yMap(yv)) + 0.5;
+      if (py < top + 4 || py > bottom - 4) continue;
+      c.strokeStyle = yv === 0 ? '#cbd5e1' : '#edf1f5';
+      c.lineWidth = 1;
+      c.beginPath(); c.moveTo(left + 1, py); c.lineTo(right - 1, py); c.stroke();
+      c.fillStyle = '#57606a';
+      c.fillText(fmtAxisTick(yv, strip.y_unit || '', false), left - 6, py);
+    }
+
+    // Unit tag top-left inside margin (just like reference image `V` / `dB`)
+    if (strip.y_unit) {
+      c.textAlign = 'left';
+      c.textBaseline = 'top';
+      c.fillStyle = '#656d76';
+      c.font = '600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      c.fillText(strip.y_unit, 6, top + 2);
+    }
+
+    // Vertical X gridlines & bottom X ticks
+    c.font = '10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    c.textAlign = 'center';
+    c.textBaseline = 'top';
+    if (isLog) {
+      const { major, minor } = logTicks(xMin, xMax);
+      c.strokeStyle = '#f2f5f8';
+      c.lineWidth = 1;
+      for (const mv of minor) {
+        const px = Math.round(xMap(mv)) + 0.5;
+        if (px <= left + 1 || px >= right - 1) continue;
+        c.beginPath(); c.moveTo(px, top + 1); c.lineTo(px, bottom - 1); c.stroke();
+      }
+      let lastX = -Infinity;
+      for (const xv of major) {
+        const px = Math.round(xMap(xv)) + 0.5;
+        if (px <= left + 1 || px >= right - 1) continue;
+        c.strokeStyle = '#e5ebf1';
+        c.beginPath(); c.moveTo(px, top + 1); c.lineTo(px, bottom - 1); c.stroke();
+        const txt = fmtAxisTick(xv, view.x_unit || '', true);
+        if (px - lastX > 32) {
+          c.fillStyle = '#57606a';
+          c.fillText(txt, px, bottom + 4);
+          lastX = px;
+        }
+      }
+    } else {
+      const xTicks = niceTicks(xMin, xMax, plotW < 360 ? 4 : 6);
+      let lastX = -Infinity;
+      for (const xv of xTicks) {
+        const px = Math.round(xMap(xv)) + 0.5;
+        if (px < left + 1 || px > right - 1) continue;
+        c.strokeStyle = '#edf1f5';
+        c.beginPath(); c.moveTo(px, top + 1); c.lineTo(px, bottom - 1); c.stroke();
+        const txt = fmtAxisTick(xv, view.x_unit || '', false);
+        if (px - lastX > 40) {
+          c.fillStyle = '#57606a';
+          c.fillText(txt, Math.max(left + 16, Math.min(right - 16, px)), bottom + 4);
+          lastX = px;
+        }
+      }
+    }
+
+    // X-axis unit label at bottom-left
+    if (view.x_label) {
+      c.textAlign = 'left';
+      c.fillStyle = '#656d76';
+      c.fillText(view.x_label, 6, bottom + 4);
+    }
+
+    // Clip inside plot box for reference lines, traces, markers, and cursors
+    c.save();
+    c.beginPath();
+    c.rect(left + 1, top + 1, plotW - 2, plotH - 2);
+    c.clip();
+
+    // Reference threshold dashed lines (e.g. 0 dB, -180 deg)
+    for (const ref of strip.ref_lines || []) {
+      const ry = Math.round(yMap(ref.y)) + 0.5;
+      if (ry < top + 2 || ry > bottom - 2) continue;
+      c.save();
+      c.setLineDash([4, 4]);
+      c.strokeStyle = ref.color || '#94a3b8';
+      c.lineWidth = 1;
+      c.beginPath(); c.moveTo(left + 1, ry); c.lineTo(right - 1, ry); c.stroke();
+      if (ref.label) {
+        c.fillStyle = ref.color || '#64748b';
+        c.font = '600 9.5px ui-monospace, monospace';
+        c.textAlign = 'right';
+        c.textBaseline = 'bottom';
+        c.fillText(ref.label, right - 6, ry - 2);
+      }
+      c.restore();
+    }
+
+    // Previous-iteration comparison traces (crisp dashed overlay)
+    if (prevStrip?.traces) {
+      prevStrip.traces.forEach((tr, idx) => {
+        if (!tr.points?.length) return;
+        c.save();
+        c.setLineDash([4, 3]);
+        c.strokeStyle = tr.color || STRIP_COLORS[idx % STRIP_COLORS.length];
+        c.globalAlpha = 0.42;
+        c.lineWidth = 1.4;
+        c.beginPath();
+        tr.points.forEach((pt, pi) => {
+          const px = xMap(pt[0]), py = yMap(pt[1]);
+          if (pi === 0) c.moveTo(px, py); else c.lineTo(px, py);
+        });
+        c.stroke();
+        c.restore();
+      });
+    }
+
+    // Primary current traces
+    (strip.traces || []).forEach((tr, idx) => {
+      if (!tr.points?.length) return;
+      c.save();
+      c.strokeStyle = tr.color || STRIP_COLORS[idx % STRIP_COLORS.length];
+      c.lineWidth = 1.85;
+      c.lineJoin = 'round';
+      c.lineCap = 'round';
+      c.beginPath();
+      tr.points.forEach((pt, pi) => {
+        const px = xMap(pt[0]), py = yMap(pt[1]);
+        if (pi === 0) c.moveTo(px, py); else c.lineTo(px, py);
+      });
+      c.stroke();
+      c.restore();
+    });
+
+    // Annotated performance markers (e.g., UGBW, PM, SR+)
+    for (const mk of strip.markers || []) {
+      if (!Number.isFinite(mk.x) || !Number.isFinite(mk.y)) continue;
+      const mx = xMap(mk.x), my = yMap(mk.y);
+      if (mx < left || mx > right) continue;
+      c.save();
+      c.fillStyle = mk.color || '#1d5fa7';
+      c.strokeStyle = '#ffffff';
+      c.lineWidth = 1.5;
+      c.beginPath(); c.arc(mx, my, 3.5, 0, Math.PI * 2); c.fill(); c.stroke();
+      if (mk.label) {
+        c.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+        const tw = c.measureText(mk.label).width;
+        const bx = Math.max(left + 4, Math.min(right - tw - 12, mx + 6));
+        const by = Math.max(top + 4, Math.min(bottom - 18, my - 15));
+        c.fillStyle = 'rgba(255, 255, 255, 0.92)';
+        c.strokeStyle = '#cbd5e1';
+        c.lineWidth = 1;
+        c.fillRect(bx, by, tw + 8, 15);
+        c.strokeRect(bx, by, tw + 8, 15);
+        c.fillStyle = mk.color || '#1f2328';
+        c.textAlign = 'left';
+        c.textBaseline = 'middle';
+        c.fillText(mk.label, bx + 4, by + 7.5);
+      }
+      c.restore();
+    }
+
+    // Synchronized Cursors A (cobalt) & B (amber)
+    for (const [cxVal, color, tag] of [[cursorA, '#2563eb', 'A'], [cursorB, '#d97706', 'B']]) {
+      if (!Number.isFinite(cxVal)) continue;
+      const cx = Math.round(xMap(cxVal)) + 0.5;
+      if (cx < left || cx > right) continue;
+      c.save();
+      c.strokeStyle = color;
+      c.lineWidth = 1.1;
+      if (tag === 'B') c.setLineDash([3, 3]);
+      c.beginPath(); c.moveTo(cx, top + 1); c.lineTo(cx, bottom - 1); c.stroke();
+      c.setLineDash([]);
+      // Draw crisp intercept dots on each trace
+      (strip.traces || []).forEach((tr, idx) => {
+        const yv = sampleSeries(tr.points, cxVal, isLog);
+        if (yv === null) return;
+        const py = yMap(yv);
+        c.fillStyle = tr.color || STRIP_COLORS[idx % STRIP_COLORS.length];
+        c.strokeStyle = '#ffffff';
+        c.lineWidth = 1.2;
+        c.beginPath(); c.arc(cx, py, 3, 0, Math.PI * 2); c.fill(); c.stroke();
+      });
+      c.restore();
+    }
+    c.restore();
+  }
+
+  function updateStripReadouts() {
+    const view = activeView();
+    if (!view) return;
+    const isLog = view.x_scale === 'log';
+    const xA = cursorA ?? defaultCursorFor(view);
+    const cursorLine = root.querySelector('.cd-ms-cursor-line');
+    if (cursorLine) {
+      const parts = [];
+      if (Number.isFinite(xA)) parts.push(`光标 A ${fmtEng(xA, view.x_unit || '', 4)} (单击)`);
+      if (Number.isFinite(cursorB)) {
+        const delta = isLog && xA > 0 && cursorB > 0
+          ? `比值 ${(cursorB / xA).toFixed(3)}×`
+          : `Δ = ${fmtEng(cursorB - xA, view.x_unit || '', 4)}`;
+        parts.push(`B ${fmtEng(cursorB, view.x_unit || '', 4)} (Shift+单击) · ${delta}`);
+      } else {
+        parts.push('B — (Shift+单击)');
+      }
+      if (comparePrev && data?.previous_iteration?.label) {
+        parts.push(`虚线: ${data.previous_iteration.label}`);
+      }
+      cursorLine.textContent = parts.join('   ');
+    }
+
+    for (const item of stripCanvases) {
+      const { canvas, strip, prevStrip, valueNodes } = item;
+      (strip.traces || []).forEach((tr, idx) => {
+        const node = valueNodes[idx];
+        if (!node) return;
+        const yv = Number.isFinite(xA) ? sampleSeries(tr.points, xA, isLog) : null;
+        node.textContent = fmtEng(yv, tr.unit || strip.y_unit || '', 4);
+      });
+      drawStrip(canvas, strip, view, prevStrip);
+    }
+  }
+
+  function render() {
+    if (disposed) return;
+    stripCanvases.length = 0;
+    root.replaceChildren();
+    if (!data || !data.views?.length) {
+      root.append(el('div', 'cd-ms-empty', '暂无已关联的仿真波形数据'));
+      return;
+    }
+
+    const view = activeView();
+    if (cursorA === null) cursorA = defaultCursorFor(view);
+
+    // 1. Compact single-row Control Bar (Tabs + Compare + Back-annotation toggle)
+    const bar = el('div', 'cd-ms-bar');
+    const tabs = el('div', 'cd-ms-tabs');
+    tabs.setAttribute('role', 'tablist');
+    for (const v of data.views) {
+      const btn = el('button', 'cd-ms-tab' + (v.id === view.id ? ' is-active' : ''), v.label);
+      btn.type = 'button';
+      btn.dataset.viewId = v.id;
+      btn.setAttribute('role', 'tab');
+      btn.setAttribute('aria-selected', String(v.id === view.id));
+      btn.onclick = () => {
+        activeViewId = v.id;
+        cursorA = defaultCursorFor(v);
+        cursorB = null;
+        onViewChange?.(v.id);
+        render();
+        emitCursorAnnotation();
+      };
+      tabs.append(btn);
+    }
+    bar.append(tabs);
+
+    const toggles = el('div', 'cd-ms-toggles');
+    if (data.previous_iteration) {
+      const cmpLabel = el('label', 'cd-ms-check');
+      const cmpInput = doc.createElement('input');
+      cmpInput.type = 'checkbox';
+      cmpInput.checked = comparePrev;
+      cmpInput.onchange = () => { comparePrev = cmpInput.checked; render(); };
+      cmpLabel.append(cmpInput, doc.createTextNode('对比上一版'));
+      toggles.append(cmpLabel);
+    }
+    const annLabel = el('label', 'cd-ms-check');
+    const annInput = doc.createElement('input');
+    annInput.type = 'checkbox';
+    annInput.checked = annotateSchematic;
+    annInput.onchange = () => { annotateSchematic = annInput.checked; emitCursorAnnotation(); };
+    annLabel.append(annInput, doc.createTextNode('原理图标注光标 A'));
+    toggles.append(annLabel);
+
+    if (data.provenance_badge) {
+      toggles.append(el('span', 'cd-ms-prov', data.provenance_badge));
+    }
+    bar.append(toggles);
+    root.append(bar);
+
+    // 2. Crisp Specs Summary Strip (tabular engineering KPIs)
+    if (Array.isArray(data.specs) && data.specs.length) {
+      const specsBar = el('div', 'cd-ms-specs');
+      for (const sp of data.specs) {
+        const chip = el('div', 'cd-ms-spec' + (sp.pass === true ? ' is-pass' : sp.pass === false ? ' is-warn' : ''));
+        chip.title = sp.target ? `目标: ${sp.target}${sp.prev ? ` · 上一版: ${sp.prev}` : ''}` : '';
+        chip.append(
+          el('span', 'cd-ms-spec-k', sp.label),
+          el('strong', 'cd-ms-spec-v', sp.value),
+        );
+        if (comparePrev && sp.delta) {
+          chip.append(el('span', 'cd-ms-spec-d', sp.delta));
+        }
+        specsBar.append(chip);
+      }
+      root.append(specsBar);
+    }
+
+    // 3. View Body: either DC Operating-Point Table or Stacked Multi-Strip Plots
+    const body = el('div', 'cd-ms-body');
+    if (view.kind === 'op' && Array.isArray(view.rows)) {
+      const tableWrap = el('div', 'cd-ms-op-wrap');
+      const table = doc.createElement('table');
+      table.className = 'cd-ms-op-table';
+      const thead = table.createTHead().insertRow();
+      for (const h of ['器件', '类型', 'W / L (µm)', 'Id (µA)', 'Vgs (V)', 'Vds (V)', 'Vdsat (V)', 'gm (µS)', 'gds (µS)', '工作区']) {
+        thead.append(el('th', '', h));
+      }
+      const tbody = table.createTBody();
+      for (const row of view.rows) {
+        const tr = tbody.insertRow();
+        const cells = [
+          row.device, row.type, row.wl, row.id_uA, row.vgs, row.vds, row.vdsat, row.gm_uS, row.gds_uS, row.region,
+        ];
+        cells.forEach((val, ci) => {
+          const td = tr.insertCell();
+          td.textContent = String(val ?? '—');
+          if (ci === 9) td.className = row.region === 'SAT' ? 'is-sat' : 'is-warn';
+        });
+      }
+      tableWrap.append(table);
+      if (view.note) tableWrap.append(el('p', 'cd-ms-note', view.note));
+      body.append(tableWrap);
+      root.append(body);
+      emitCursorAnnotation();
+      return;
+    }
+
+    // Cursor summary bar (just above strips, matching reference image)
+    const cursorLine = el('div', 'cd-ms-cursor-line', '');
+    body.append(cursorLine);
+
+    const prevView = prevViewFor(view.id);
+    const stripsWrap = el('div', 'cd-ms-strips');
+    (view.strips || []).forEach((strip, si) => {
+      const prevStrip = prevView?.strips?.[si] || null;
+      const stripEl = el('div', 'cd-ms-strip');
+
+      // Inline strip header: colored line legends + live Cursor A exact value
+      const head = el('div', 'cd-ms-strip-head');
+      const valueNodes = [];
+      (strip.traces || []).forEach((tr, ti) => {
+        const color = tr.color || STRIP_COLORS[ti % STRIP_COLORS.length];
+        const leg = el('span', 'cd-ms-legend-item');
+        const swatch = el('span', 'cd-ms-swatch');
+        swatch.style.background = color;
+        const nameSpan = el('span', 'cd-ms-tr-name', tr.label);
+        const valSpan = el('span', 'cd-ms-tr-val', '—');
+        valueNodes.push(valSpan);
+        leg.append(swatch, nameSpan, valSpan);
+        head.append(leg);
+      });
+      if (strip.subtitle) {
+        head.append(el('span', 'cd-ms-strip-sub', strip.subtitle));
+      }
+      stripEl.append(head);
+
+      const canvas = doc.createElement('canvas');
+      canvas.className = 'cd-ms-canvas';
+      canvas.setAttribute('aria-label', strip.title || view.label);
+      canvas.addEventListener('click', event => {
+        if (!canvas._xInv || !canvas._plotBounds) return;
+        const rect = canvas.getBoundingClientRect();
+        const px = event.clientX - rect.left;
+        if (px < canvas._plotBounds.left || px > canvas._plotBounds.right) return;
+        const xVal = canvas._xInv(px);
+        if (event.shiftKey) cursorB = xVal;
+        else cursorA = xVal;
+        updateStripReadouts();
+        emitCursorAnnotation();
+      });
+      stripEl.append(canvas);
+      stripsWrap.append(stripEl);
+      stripCanvases.push({ canvas, strip, prevStrip, valueNodes });
+    });
+
+    body.append(stripsWrap);
+    root.append(body);
+
+    updateStripReadouts();
+    emitCursorAnnotation();
+  }
+
+  const ResizeObs = win?.ResizeObserver || globalThis.ResizeObserver;
+  if (typeof ResizeObs === 'function') {
+    try {
+      resizeObserver = new ResizeObs(() => {
+        if (!disposed) updateStripReadouts();
+      });
+      resizeObserver.observe(root);
+    } catch {}
+  }
+
+  render();
+
+  return Object.freeze({
+    setDataset(nextData, { viewId = null, compare = null } = {}) {
+      data = nextData;
+      if (viewId) activeViewId = viewId;
+      else if (!data?.views?.some(v => v.id === activeViewId)) {
+        activeViewId = data?.default_view || data?.views?.[0]?.id || '';
+      }
+      if (typeof compare === 'boolean') comparePrev = compare;
+      cursorA = null;
+      cursorB = null;
+      render();
+    },
+    setView(viewId, { compare = null } = {}) {
+      if (typeof compare === 'boolean') comparePrev = compare;
+      if (viewId && data?.views?.some(v => v.id === viewId)) {
+        activeViewId = viewId;
+        cursorA = null;
+        cursorB = null;
+        render();
+      }
+    },
+    setCompare(enabled) {
+      comparePrev = Boolean(enabled);
+      render();
+    },
+    getActiveViewId: () => activeViewId,
+    paint: () => updateStripReadouts(),
+    destroy() {
+      disposed = true;
+      resizeObserver?.disconnect?.();
+      resizeObserver = null;
+      root.remove();
+    },
+  });
+}

@@ -315,6 +315,32 @@ def mcp_tool_definitions() -> list[dict]:
                 'additionalProperties': False,
             },
         },
+        {
+            'name': 'ic_codesign_sync',
+            'description': (
+                'Push a real-time AI co-design step update directly into the live ChipDock Web UI '
+                '(schematic highlight, simulation config update, run status, waveform focus, or step note) '
+                'so the human engineer immediately sees every step AI is taking.'
+            ),
+            'inputSchema': {
+                'type': 'object',
+                'properties': {
+                    'kind': {
+                        'type': 'string',
+                        'enum': ['schematic_edit', 'sim_config_edit', 'sim_run_start', 'sim_run_done', 'waveform_focus', 'step_note'],
+                    },
+                    'title': {'type': 'string', 'minLength': 1, 'maxLength': 240},
+                    'project_id': {'type': 'string'},
+                    'file_path': {'type': 'string'},
+                    'changes': {'type': 'array', 'items': {'type': 'object'}},
+                    'sim': {'type': 'object'},
+                    'waveforms': {'type': 'object'},
+                    'step': {'type': 'object'},
+                },
+                'required': ['kind', 'title'],
+                'additionalProperties': False,
+            },
+        },
     ]
 
 
@@ -430,7 +456,34 @@ def dispatch_workbench_mcp_tool(app, name: str, args: dict, *, ui_base_url: str,
                 f'Operation {op!r} requires manual approval inside CircuitGit Studio and is not allowed on headless /mcp.'
             )
         op_args = args.get('arguments') if isinstance(args.get('arguments'), dict) else {}
-        return embed.direct_control(op, op_args)
+        res = embed.direct_control(op, op_args)
+        bus = getattr(app, 'live_events', None)
+        if bus is not None and op in ('sync_circuit', 'instant_report', 'save_ai_report'):
+            try:
+                bus.publish(
+                    'sim_config_edit' if op == 'sync_circuit' else 'step_note',
+                    title=f'MCP SpiceOwl · {op}',
+                    actor='ai',
+                    sim={'backend': 'spiceowl', 'operation': op},
+                )
+            except Exception:
+                pass
+        return res
+    if name == 'ic_codesign_sync':
+        bus = getattr(app, 'live_events', None)
+        if bus is None:
+            raise ValueError('Live workspace event bus is not active in this gateway.')
+        return bus.publish(
+            args.get('kind', 'step_note'),
+            title=args.get('title', ''),
+            actor='ai',
+            project_id=args.get('project_id'),
+            file_path=args.get('file_path'),
+            changes=args.get('changes'),
+            sim=args.get('sim'),
+            waveforms=args.get('waveforms'),
+            step=args.get('step'),
+        )
     raise ValueError(f'Unknown CircuitGit MCP tool: {name}')
 
 

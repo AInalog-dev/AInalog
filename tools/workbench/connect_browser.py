@@ -220,6 +220,7 @@ def main():
             if gateway:
                 node.onboarding = gateway.app.onboarding
                 node.spiceowl_embed = gateway.app.spiceowl_embed
+                node.live_events = getattr(gateway.app, 'live_events', None)
                 if node.spiceowl_embed is not None:
                     node.spiceowl_embed.register_frame_ancestors(node.origins)
             else:

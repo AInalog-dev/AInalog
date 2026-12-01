@@ -150,12 +150,12 @@ export function buildProjectExplorerSummary({activeLibrary=null,importedProject=
       fileCountById:new Map(),
     };
   }
-  if(isReference||doc?.path==='/circuitgit-demo.scs'){
+  if(isReference||doc?.path==='/five-t-ota.scs'||doc?.path==='/circuitgit-demo.scs'){
     return {
       kind:'reference',
-      title:'RC · 入门示例电路',
-      subtitle:'circuitgit-demo.scs',
-      badge:'内置示例',
+      title:'5T-OTA · 五管跨导运放',
+      subtitle:'five-t-ota.scs',
+      badge:'ngspice 实跑',
       library:null,
       activeCellId:null,
       topLevel:[],

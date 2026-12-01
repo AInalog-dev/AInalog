@@ -143,6 +143,7 @@ def build_plan(*, quick=False, include_spiceowl=False, has_node=True):
             ('tests/remote/test_organization_migration.py', _py_script('tests/remote/test_organization_migration.py')),
             ('tests/remote/test_ssh_import.py', _py_script('tests/remote/test_ssh_import.py')),
             ('tests/remote/test_ssh_setup_bridge.py', _py_script('tests/remote/test_ssh_setup_bridge.py')),
+            ('tests/remote/test_live_events.py', _py_script('tests/remote/test_live_events.py')),
             ('tools/workbench/test_upstream_sources.py', _py_unit('tools/workbench/test_upstream_sources.py')),
         ])
     plan['remote'] = remote_steps

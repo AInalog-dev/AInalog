@@ -1,0 +1,182 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  applyDesignVariableEdit,
+  createLiveCoDesignSync,
+  parseDesignVariables,
+} from '../../modules/workspace/live-sync.js';
+import { logTicks } from '../../modules/waveforms/rendering.js';
+import { mountMultiStripView, sampleSeries } from '../../modules/waveforms/strips.js';
+import { loadCore } from '../../apps/web/vendor/rnl-viewer/core/core.js';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const OTA_SCS = readFileSync(join(ROOT, 'apps/web/demo/five-t-ota.scs'), 'utf8');
+const OTA_JSON = JSON.parse(readFileSync(join(ROOT, 'apps/web/demo/ota-results.json'), 'utf8'));
+
+function createMinimalDoc() {
+  function makeNode(tag) {
+    const classes = new Set();
+    const attrs = new Map();
+    const node = {
+      tagName: String(tag).toUpperCase(),
+      children: [],
+      parentNode: null,
+      dataset: {},
+      style: {},
+      hidden: false,
+      checked: false,
+      textContent: '',
+      ownerDocument: null,
+      clientWidth: 640,
+      clientHeight: 120,
+      classList: {
+        add(...n) { n.forEach(x => classes.add(x)); },
+        remove(...n) { n.forEach(x => classes.delete(x)); },
+        toggle(x, f) { if (f === undefined) { if (classes.has(x)) classes.delete(x); else classes.add(x); } else if (f) classes.add(x); else classes.delete(x); },
+        contains(x) { return classes.has(x); },
+      },
+      get className() { return [...classes].join(' '); },
+      set className(v) { classes.clear(); String(v || '').split(/\s+/).filter(Boolean).forEach(x => classes.add(x)); },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k) ?? null; },
+      append(...items) {
+        for (const it of items) {
+          if (!it) continue;
+          if (typeof it === 'string') continue;
+          it.parentNode = node;
+          node.children.push(it);
+        }
+      },
+      replaceChildren(...items) { node.children = []; node.append(...items); },
+      remove() {
+        if (!node.parentNode) return;
+        const idx = node.parentNode.children.indexOf(node);
+        if (idx >= 0) node.parentNode.children.splice(idx, 1);
+        node.parentNode = null;
+      },
+      addEventListener() {},
+      removeEventListener() {},
+      querySelector(sel) {
+        const cls = sel.startsWith('.') ? sel.slice(1) : null;
+        if (cls && classes.has(cls)) return node;
+        for (const ch of node.children) {
+          const found = ch.querySelector?.(sel);
+          if (found) return found;
+        }
+        return null;
+      },
+      createTHead() { const h = makeNode('thead'); node.append(h); return h; },
+      createTBody() { const b = makeNode('tbody'); node.append(b); return b; },
+      insertRow() { const r = makeNode('tr'); node.append(r); return r; },
+      insertCell() { const c = makeNode('td'); node.append(c); return c; },
+      getContext() { return null; },
+    };
+    return node;
+  }
+  const doc = {
+    defaultView: { devicePixelRatio: 1 },
+    createElement(tag) { const n = makeNode(tag); n.ownerDocument = doc; return n; },
+    createTextNode(t) { return { nodeType: 3, textContent: String(t) }; },
+  };
+  return doc;
+}
+
+test('5T-OTA reference schematic compiles cleanly in RNL core with zero diagnostics and zero unplaced objects', async () => {
+  const core = await loadCore(readFileSync(join(ROOT, 'apps/web/vendor/rnl-viewer/core/rnl_runtime_wasm.wasm')));
+  const built = core.build({ entry: '/five-t-ota.scs', files: { '/five-t-ota.scs': OTA_SCS }, dialect: 'spectre' });
+  assert.equal(built.failed, null);
+  assert.deepEqual(built.diagnostics, []);
+  assert.equal(built.levels[0].unplaced.length, 0);
+});
+
+test('5T-OTA ngspice results match exact source SHA-256 and verify all 6 views and MOS saturation', () => {
+  const actualSha = createHash('sha256').update(OTA_SCS, 'utf8').digest('hex');
+  assert.equal(OTA_JSON.source_sha256, actualSha);
+  assert.equal(OTA_JSON.views.length, 6);
+  const viewIds = OTA_JSON.views.map(v => v.id);
+  assert.deepEqual(viewIds, ['ac_bode', 'tran_step', 'dc_sweep', 'cmrr_psrr', 'noise', 'dc_op']);
+  const opView = OTA_JSON.views.find(v => v.id === 'dc_op');
+  assert.equal(opView.rows.length, 6);
+  assert.ok(opView.rows.every(r => r.region === 'SAT'));
+  assert.ok(OTA_JSON.previous_iteration?.views?.length === 6);
+});
+
+test('parseDesignVariables & applyDesignVariableEdit edit 5T-OTA parameters without disturbing @RNL geometry', () => {
+  const vars = parseDesignVariables(OTA_SCS);
+  const names = vars.map(v => v.name);
+  assert.ok(names.includes('VDD'));
+  assert.ok(names.includes('IBIAS'));
+  assert.ok(names.includes('W1'));
+  assert.ok(names.includes('L1'));
+  assert.ok(names.includes('CL'));
+
+  const w1 = vars.find(v => v.name === 'W1');
+  assert.equal(w1.value, '20u');
+  const edited = applyDesignVariableEdit(OTA_SCS, w1, '24u');
+  assert.ok(edited.includes('W1=24u'));
+  // Every single @RNL geometry line remains byte-for-byte identical.
+  const rnlBefore = OTA_SCS.slice(OTA_SCS.indexOf('// @RNL {'));
+  const rnlAfter = edited.slice(edited.indexOf('// @RNL {'));
+  assert.equal(rnlAfter, rnlBefore);
+});
+
+test('createLiveCoDesignSync dispatches live steps and protects unsaved human edits', () => {
+  let editing = false;
+  const schemEvents = [];
+  const waveEvents = [];
+  const sync = createLiveCoDesignSync({
+    isHumanEditing: () => editing,
+    initialSteps: OTA_JSON.codesign_steps,
+  });
+  sync.onSchematicStep(ev => schemEvents.push(ev));
+  sync.onWaveformStep(ev => waveEvents.push(ev));
+
+  assert.equal(sync.getState().steps.length, 4);
+  // Select historical step -> replays both schematic & waveform listeners cleanly.
+  sync.selectStep(3);
+  assert.equal(schemEvents.length, 1);
+  assert.equal(schemEvents[0].seq, 3);
+
+  // While human is actively editing, incoming AI schematic edit queues as conflict without clobbering.
+  editing = true;
+  sync.pushStep({ actor: 'ai', kind: 'schematic_edit', title: 'AI 调整 W3=16u', changes: [{ target: 'W3', param: 'W3', before: '14u', after: '16u' }] });
+  assert.equal(schemEvents.length, 1);
+  assert.ok(sync.getState().pendingConflict);
+
+  // Explicit human approval applies the pending edit.
+  sync.applyPendingConflict();
+  assert.equal(schemEvents.length, 2);
+  assert.equal(sync.getState().pendingConflict, null);
+
+  // Simulation completion with waveforms focuses waveform view automatically.
+  sync.pushStep({ actor: 'system', kind: 'sim_run_done', title: 'ngspice done', waveforms: { view_id: 'tran_step', compare_prev: true } });
+  assert.equal(waveEvents.length, 1);
+  assert.equal(waveEvents[0].waveforms.view_id, 'tran_step');
+  sync.destroy();
+});
+
+test('logTicks, sampleSeries, and mountMultiStripView handle AC log frequency & cursor back-annotation', () => {
+  const ticks = logTicks(10, 1e9);
+  assert.deepEqual(ticks.major, [10, 100, 1000, 10000, 100000, 1e6, 1e7, 1e8, 1e9]);
+  assert.equal(sampleSeries([[10, 40], [1000, 20]], 100, true), 30);
+
+  const doc = createMinimalDoc();
+  const host = doc.createElement('div');
+  const annotations = [];
+  const ms = mountMultiStripView(host, {
+    dataset: OTA_JSON,
+    onCursorChange: ann => annotations.push(ann),
+  });
+  assert.equal(ms.getActiveViewId(), 'ac_bode');
+  assert.ok(annotations.length >= 1);
+
+  ms.setView('tran_step');
+  assert.equal(ms.getActiveViewId(), 'tran_step');
+  const lastAnn = annotations[annotations.length - 1];
+  assert.ok(lastAnn?.nodes?.vinp && lastAnn?.nodes?.vout);
+  ms.destroy();
+});

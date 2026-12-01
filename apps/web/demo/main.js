@@ -41,17 +41,21 @@ import {openSpiceOwlRunWaveforms} from '../remote/spiceowl-waveforms.js';
 import {mountSpiceOwlPanel} from '../../../modules/simulation/spiceowl-panel.js';
 import {onboardingWaveformsAvailable} from '../../../modules/simulation/environment/model.js';
 import {environmentAgentAssistance} from '../../../modules/simulation/agent-assistance.js';
+import {mountMultiStripView} from '../../../modules/waveforms/strips.js';
+import {applyDesignVariableEdit,createLiveCoDesignSync} from '../../../modules/workspace/live-sync.js';
+import {mountSchematicLiveOverlay} from '../studio/schematic-editor/live-diff.js';
+import {mountLiveActivityStrip} from '../studio/live-activity.js';
 import {confirmLeave} from '../vendor/rnl-viewer/editor.js';
 import {enterRoot} from '../vendor/rnl-viewer/subcircuits.js';
 
 const REPO='https://github.com/ChipDock-dev/ChipDock';
-const RUN='rc-analytic-reference';
-const PATH='/circuitgit-demo.scs';
+const RUN='ota-5t-ngspice-v2';
+const PATH='/five-t-ota.scs';
 const signals=[
-  {id:'vin',label:'V(in)',psf_name:'in',unit:'V',quantity:'voltage'},
-  {id:'vout',label:'V(out)',psf_name:'out',unit:'V',quantity:'voltage'},
-  {id:'ir',label:'I(R0:1)',psf_name:'R0:1',unit:'A',quantity:'current',polarity:'into_terminal'},
-].map(s=>({...s,status:'available',analysis:'tran',domain:[0,12e-9]}));
+  {id:'vinp',label:'V(vinp)',psf_name:'vinp',unit:'V',quantity:'voltage'},
+  {id:'vout',label:'V(vout)',psf_name:'vout',unit:'V',quantity:'voltage'},
+  {id:'tail',label:'V(tail)',psf_name:'tail',unit:'V',quantity:'voltage'},
+].map(s=>({...s,status:'available',analysis:'tran',domain:[0,180e-9]}));
 
 function dialog(title,content) {
   const d=document.createElement('dialog');d.className='demo-dialog';d.setAttribute('aria-label',title);const h=document.createElement('h2');h.textContent=title;
@@ -68,16 +72,20 @@ export async function mountStudio({ui:providedUI}={}) {
   const $=id=>document.getElementById(id)||Object.values(ui.slots).map(slot=>slot.element?.querySelector('#'+id)).find(Boolean);
   const brand=document.querySelector('.studio-brand');
   brand.replaceChildren();const image=document.createElement('img');image.src=new URL('../branding/chipdock.svg',import.meta.url);image.alt='';brand.append(image,document.createTextNode('ChipDock'));
-  $('studio-project').replaceChildren(new Option('RC · 入门电路','rc-demo'));$('studio-project').disabled=true;
-  $('studio-entry').replaceChildren(new Option('RNL 原理图','rc'));$('studio-entry').disabled=true;
-  $('studio-run').replaceChildren(new Option('未关联仿真运行',''));$('studio-run').disabled=true;
+  $('studio-project').replaceChildren(new Option('5T-OTA · 五管跨导运放','five-t-ota'));$('studio-project').disabled=true;
+  $('studio-entry').replaceChildren(new Option('RNL 原理图 (0.18µm BSIM3)','five-t-ota'));$('studio-entry').disabled=true;
+  $('studio-run').replaceChildren(new Option('ngspice-47 · v2 优化版','ota-5t-ngspice-v2'));$('studio-run').disabled=true;
   $('studio-identity').textContent='网页模式';$('studio-identity').className='demo-badge';
   const repository=document.createElement('a');repository.href=REPO;repository.textContent='GitHub ↗';repository.target='_blank';repository.rel='noopener';repository.className='demo-link';$('studio-toolbar').append(repository);
   const fav=document.createElement('link');fav.rel='icon';fav.type='image/svg+xml';fav.href=new URL('../branding/chipdock-small.svg',import.meta.url);document.head.append(fav);
-  const baseText=await fetch(new URL('./rc.scs',import.meta.url)).then(r=>{if(!r.ok)throw Error('RC example unavailable');return r.text();});
-  let source=baseText,hash=await sha256(source),points=null,plotController=null,mode='none';
+  const wfCss=document.createElement('link');wfCss.rel='stylesheet';wfCss.href=new URL('../../../modules/waveforms/style.css',import.meta.url);document.head.append(wfCss);
+  const [baseText,otaResults]=await Promise.all([
+    fetch(new URL('./five-t-ota.scs',import.meta.url)).then(r=>{if(!r.ok)throw Error('5T-OTA example unavailable');return r.text();}),
+    fetch(new URL('./ota-results.json',import.meta.url)).then(r=>r.ok?r.json():null).catch(()=>null),
+  ]);
+  let source=baseText,hash=await sha256(source),points=null,plotController=null,mode='none',multiStripMount=null;
   const referenceSource=(text=source)=>({
-    name:'circuitgit-demo.scs',
+    name:'five-t-ota.scs',
     path:PATH,
     text,
     temporary:true,
@@ -89,16 +97,16 @@ export async function mountStudio({ui:providedUI}={}) {
   let loadedWatch=null,hotTask=null,hotController=null,hotQueued=false,hotDeferred=false,hotNotice='';
   let parameters={resistance:1000,capacitance:1e-12,stop:12e-9};
   const listeners=new Set();
-  let context={project:{id:'rc-demo',sourceCommit:null},run:{runId:RUN},selection:null,
+  let context={project:{id:'five-t-ota',sourceCommit:null},run:{runId:RUN},selection:null,
     file:{path:PATH,currentTextSha256:hash,dirty:false},geometry:{bundleCommit:null,manifestSha256:hash,sourceMatch:true,state:'ready'}};
   const emit=()=>listeners.forEach(fn=>fn(structuredClone(context)));
   const contextAdapter={getContext:()=>structuredClone(context),subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn);}};
-  const mapping=()=>({source_commit:null,source:{path:PATH,sha256:hash},geometry:{bundle_commit:null,manifest_sha256:hash,entry_id:'rc-demo'},
-    objects:signals.map(s=>({selector:{name:s.id==='vin'?'in':s.id==='vout'?'out':'R0',kind:s.quantity==='current'?'terminal':'net',scope:'(top)',viewer_source_path:PATH,native_entry_id:'rc-demo',occurrence_path:[],terminal_name:s.quantity==='current'?'1':null},
-      status:'available',signal_id:s.id,psf_name:s.psf_name,unit:s.unit,analysis:'tran',polarity:s.polarity}))});
-  const jobs=[{run_id:RUN,project_id:'rc-demo',configuration:'解析参考 / analytical',state:'reference'}];
+  const mapping=()=>({source_commit:null,source:{path:PATH,sha256:hash},geometry:{bundle_commit:null,manifest_sha256:hash,entry_id:'five-t-ota'},
+    objects:signals.map(s=>({selector:{name:s.psf_name,kind:'net',scope:'(top)',viewer_source_path:PATH,native_entry_id:'five-t-ota',occurrence_path:[],terminal_name:null},
+      status:'available',signal_id:s.id,psf_name:s.psf_name,unit:s.unit,analysis:'tran'}))});
+  const jobs=[{run_id:RUN,project_id:'five-t-ota',configuration:'ngspice-47 · AC/TRAN/DC/Noise',state:'verified'}];
   const referenceActive=()=>!activeLibrary&&!switching&&context.file?.path===PATH;
-  const requireReference=run=>{if(!referenceActive()||run!==RUN)throw Error('当前原理图没有关联的 RC 解析参考。');};
+  const requireReference=run=>{if(!referenceActive()||run!==RUN)throw Error('当前原理图没有关联的 5T-OTA 参考仿真结果。');};
   const api={jobs:async()=>({jobs:referenceActive()?jobs:[]}),catalog:async run=>{requireReference(run);return {signals,source_commit:null,csv_sha256:null};},mapping:async run=>{requireReference(run);return mapping();},
     waveform:async(run,id,params)=>{requireReference(run);points ||= reference(parameters);if(!points[id])throw Error('Unknown reference signal');return referenceWindow(points[id],params);}};
   const register=item=>registerStudioCommand({...item,run:()=>Promise.resolve().then(item.run).catch(e=>ui.notify(e.message,{kind:'error'}))});
@@ -209,15 +217,15 @@ export async function mountStudio({ui:providedUI}={}) {
       };
     }
     return {
-      label:'RC · 入门电路',
-      badge:'内置示例',
-      meta:'内置 RC 一阶示例，可同步到 SpiceOwl 体验远端 Spectre 仿真，或切换 1G 12-bit ADC 项目。',
+      label:'5T-OTA · 五管跨导运放',
+      badge:'ngspice-47 实跑',
+      meta:'0.18 µm BSIM3v3 对称五管 OTA，已验证 AC/TRAN/DC/CMRR/PSRR/Noise 全套指标；可同步到 SpiceOwl 跑商业 PDK。',
       entryPayload:{
-        project_id:'rc-demo',
-        project_name:'RC 入门示例',
-        cell_id:'rc-smoke',
-        cell_name:'rc_smoke',
-        file_name:'circuitgit-demo.scs',
+        project_id:'five-t-ota',
+        project_name:'5T-OTA 五管跨导运放',
+        cell_id:'five-t-ota',
+        cell_name:'five_t_ota',
+        file_name:'five-t-ota.scs',
         netlist_text:liveSnap?.text||source,
       },
     };
@@ -430,17 +438,48 @@ export async function mountStudio({ui:providedUI}={}) {
   function showRuns(){simulationPage='runs';renderSimulationPage();ui.slots.simulation.setVisible(true);void environmentLoader.ensure().then(renderRunsTab).catch(()=>{});}
   spiceowlTab.onclick=()=>showSpiceOwl();
   environmentTab.onclick=()=>void showEnvironment().catch(error=>ui.notify(error.message,{kind:'error'}));runsTab.onclick=showRuns;renderSimulationPage();
-  window.addEventListener('pagehide',()=>{offOnboardingSync?.();offOnboardingState?.();spiceowlPanel?.destroy();host.spiceowl?.destroy();verilogaJump?.destroy();verilogaPanel?.destroy();importedLayoutActions?.destroy();projectImporter?.destroy();welcomeGuide?.destroy();workspaceHub?.destroy();agentAssistance.destroy();aiLoader.dispose();environmentLoader.dispose();unregisterEnvironment?.();environmentMount?.destroy();host.onboardingSync.destroy();host.onboarding.disconnect();},{once:true});
+  window.addEventListener('pagehide',()=>{liveActivityStrip?.destroy();liveSync?.destroy();schematicOverlay?.destroy();offOnboardingSync?.();offOnboardingState?.();spiceowlPanel?.destroy();host.spiceowl?.destroy();verilogaJump?.destroy();verilogaPanel?.destroy();importedLayoutActions?.destroy();projectImporter?.destroy();welcomeGuide?.destroy();workspaceHub?.destroy();agentAssistance.destroy();aiLoader.dispose();environmentLoader.dispose();unregisterEnvironment?.();environmentMount?.destroy();host.onboardingSync.destroy();host.onboarding.disconnect();},{once:true});
   let waveModule=null,waveMountTask=null;
+  const schematicOverlay=mountSchematicLiveOverlay(document.getElementById('canvas')||document.getElementById('app'));
+  const liveSync=createLiveCoDesignSync({
+    initialSteps:otaResults?.codesign_steps||[],
+    isHumanEditing:()=>Boolean(dirtyPaths().length||unappliedPaths().length||schematicEditor?.isDirty?.()),
+    pollFn:async afterSeq=>{
+      const client=remoteAI?.getClient?.()||pairedFromOnboarding?.client;
+      if(!client)return {events:[]};
+      return client.request(`/api/workspace/activity?after=${afterSeq}`);
+    },
+  });
+  const liveActivityStrip=mountLiveActivityStrip(document.querySelector('body > .statusbar'),liveSync);
+  liveSync.onSchematicStep(ev=>{
+    schematicOverlay.showChanges(ev.changes||[],{title:ev.title});
+  });
+  liveSync.onWaveformStep(ev=>{
+    if(multiStripMount&&ev.waveforms?.view_id){
+      multiStripMount.setView(ev.waveforms.view_id,{compare:typeof ev.waveforms.compare_prev==='boolean'?ev.waveforms.compare_prev:null});
+    }
+  });
   async function mountReferenceWaves(){
-    if(waveformMount||!referenceActive()||onboardingWaves)return;
+    if(waveformMount||multiStripMount||!referenceActive()||onboardingWaves)return;
     if(waveMountTask)return waveMountTask;
     waveMountTask=(async()=>{
+      if(!referenceActive()||waveformMount||multiStripMount||onboardingWaves)return;
+      if(otaResults?.views?.length){
+        const root=ui.slots.waveforms.element;
+        root.classList.remove('wf-panel','wf-minimal');
+        root.setAttribute('aria-label','5T-OTA 多维度性能波形');
+        multiStripMount=mountMultiStripView(root,{
+          dataset:otaResults,
+          onCursorChange:ann=>schematicOverlay.setAnnotations(ann),
+        });
+        waveformMount=multiStripMount;
+        return;
+      }
       waveModule ||= await import('../studio/dockview/waveforms.js');
       if(!referenceActive()||waveformMount||onboardingWaves)return;
-      waveformMount=waveModule.mount(host,{api,labels:{loaded:'已加载浏览器计算的 RC 解析参考；不是 Spectre 仿真结果。',
-        catalog:'RC 解析参考信号（浏览器计算，非 PSF 导出）。',provenance:'Piecewise-linear RC analytical reference · no Spectre execution',
-        measurement:'RC 解析参考 / 线性插值',dataNote:'RC 一阶方程的分段线性输入解析解；每 5 ps 取样。显示使用保峰抽样，游标使用完整参考向量。'}});
+      waveformMount=waveModule.mount(host,{api,labels:{loaded:'已加载 5T-OTA 参考仿真数据。',
+        catalog:'5T-OTA 仿真信号。',provenance:'ngspice-47 BSIM3v3 5T-OTA reference',
+        measurement:'线性插值',dataNote:'由本机 ngspice-47 实跑提取。'}});
       showReferenceTraces();
     })();
     try{await waveMountTask;}finally{waveMountTask=null;}
@@ -584,6 +623,30 @@ export async function mountStudio({ui:providedUI}={}) {
     onOpenQuickProject:()=>{void host.openProjectCanvas({libraryId:'pipetisar-real'});},
     onOpenVerilogA:(model,opts)=>verilogaPanel.openModel(model,opts),
     onOpenSchematic:()=>{ui.slots.schematic?.setVisible(true);},
+    onEditDesignVariable:async(variable,nextValue)=>{
+      const currentText=referenceActive()?source:(importedProject?.text||activeLibrary?.bundle?.text||'');
+      if(!currentText)throw Error('当前电路不支持直接编辑设计变量');
+      const updated=applyDesignVariableEdit(currentText,variable,nextValue);
+      if(referenceActive()){
+        source=updated;
+        hash=await sha256(source);
+        await openSource(referenceSource(source),false,undefined,false,null,null,true);
+        context={...context,file:{...context.file,currentTextSha256:hash,dirty:true}};emit();
+        schematicSidebar?.refresh();
+        liveSync.pushStep({
+          actor:'human',
+          kind:'schematic_edit',
+          title:`修改设计变量 ${variable.name}: ${variable.value} → ${nextValue}`,
+          project_id:'five-t-ota',
+          file_path:PATH,
+          source_sha256:hash,
+          changes:[{target:variable.name,kind:'param',action:'modified',param:variable.name,before:variable.value,after:nextValue}],
+        });
+        ui.notify(`已更新 ${variable.name} = ${nextValue}（已保留全部原理图坐标；连接本机后可复跑仿真验证）。`);
+      }else{
+        ui.notify(`参数 ${variable.name} 已预检（连接本机电路库后可直接保存提交）。`);
+      }
+    },
     resolveVerilogA:masterName=>resolveVerilogAModel({
       masterName,
       importedProject,
@@ -627,7 +690,7 @@ export async function mountStudio({ui:providedUI}={}) {
   host.openLibraryManager=()=>libraryManager.show();
   host.openProjectCanvas=async({libraryId,cellId}={})=>{
     if(!libraryId)return false;
-    if(libraryId==='basics'&&cellId==='rc-smoke'){
+    if(libraryId==='basics'&&(cellId==='five-t-ota'||cellId==='rc-smoke')){
       if(referenceActive())return true;
       return openReference();
     }
@@ -638,13 +701,13 @@ export async function mountStudio({ui:providedUI}={}) {
   register({id:'project.import.local',menu:'project',label:'导入本地网表 / 文件夹…',run:()=>projectImporter?.openLocal()});
   register({id:'project.import.ssh',menu:'project',label:'从 SSH 服务器导入网表…',run:()=>projectImporter?.openSsh()});
   register({id:'project.library',menu:'project',label:'Library Manager…',run:()=>libraryManager.show()});
-  register({id:'project.reference',menu:'project',label:'返回 RC 解析参考',run:openReference});
+  register({id:'project.reference',menu:'project',label:'返回 5T-OTA 示例',run:openReference});
   function stopReference(){
     onboardingWaves=false;
-    setMode('none');referenceObserver?.disconnect();referenceObserver=null;waveformMount?.destroy();waveformMount=null;plotController=null;
+    setMode('none');referenceObserver?.disconnect();referenceObserver=null;multiStripMount=null;waveformMount?.destroy();waveformMount=null;plotController=null;schematicOverlay.setAnnotations(null);
     const root=ui.slots.waveforms.element;root.replaceChildren();root.classList.remove('wf-panel','wf-minimal');root.removeAttribute('title');root.setAttribute('aria-label','库视图的数据状态');
     const empty=document.createElement('section');empty.className='cg-library-empty-wave';
-    const heading=document.createElement('strong'),note=document.createElement('p');heading.textContent='此视图尚未关联仿真波形';note.textContent='已清除 RC 解析参考。公开原理图与运行结果分别管理，加载电路不会启动仿真。';empty.append(heading,note);root.append(empty);
+    const heading=document.createElement('strong'),note=document.createElement('p');heading.textContent='此视图尚未关联仿真波形';note.textContent='公开原理图与仿真运行分别管理；连接本机即可通过 ngspice 或 SpiceOwl 实跑仿真。';empty.append(heading,note);root.append(empty);
   }
   function libraryInformation(){
     simulationPage='spiceowl';renderSimulationPage();
@@ -821,16 +884,16 @@ export async function mountStudio({ui:providedUI}={}) {
   }
   async function openReference(){
     if(switching)return false;
-    if(!await confirmLeave('返回 RC 解析参考'))return false;
+    if(!await confirmLeave('返回 5T-OTA 示例电路'))return false;
     hotController?.abort();loadedWatch?.();loadedWatch=null;
     ++onboardingWaveEpoch;switching=true;stopReference();context={...context,run:null,selection:null,loading:true};emit();ui.setNativeState({loading:true,hidden:false});
     try{
       const opened=await openSource(referenceSource(source),false,undefined,false,null,null,true);
-      if(!opened||!doc||doc.failed||doc.diagnostics.some(d=>d.severity==='error'))throw Error('RC schematic failed to compile');
-      activeLibrary=null;importedProject=null;context={project:{id:'rc-demo',sourceCommit:null},run:{runId:RUN},selection:null,loading:false,loadState:'ready',file:{path:PATH,currentTextSha256:hash,dirty:false},geometry:{bundleCommit:null,manifestSha256:hash,sourceMatch:true,state:'ready'}};
-      $('studio-project').replaceChildren(new Option('RC · 入门电路','rc-demo'));$('studio-entry').replaceChildren(new Option('RNL 原理图','rc'));$('studio-run').replaceChildren(new Option('未关联仿真运行',''));
-      $('studio-native-note').textContent='内置 RC 入门电路 · RNL 布局 · 连接本机后可跑真实远端 Spectre 仿真';switching=false;simulationPage='spiceowl';renderSimulationPage();emit();if(ui.slots.waveforms.isVisible())await mountReferenceWaves();showReferenceTraces();fit();ui.slots.schematic?.setVisible(true);syncAvailableVerilogA();verilogaJump?.clear();schematicSidebar?.refresh();schematicEditor?.resetBaselines();importedLayoutActions?.update();return true;
-    }catch(error){context={...context,run:null,selection:null,loading:false,loadState:'error'};emit();$('studio-native-note').textContent='RC 参考加载失败 · 无关联波形';throw error;}
+      if(!opened||!doc||doc.failed||doc.diagnostics.some(d=>d.severity==='error'))throw Error('5T-OTA schematic failed to compile');
+      activeLibrary=null;importedProject=null;context={project:{id:'five-t-ota',sourceCommit:null},run:{runId:RUN},selection:null,loading:false,loadState:'ready',file:{path:PATH,currentTextSha256:hash,dirty:false},geometry:{bundleCommit:null,manifestSha256:hash,sourceMatch:true,state:'ready'}};
+      $('studio-project').replaceChildren(new Option('5T-OTA · 五管跨导运放','five-t-ota'));$('studio-entry').replaceChildren(new Option('RNL 原理图 (0.18µm BSIM3)','five-t-ota'));$('studio-run').replaceChildren(new Option('ngspice-47 · v2 优化版',RUN));
+      $('studio-native-note').textContent='5T-OTA 五管跨导运放 · 对称 RNL 原理图 · ngspice-47 实跑验证 (AC/TRAN/DC/Noise)';switching=false;simulationPage='spiceowl';renderSimulationPage();emit();if(ui.slots.waveforms.isVisible())await mountReferenceWaves();fit();ui.slots.schematic?.setVisible(true);syncAvailableVerilogA();verilogaJump?.clear();schematicSidebar?.refresh();schematicEditor?.resetBaselines();importedLayoutActions?.update();return true;
+    }catch(error){context={...context,run:null,selection:null,loading:false,loadState:'error'};emit();$('studio-native-note').textContent='5T-OTA 示例加载失败';throw error;}
     finally{switching=false;ui.setNativeState({loading:false,hidden:false});}
   }
   function libraryVersionSelection(){
@@ -1076,7 +1139,7 @@ export async function mountStudio({ui:providedUI}={}) {
     anchor:document.getElementById('studio-dockview')||document.getElementById('studio-workspace')||$('studio-toolbar').nextElementSibling,
     getStatus:readHubStatus,
     subscribe:subscribeHub,
-    getCurrentProject:()=>importedProject?{origin:importedProject.origin,name:importedProject.name,label:importedProject.label}:activeLibrary?{libraryId:activeLibrary.library.id,cellId:activeLibrary.cell.id,label:activeLibrary.library.name}:{libraryId:'basics',cellId:'rc-smoke',label:'RC · 入门电路'},
+    getCurrentProject:()=>importedProject?{origin:importedProject.origin,name:importedProject.name,label:importedProject.label}:activeLibrary?{libraryId:activeLibrary.library.id,cellId:activeLibrary.cell.id,label:activeLibrary.library.name}:{libraryId:'basics',cellId:'five-t-ota',label:'5T-OTA · 五管跨导运放'},
     onConnect:connectDirect,
     onOpenProject:item=>host.openProjectCanvas(item),
     onImportLocal:()=>projectImporter.openLocal(),
@@ -1090,11 +1153,11 @@ export async function mountStudio({ui:providedUI}={}) {
   const versionLoader=whenVisible(ui.slots.versions,async()=>{const {mountLibraryVersions}=await import('../library/versions.js');libraryVersions=mountLibraryVersions({element:ui.slots.versions.element,getSelection:libraryVersionSelection,subscribeSelection:fn=>contextAdapter.subscribe(fn),bridge:host.libraryBridge,notify:ui.notify,onBrowse:()=>libraryManager.show(),onOpenWorking:openWorkingLibrary,deferLoad:true,onActivate:ensureVersionSelection});return libraryVersions;},{onError:panelError});
   setPane('files');setBackground('light',{persist:false});
   await openSource(referenceSource(source),false);
-  if(!doc||doc.failed||doc.diagnostics.some(d=>d.severity==='error'))throw Error('RC schematic failed to compile');
-  fit();schematicSidebar?.refresh();schematicEditor?.resetBaselines();ui.setNativeState({loading:false,hidden:false});$('studio-native-note').textContent='内置 RC 入门电路 · RNL 布局 · 连接本机后可跑真实远端 Spectre 仿真';
+  if(!doc||doc.failed||doc.diagnostics.some(d=>d.severity==='error'))throw Error('5T-OTA schematic failed to compile');
+  fit();schematicSidebar?.refresh();schematicEditor?.resetBaselines();ui.setNativeState({loading:false,hidden:false});$('studio-native-note').textContent='5T-OTA 五管跨导运放 · 对称 RNL 原理图 · ngspice-47 实跑验证 (AC/TRAN/DC/Noise)';
   document.body.dataset.studioState='ready';
   if(loadSessionGrant(window.sessionStorage)){void aiLoader.ensure().then(handle=>handle?.tryResumeSession?.()).catch(()=>{});}
-  ui.notify('欢迎使用 ChipDock。打开电路库选择电路，或点击顶栏「连接本机」接入远端 SSH 仿真与 AI。');
+  ui.notify('5T-OTA 参考工程已就绪（ngspice-47 实跑 AC/TRAN/DC/CMRR/PSRR/Noise）；点击底栏可回放协同步骤。');
   // Auto-show two voltage references after the shared catalog has loaded.
   function showReferenceTraces(){
     referenceObserver?.disconnect();

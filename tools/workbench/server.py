@@ -16,6 +16,7 @@ from simulation_runtime import SimulationRuntime
 from spiceowl_readonly import SpiceReadAdapter,SpiceReadError
 from spiceowl_bridge import ManagedSpiceOwl,SpiceOwlBridgeError
 from library_workflow import LibraryWorkflow,WorkflowError,relative_path as library_relative_path
+from live_events import WorkspaceEventBus
 from platform_compat import discard_unread_body
 
 def asset_mime(path):
@@ -182,6 +183,7 @@ class Application:
             except Exception:
                 self.library=None
         self.token=secrets.token_urlsafe(32);self.pool=concurrent.futures.ThreadPoolExecutor(max_workers=2);self.operations={};self.mutex=threading.Lock()
+        self.live_events=WorkspaceEventBus()
         self.simulation=SimulationRuntime(self)
         from onboarding_runtime import OnboardingRuntime
         self.onboarding=OnboardingRuntime(self)
@@ -283,12 +285,25 @@ class Application:
     def collect_with_postprocess(self,rid):
         r=self.runner.status(rid)
         if core.is_local_site(self.runner.execution_site(r)):
-            return self.runner.collect(rid)
-        if r.get('remote_state')=='simulator_complete_pending_measurements':
-            try:self.runner.postprocess(rid)
-            except Exception as e:
-                r=self.runner.read(rid);r['postprocess_error']=str(e);self.runner.save(r)
-        return self.runner.collect(rid)
+            out=self.runner.collect(rid)
+        else:
+            if r.get('remote_state')=='simulator_complete_pending_measurements':
+                try:self.runner.postprocess(rid)
+                except Exception as e:
+                    r=self.runner.read(rid);r['postprocess_error']=str(e);self.runner.save(r)
+            out=self.runner.collect(rid)
+        try:
+            self.live_events.publish(
+                'sim_run_done',
+                title=f"仿真运行 {rid} 结果已收集",
+                actor='system',
+                project_id=out.get('project_id') if isinstance(out,dict) else r.get('project_id'),
+                sim={'run_id':rid,'configuration':r.get('configuration_id'),'status':'collected','exit_code':r.get('simulator_exit_code')},
+                waveforms={'run_id':rid,'compare_prev':True},
+            )
+        except Exception:
+            pass
+        return out
     def async_operation(self,rid,operation,fn):
         with self.mutex:
             if rid in self.operations and not self.operations[rid].done():raise Conflict('job operation already in progress')
@@ -410,6 +425,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.response(self.app.agent_settings())
             if path=='/api/mcp/status':
                 return self.response(self.app.mcp_status(self._ui_base_url()))
+            if path in ('/api/workspace/events','/api/workspace/activity'):
+                after=max(int(get('after') or 0),int(self.headers.get('Last-Event-ID','0') or 0))
+                if path=='/api/workspace/events' and 'text/event-stream' in self.headers.get('Accept',''):
+                    return self.app.live_events.stream_sse(self,after=after)
+                limit=int(get('limit') or 80)
+                return self.response(self.app.live_events.list_events(after=after,limit=limit))
             if path=='/api/health':
                 cfg=getattr(self.app,'cfg',{})
                 onboarding=getattr(self.app,'onboarding',None)
@@ -417,7 +438,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.response({'api_version':'1','mode':'live','mutation_token':self.app.token,
                     'connection_id':getattr(onboarding,'connection_id',None),
                     'ai_activity':{'running_summaries':self.app.ai.commit_summary_activity()['running_count'] if self.app.ai else 0},
-                    'capabilities':{'ai':self.app.ai is not None,'mcp_server':True,'library_workflow':getattr(self.app,'library',None) is not None,'git':not cfg.get('onboarding_only',False),'runner':True,'publish':not cfg.get('local_only',False),'supervision':True,'submission_lookup':True,'spiceowl_readonly':getattr(getattr(self.app,'spiceowl_reads',None),'enabled',False),'spiceowl_embed':bool(getattr(getattr(self.app,'spiceowl_embed',None),'available',False)),'simulation_onboarding':onboarding_enabled,'simulation_onboarding_api_version':'1' if onboarding_enabled else None,'simulation_onboarding_native_entry':onboarding_enabled,'simulation_onboarding_ssh_import':onboarding_enabled,'simulation_backend':simulation_backend_info(getattr(self.app,'site',None)),'viewer':(self.app.web/'viewer-adapter/index.js').exists(),**({'chat':False} if cfg.get('onboarding_only') else {})}})
+                    'capabilities':{'ai':self.app.ai is not None,'mcp_server':True,'live_events':True,'library_workflow':getattr(self.app,'library',None) is not None,'git':not cfg.get('onboarding_only',False),'runner':True,'publish':not cfg.get('local_only',False),'supervision':True,'submission_lookup':True,'spiceowl_readonly':getattr(getattr(self.app,'spiceowl_reads',None),'enabled',False),'spiceowl_embed':bool(getattr(getattr(self.app,'spiceowl_embed',None),'available',False)),'simulation_onboarding':onboarding_enabled,'simulation_onboarding_api_version':'1' if onboarding_enabled else None,'simulation_onboarding_native_entry':onboarding_enabled,'simulation_onboarding_ssh_import':onboarding_enabled,'simulation_backend':simulation_backend_info(getattr(self.app,'site',None)),'viewer':(self.app.web/'viewer-adapter/index.js').exists(),**({'chat':False} if cfg.get('onboarding_only') else {})}})
             if path.startswith('/api/spiceowl/embed/'):
                 embed=getattr(self.app,'spiceowl_embed',None)
                 if embed is None:raise FileNotFoundError('Embedded SpiceOwl bridge is not configured')
@@ -494,7 +515,11 @@ class Handler(BaseHTTPRequestHandler):
                 if set(qs)!=required or any(len(qs[k])!=1 or not get(k) for k in required):raise ValueError('exact configuration identity query parameters required')
                 return self.response(self.app.workspace.configuration_description(get('project_id'),get('configuration'),get('source_commit')))
             if path=='/api/tree':return self.response(self.app.workspace.tree(get('project_id')))
-            if path=='/api/file':return self.response(self.app.workspace.file(get('path')))
+            if path=='/api/file':
+                data=self.app.workspace.file(get('path'))
+                if isinstance(data,dict) and isinstance(data.get('content'),str):
+                    self.app.live_events.record_snapshot(':'+str(data.get('path') or get('path')),data['content'])
+                return self.response(data)
             if path.startswith('/api/library/files/'):
                 lib=getattr(self.app,'library',None)
                 if lib is None:raise FileNotFoundError('circuit library is not available in this workspace')
@@ -625,6 +650,21 @@ class Handler(BaseHTTPRequestHandler):
                     if set(b)-{'project_id','open_browser'}:raise ValueError('MCP open-ui accepts only optional project_id and open_browser')
                     return self.response(mcp_connector.open_circuitgit_ui(ui_base,project_id=b.get('project_id'),open_browser=bool(b.get('open_browser',True))))
                 raise FileNotFoundError('unknown MCP route')
+            if path=='/api/workspace/activity':
+                ev=self.app.live_events.publish(
+                    b.get('kind','step_note'),
+                    title=b.get('title',''),
+                    actor=b.get('actor','ai'),
+                    project_id=b.get('project_id'),
+                    file_path=b.get('file_path'),
+                    source_sha256=b.get('source_sha256'),
+                    changes=b.get('changes'),
+                    sim=b.get('sim'),
+                    waveforms=b.get('waveforms'),
+                    step=b.get('step'),
+                    meta=b.get('meta'),
+                )
+                return self.response(ev,201)
             if path=='/api/sync':return self.response(self.app.workspace.sync())
             if path=='/api/version-control/restore-preview':
                 if set(b)!={'project_id','commit','base_commit'}:raise ValueError('exact restore preview identity required')
@@ -635,7 +675,22 @@ class Handler(BaseHTTPRequestHandler):
                 verified=self.app.workspace.commit_summary_input(b['project_id'],b['base_commit'],b['review_id'])
                 return self.response(self.app.ai.start_commit_summary(verified))
             if path=='/api/changes/preview':return self.response(self.app.workspace.preview(b['base_commit'],b['changes']))
-            if path=='/api/changes/commit':return self.response(self.app.workspace.commit(b['base_commit'],b['changes'],b.get('message','Update circuit configuration'),bool(b.get('push',False))))
+            if path=='/api/changes/commit':
+                res=self.app.workspace.commit(b['base_commit'],b['changes'],b.get('message','Update circuit configuration'),bool(b.get('push',False)))
+                try:
+                    for ch in (b.get('changes') or []):
+                        if isinstance(ch,dict) and isinstance(ch.get('path'),str) and isinstance(ch.get('content'),str):
+                            self.app.live_events.publish_source_edit(
+                                project_id=res.get('project_id') if isinstance(res,dict) else None,
+                                file_path=ch['path'],
+                                new_text=ch['content'],
+                                actor='ai' if self.headers.get('X-IC-Actor')=='ai' else 'human',
+                                title=b.get('message') or '',
+                                meta={'commit':res.get('commit') if isinstance(res,dict) else None},
+                            )
+                except Exception:
+                    pass
+                return self.response(res)
             if path in ('/api/library/read','/api/library/execute'):
                 lib=getattr(self.app,'library',None)
                 if lib is None:raise FileNotFoundError('circuit library workflow is not available in this workspace')
@@ -665,7 +720,17 @@ class Handler(BaseHTTPRequestHandler):
                 parent_origin=b.get('parent_origin') if isinstance(b.get('parent_origin'),str) else local_origin
                 if sub=='sync-circuit':
                     payload={k:v for k,v in b.items() if k!='parent_origin'}
-                    return self.response(embed.sync_circuit(payload,parent_origin=parent_origin,extra_frame_ancestors=[local_origin,parent_origin]))
+                    res=embed.sync_circuit(payload,parent_origin=parent_origin,extra_frame_ancestors=[local_origin,parent_origin])
+                    try:
+                        self.app.live_events.publish(
+                            'sim_config_edit',
+                            title=f"已同步电路「{payload.get('label') or payload.get('file_name') or '当前电路'}」到 SpiceOwl",
+                            actor='ai' if self.headers.get('X-IC-Actor')=='ai' else 'human',
+                            sim={'backend':'spiceowl','status':'synced'},
+                        )
+                    except Exception:
+                        pass
+                    return self.response(res)
                 if sub=='watch-toggle':
                     return self.response(embed.watch_toggle(b.get('enabled'),note=b.get('note'),extra_frame_ancestors=[local_origin,parent_origin]))
                 if sub=='direct-read':
@@ -705,7 +770,18 @@ class Handler(BaseHTTPRequestHandler):
                     execution=self.app.resource_pool.resolve(b['execution_plan_id'],bundle,identity)
                 elif 'execution_plan_id' in b:raise ValueError('Resource-pool submission is not configured')
                 r,new=self.app.runner.reserve(bundle,b['idempotency_key'],b['source_commit'],b['project_id'],b['configuration'],execution_context=execution)
-                if new:self.app.operations[r['run_id']]=self.app.pool.submit(self.app.runner.dispatch,r['run_id'])
+                if new:
+                    self.app.operations[r['run_id']]=self.app.pool.submit(self.app.runner.dispatch,r['run_id'])
+                    try:
+                        self.app.live_events.publish(
+                            'sim_run_start',
+                            title=f"启动仿真 {b['project_id']} · {b['configuration']}",
+                            actor='ai' if self.headers.get('X-IC-Actor')=='ai' else 'human',
+                            project_id=b['project_id'],
+                            sim={'run_id':r['run_id'],'configuration':b['configuration'],'status':'submitted'},
+                        )
+                    except Exception:
+                        pass
                 return self.response(self.app.public_job(r),202)
             m=re.fullmatch(r'/api/jobs/([A-Za-z0-9_-]+)/(collect|publish)',path)
             if m:
@@ -734,7 +810,7 @@ def main():
     try:server.serve_forever()
     except KeyboardInterrupt:pass
     finally:
-        server.server_close();app.onboarding.close();app.simulation.close()
+        server.server_close();app.live_events.close();app.onboarding.close();app.simulation.close()
         if getattr(app,'spiceowl_embed',None) is not None:app.spiceowl_embed.close()
         app.pool.shutdown(wait=False)
         if app.ai is not None:app.ai.close()

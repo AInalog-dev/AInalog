@@ -34,7 +34,7 @@ export function mountLibraryManager({
   const head=el('header'),title=el('h2','Library Manager'),close=button('关闭',()=>dialog.close());head.append(title,close);
   const tools=el('div',undefined,'cg-library-tools'),search=el('input');search.type='search';search.placeholder='搜索项目、顶层或子模块';search.setAttribute('aria-label','搜索库、单元或视图');
   const archiveLabel=el('label',undefined,'cg-library-archive-toggle'),archiveToggle=document.createElement('input');archiveToggle.type='checkbox';archiveToggle.checked=false;archiveLabel.append(archiveToggle,document.createTextNode('显示历史归档库'));archiveLabel.hidden=true;
-  const refresh=button('刷新目录',()=>void load()),reference=button('回到 RC 参考',()=>void openReference());tools.append(search,archiveLabel,refresh,reference);
+  const refresh=button('刷新目录',()=>void load()),reference=button('回到 5T-OTA 示例',()=>void openReference());tools.append(search,archiveLabel,refresh,reference);
   const crudBar=el('div',undefined,'cg-library-crud-bar');
   const crudDrawer=el('form',undefined,'cg-library-crud-drawer');crudDrawer.hidden=true;
   const status=el('p',undefined,'cg-library-status');status.setAttribute('role','status');

@@ -1,0 +1,125 @@
+// ChipDock public reference: symmetrical 5-Transistor Differential OTA (0.18um BSIM3v3, ngspice-47 verified).
+// @RNL(type="header") { @VERSION("0.3") }
+simulator lang=spectre
+global 0
+
+parameters VDD=1.8 VCM=0.9 CL=1p IBIAS=30u W1=20u L1=0.8u W3=14u L3=0.8u W5=24u WB=12u L5=0.8u
+
+VDD (vdd 0) vsource dc=VDD
+IB  (vdd vbias) isource dc=IBIAS
+M1  (n_mir vinp tail 0) nmos_180 w=W1 l=L1
+M2  (vout  vinn tail 0) nmos_180 w=W1 l=L1
+M3  (n_mir n_mir vdd vdd) pmos_180 w=W3 l=L3
+M4  (vout  n_mir vdd vdd) pmos_180 w=W3 l=L3
+M5  (tail  vbias 0 0) nmos_180 w=W5 l=L5
+Mb  (vbias vbias 0 0) nmos_180 w=WB l=L5
+CL  (vout 0) capacitor c=CL
+
+ac_bode ac start=10 stop=1G dec=30
+tran_step tran stop=180n maxstep=0.2n
+save vinp vinn vout tail n_mir vbias
+
+// @RNL {
+// %nmos_r = @DEFINE-SYMBOL(box=[-4,-4,3,4]) {
+//   (2,4) @PIN(terminal=1); (-4,0) @PIN(terminal=2); (2,-4) @PIN(terminal=3); (2,0) @PIN(terminal=4);
+//   @LINE {(-4,0) (-1.1,0)}; @LINE {(-1.1,-2.2) (-1.1,2.2)}; @LINE {(-0.3,-2.4) (-0.3,2.4)};
+//   @LINE {(2,4) (2,1.6) (-0.3,1.6)}; @LINE {(2,-4) (2,-1.6) (-0.3,-1.6)};
+//   @LINE {(-0.3,0) (2,0)};
+//   @LINE {(0.55,-1.1) (1.25,-1.6) (0.55,-2.1)};
+//   ? @TEXT("${name}",key="name",halign="end") => @PLACE(-1.8,2.5);
+//   (-1.8,-2.5) @TEXT("${w}/${l}",halign="end")
+// };
+// %nmos_l = @DEFINE-SYMBOL(box=[-3,-4,4,4]) {
+//   (-2,4) @PIN(terminal=1); (4,0) @PIN(terminal=2); (-2,-4) @PIN(terminal=3); (-2,0) @PIN(terminal=4);
+//   @LINE {(4,0) (1.1,0)}; @LINE {(1.1,-2.2) (1.1,2.2)}; @LINE {(0.3,-2.4) (0.3,2.4)};
+//   @LINE {(-2,4) (-2,1.6) (0.3,1.6)}; @LINE {(-2,-4) (-2,-1.6) (0.3,-1.6)};
+//   @LINE {(0.3,0) (-2,0)};
+//   @LINE {(-0.55,-1.1) (-1.25,-1.6) (-0.55,-2.1)};
+//   ? @TEXT("${name}",key="name") => @PLACE(1.8,2.5);
+//   (1.8,-2.5) @TEXT("${w}/${l}")
+// };
+// %pmos_r = @DEFINE-SYMBOL(box=[-3,-4,4,4]) {
+//   (-2,-4) @PIN(terminal=1); (4,0) @PIN(terminal=2); (-2,4) @PIN(terminal=3); (-2,0) @PIN(terminal=4);
+//   @LINE {(4,0) (2.05,0)}; (1.55,0) @CIRCLE(radius=0.5);
+//   @LINE {(1.05,-2.2) (1.05,2.2)}; @LINE {(0.3,-2.4) (0.3,2.4)};
+//   @LINE {(-2,4) (-2,1.6) (0.3,1.6)}; @LINE {(-2,-4) (-2,-1.6) (0.3,-1.6)};
+//   @LINE {(0.3,0) (-2,0)};
+//   @LINE {(-1.1,2.1) (-0.4,1.6) (-1.1,1.1)};
+//   ? @TEXT("${name}",key="name",halign="end") => @PLACE(-4.7,1.4);
+//   (-4.7,-1.2) @TEXT("${w}/${l}",halign="end")
+// };
+// %pmos_l = @DEFINE-SYMBOL(box=[-4,-4,3,4]) {
+//   (2,-4) @PIN(terminal=1); (-4,0) @PIN(terminal=2); (2,4) @PIN(terminal=3); (2,0) @PIN(terminal=4);
+//   @LINE {(-4,0) (-2.05,0)}; (-1.55,0) @CIRCLE(radius=0.5);
+//   @LINE {(-1.05,-2.2) (-1.05,2.2)}; @LINE {(-0.3,-2.4) (-0.3,2.4)};
+//   @LINE {(2,4) (2,1.6) (-0.3,1.6)}; @LINE {(2,-4) (2,-1.6) (-0.3,-1.6)};
+//   @LINE {(-0.3,0) (2,0)};
+//   @LINE {(1.1,2.1) (0.4,1.6) (1.1,1.1)};
+//   ? @TEXT("${name}",key="name") => @PLACE(4.7,1.4);
+//   (4.7,-1.2) @TEXT("${w}/${l}")
+// };
+// %isrc = @DEFINE-SYMBOL(box=[-2,-4,2,4]) {
+//   (0,4) @PIN(terminal=1); (0,-4) @PIN(terminal=2);
+//   (0,0) @CIRCLE(radius=1.8); @LINE {(0,4) (0,1.8)}; @LINE {(0,-1.8) (0,-4)};
+//   @LINE {(0,1.1) (0,-1.1)}; @LINE {(-0.55,-0.35) (0,-1.15) (0.55,-0.35)};
+//   ? @TEXT("${name}",key="name",halign="end") => @PLACE(-2.5,0.9);
+//   (-2.5,-0.9) @TEXT("30 uA",halign="end")
+// };
+// %cap = @DEFINE-SYMBOL(box=[-2,-4,2,4]) {
+//   (0,4) @PIN(terminal=1); (0,-4) @PIN(terminal=2);
+//   @LINE {(0,4) (0,0.4)}; @LINE {(-1.6,0.4) (1.6,0.4)};
+//   @LINE {(-1.6,-0.4) (1.6,-0.4)}; @LINE {(0,-0.4) (0,-4)};
+//   ? @TEXT("${name}",key="name") => @PLACE(2.3,0.9);
+//   (2.3,-0.9) @TEXT("1 pF")
+// };
+// %vsrc_rail = @DEFINE-SYMBOL(box=[-2,-3,2,3]) {
+//   (0,3) @PIN(terminal=1); (0,-3) @PIN(terminal=2);
+//   (0,0) @CIRCLE(radius=1.45); @LINE {(0,3) (0,1.45)}; @LINE {(0,-1.45) (0,-3)};
+//   @LINE {(-0.45,0.55) (0.45,0.55)}; @LINE {(0,0.1) (0,1.0)}; @LINE {(-0.45,-0.6) (0.45,-0.6)};
+//   ? @TEXT("${name}",key="name",halign="end") => @PLACE(-2.1,0.7);
+//   (-2.1,-0.7) @TEXT("1.8 V",halign="end")
+// };
+// #"M3"  @SET-SYMBOL %pmos_r;    #"M3"  @PLACE(-8,10);
+// #"M4"  @SET-SYMBOL %pmos_l;    #"M4"  @PLACE(8,10);
+// #"M1"  @SET-SYMBOL %nmos_r;    #"M1"  @PLACE(-12,0);
+// #"M2"  @SET-SYMBOL %nmos_l;    #"M2"  @PLACE(12,0);
+// #"M5"  @SET-SYMBOL %nmos_r;    #"M5"  @PLACE(-2,-12);
+// #"Mb"  @SET-SYMBOL %nmos_l;    #"Mb"  @PLACE(-22,-12);
+// #"IB"  @SET-SYMBOL %isrc;      #"IB"  @PLACE(-24,4);
+// #"CL"  @SET-SYMBOL %cap;       #"CL"  @PLACE(24,-6);
+// #"VDD" @SET-SYMBOL %vsrc_rail; #"VDD" @PLACE(-34,0);
+// %wvdd  = &"vdd"   @WIRE(mode="straight") {#"VDD":1 (-34,16) (-24,16) (-12,16) (-10,16) (10,16) (12,16)};
+// %wvdd1 = &"vdd"   @WIRE(mode="straight") {(-24,16) #"IB":1};
+// %wvdd2 = &"vdd"   @WIRE(mode="straight") {(-10,16) #"M3":3};
+// %wvdd3 = &"vdd"   @WIRE(mode="straight") {(10,16)  #"M4":3};
+// %wbm3  = &"vdd"   @WIRE(mode="straight") {#"M3":4 (-12,10) (-12,16)};
+// %wbm4  = &"vdd"   @WIRE(mode="straight") {#"M4":4 (12,10)  (12,16)};
+// %wmir1 = &"n_mir" @WIRE(mode="straight") {#"M3":1 #"M1":1};
+// %wmir2 = &"n_mir" @WIRE(mode="straight") {#"M3":2 #"M4":2};
+// %wmir3 = &"n_mir" @WIRE(mode="straight") {(-10,5) (-2,5) (-2,10)};
+// %wout1 = &"vout"  @WIRE(mode="straight") {#"M4":1 #"M2":1};
+// %wout2 = &"vout"  @WIRE(mode="straight") {(10,5) (24,5) #"CL":1};
+// %winp  = &"vinp"  @WIRE(mode="straight") {(-20,0) #"M1":2};
+// %winn  = &"vinn"  @WIRE(mode="straight") {#"M2":2 (20,0)};
+// %wtl1  = &"tail"  @WIRE(mode="straight") {#"M1":3 (-10,-6) (10,-6) #"M2":3};
+// %wtl2  = &"tail"  @WIRE(mode="straight") {(0,-6) #"M5":1};
+// %wvb1  = &"vbias" @WIRE(mode="straight") {#"IB":2 #"Mb":1};
+// %wvb2  = &"vbias" @WIRE(mode="straight") {#"Mb":2 #"M5":2};
+// %wvb3  = &"vbias" @WIRE(mode="straight") {(-24,-8) (-14,-8) (-14,-12)};
+// %wgnd  = &"0"     @WIRE(mode="straight") {#"VDD":2 (-34,-16) (-26,-16) #"Mb":3 #"M5":3 (2,-16) (24,-16) #"CL":2};
+// %wbm5  = &"0"     @WIRE(mode="straight") {#"M5":4 (2,-12) (2,-16)};
+// %wbmb  = &"0"     @WIRE(mode="straight") {#"Mb":4 (-26,-12) (-26,-16)};
+// %wbm1  = &"0"     @WIRE(mode="straight") {#"M1":4 (-8,0) (-8,-1.1)};
+// %wbm2  = &"0"     @WIRE(mode="straight") {#"M2":4 (8,0)  (8,-1.1)};
+// @LINE {(-9.0,-1.1) (-7.0,-1.1)}; @LINE {(-8.6,-1.55) (-7.4,-1.55)}; @LINE {(-8.25,-2.0) (-7.75,-2.0)};
+// @LINE {(7.0,-1.1) (9.0,-1.1)};   @LINE {(7.4,-1.55) (8.6,-1.55)};   @LINE {(7.75,-2.0) (8.25,-2.0)};
+// @LINE {(0,-16) (0,-17.0)};
+// @LINE {(-1.4,-17.0) (1.4,-17.0)}; @LINE {(-0.9,-17.6) (0.9,-17.6)}; @LINE {(-0.4,-18.2) (0.4,-18.2)};
+// %wvdd  @TEXT("VDD (1.8 V)",halign="middle") => @PLACE(0,17.3);
+// %winp  @TEXT("vinp",halign="end") => @PLACE(-20.6,0);
+// %winn  @TEXT("vinn") => @PLACE(20.6,0);
+// %wout2 @TEXT("vout") => @PLACE(25.2,5);
+// %wmir2 @TEXT("n_mir",halign="middle") => @PLACE(0,11.2);
+// %wtl1  @TEXT("tail",halign="middle") => @PLACE(4.2,-7.3);
+// %wvb2  @TEXT("vbias",halign="middle") => @PLACE(-11,-13.4)
+// }

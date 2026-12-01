@@ -28,6 +28,9 @@ import {autoLayoutNetlist} from './rnl-autolayout/client.js';
 import {detectNetlistDialect} from './rnl-autolayout/prepare.js';
 import {whenVisible} from './lazy-slot.js';
 import {createCommitMessage} from '../../../modules/workspace/commit-message.js';
+import {createLiveCoDesignSync} from '../../../modules/workspace/live-sync.js';
+import {mountSchematicLiveOverlay} from './schematic-editor/live-diff.js';
+import {mountLiveActivityStrip} from './live-activity.js';
 import {createOnboardingBridge,snapshotOnboardingSource} from '../remote/onboarding-bridge.js';
 import {createOnboardingSync} from '../remote/onboarding-sync.js';
 import {createSpiceOwlAdapter} from '../remote/spiceowl-adapter.js';
@@ -716,8 +719,37 @@ export async function mountStudio({ui:providedUI}={}){
     void libraryManager.ensureLoaded().then(()=>{syncStudioVerilogA();schematicSidebar?.refresh();}).catch(()=>{});
     register({id:'project.library',menu:'project',label:'电路库 (Library Manager)…',run:()=>libraryManager.show()});
   }
+  const schematicOverlay=mountSchematicLiveOverlay(document.getElementById('canvas')||document.getElementById('app'));
+  let liveSync=null,liveActivityStrip=null;
   setPane('files');
   controls();addonsReady=mountAddons();void addonsReady.catch(error=>notify(error.message,{kind:'warning'}));
-  try{const health=await healthReady;healthCaps=health?.capabilities||null;workspaceHub.update();if(health.error)throw health.error;if(health.mode!=='live')throw Error('需要实际私有网关 live 模式');state.mode='live';if(healthCaps?.library_workflow)enableLiveLibrary();await loadProject();schematicSidebar?.refresh();schematicEditor?.resetBaselines();workspaceHub.update();if(state.active)notify('原生图已从固定版本读取。Project/Git 管理 canonical 源；Viewer 网格与导航保持原行为。');}catch(error){state.mode='offline';state.projectLoadState='error';controls();publishNative();schematicSidebar?.refresh();schematicEditor?.resetBaselines();workspaceHub.update();notify(error.message,{kind:'error'});}
+  try{
+    const health=await healthReady;healthCaps=health?.capabilities||null;workspaceHub.update();
+    if(health.error)throw health.error;
+    if(health.mode!=='live')throw Error('需要实际私有网关 live 模式');
+    state.mode='live';
+    if(healthCaps?.live_events){
+      liveSync=createLiveCoDesignSync({
+        eventUrl:'/api/workspace/events',
+        isHumanEditing:()=>state.dirty||Boolean(schematicEditor?.isDirty?.()),
+      });
+      liveActivityStrip=mountLiveActivityStrip(document.querySelector('body > .statusbar'),liveSync);
+      liveSync.onSchematicStep(ev=>{
+        schematicOverlay.showChanges(ev.changes||[],{title:ev.title});
+        if(state.active&&!state.dirty&&!schematicEditor?.isDirty?.()){
+          void loadProject(projectId(state.active)).catch(()=>{});
+        }
+      });
+      liveSync.onSimulationStep(ev=>{
+        if(ev.kind==='sim_run_done'||ev.kind==='sim_run_start'){
+          void refreshRuns().catch(()=>{});
+        }
+      });
+      window.addEventListener('pagehide',()=>{liveActivityStrip?.destroy();liveSync?.destroy();schematicOverlay?.destroy();},{once:true});
+    }
+    if(healthCaps?.library_workflow)enableLiveLibrary();
+    await loadProject();schematicSidebar?.refresh();schematicEditor?.resetBaselines();workspaceHub.update();
+    if(state.active)notify('原生图已从固定版本读取，AI 实时协同通道已就绪。');
+  }catch(error){state.mode='offline';state.projectLoadState='error';controls();publishNative();schematicSidebar?.refresh();schematicEditor?.resetBaselines();workspaceHub.update();notify(error.message,{kind:'error'});}
   return host;
 }

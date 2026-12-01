@@ -44,6 +44,23 @@ export function niceTicks(low,high,targetCount=5){
   return ticks;
 }
 
+/** Generate clean logarithmic decade & optional minor ticks for AC/Noise frequency axes. */
+export function logTicks(low,high){
+  if(!(low>0)||!(high>low))return {major:[],minor:[]};
+  const dMin=Math.floor(Math.log10(low));
+  const dMax=Math.ceil(Math.log10(high));
+  const major=[],minor=[];
+  for(let exp=dMin;exp<=dMax;exp++){
+    const base=10**exp;
+    if(base>=low*0.999&&base<=high*1.001)major.push(base);
+    for(const m of [2,3,5]){
+      const v=m*base;
+      if(v>low&&v<high)minor.push(v);
+    }
+  }
+  return {major,minor};
+}
+
 /** Linear interpolation helper for live interactive hover readout (display-only). */
 export function sampleAtTime(points,t){
   if(!Array.isArray(points)||!points.length||!Number.isFinite(t))return null;

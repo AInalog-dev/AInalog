@@ -39,6 +39,7 @@ SPICEOWL_EMBED_READS = {'status', 'summary', 'waveforms/catalog', 'waveforms/win
 SPICEOWL_EMBED_WRITES = {'sync-circuit', 'watch-toggle', 'direct-read', 'direct-control'}
 AGENT_GET_ROUTES = {'/api/agents', '/api/mcp/status'}
 AGENT_POST_ROUTES = {'/api/agents', '/api/agents/probe', '/api/mcp/install', '/api/mcp/uninstall', '/api/mcp/launch', '/api/mcp/open-ui'}
+LIVE_ACTIVITY_ROUTES = {'/api/workspace/activity'}
 
 def onboarding_entry_origin(headers):
     # This header is provenance only. The bearer/pairing guards run first.
@@ -253,6 +254,7 @@ class Node:
         self.onboarding = None
         self.spiceowl_embed = None
         self.agents = None
+        self.live_events = None
         self.onboarding_review_base = getattr(getattr(getattr(routes, 'service', None), 'gateway', None), 'origin', None)
 
     def onboarding_result(self, data):
@@ -491,7 +493,7 @@ class Handler(BaseHTTPRequestHandler):
             path, _ = self.route()
             onboarding_route=path.startswith(ONBOARDING_PREFIX) and path[len(ONBOARDING_PREFIX):] in ONBOARDING_READS|ONBOARDING_WRITES
             spiceowl_embed_route=path.startswith(SPICEOWL_EMBED_PREFIX) and path[len(SPICEOWL_EMBED_PREFIX):] in SPICEOWL_EMBED_READS|SPICEOWL_EMBED_WRITES
-            if path not in ('/node/info', '/health') and path not in LIBRARY_ROUTES and path not in (AGENT_GET_ROUTES | AGENT_POST_ROUTES) and path != SIMULATION_ROUTE and not onboarding_route and not spiceowl_embed_route and not (path.startswith('/api/ai/') and path[8:] in GET_ROUTES | POST_ROUTES):
+            if path not in ('/node/info', '/health') and path not in LIBRARY_ROUTES and path not in LIVE_ACTIVITY_ROUTES and path not in (AGENT_GET_ROUTES | AGENT_POST_ROUTES) and path != SIMULATION_ROUTE and not onboarding_route and not spiceowl_embed_route and not (path.startswith('/api/ai/') and path[8:] in GET_ROUTES | POST_ROUTES):
                 raise ValueError('Unknown preflight route')
             if self.headers.get('Access-Control-Request-Method') not in ('GET', 'POST'):
                 raise PermissionError('Method is not allowed')
@@ -527,6 +529,14 @@ class Handler(BaseHTTPRequestHandler):
             path, qs = self.route()
             if path == '/node/info' and not qs:
                 data = self.node.info()
+            elif path in LIVE_ACTIVITY_ROUTES:
+                bus = getattr(self.node, 'live_events', None)
+                if bus is None:
+                    data = {'schema': 'chipdock.workspace-activity.v1', 'latest_seq': 0, 'events': []}
+                else:
+                    after = int(qs.get('after', ['0'])[0] or 0)
+                    limit = int(qs.get('limit', ['80'])[0] or 80)
+                    data = bus.list_events(after=after, limit=limit)
             elif path in AGENT_GET_ROUTES:
                 if qs:
                     raise ValueError('Agent & MCP status routes do not accept query fields')

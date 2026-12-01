@@ -9,6 +9,7 @@ import {pathRow} from '../vendor/rnl-viewer/subcircuits.js';
 import {setPane,setProblems,setSidebarWidth,upright} from '../vendor/rnl-viewer/panels.js';
 import {load,save} from '../vendor/rnl-viewer/util.js';
 import {indexLibraryVerilogAFiles,indexSnapshotVerilogAFiles} from '../library/veriloga.js';
+import {parseDesignVariables} from '../../../modules/workspace/live-sync.js';
 import {
   SIDEBAR_DEFAULT_WIDTH,
   buildCircuitHierarchyTree,
@@ -41,6 +42,7 @@ export function mountSchematicSidebar({
   onOpenVerilogA=null,
   onOpenSchematic=null,
   resolveVerilogA=null,
+  onEditDesignVariable=null,
 }={}){
   const app=document.getElementById('app');
   const sidebar=document.getElementById('sidebar');
@@ -568,6 +570,51 @@ export function mountSchematicSidebar({
     return frag;
   }
 
+  function renderDesignVariablesSection(){
+    const src=currentSource?.();
+    const text=typeof src==='string'?src:(typeof src?.text==='string'?src.text:'');
+    const vars=parseDesignVariables(text);
+    if(!vars.length)return null;
+    const section=el('section',undefined,'cd-vars-sec');
+    const head=el('div',undefined,'cg-exp-sec-head');
+    head.append(el('span','设计变量','cg-exp-sec-title'),el('span',String(vars.length),'cg-exp-sec-count'));
+    section.append(head);
+
+    const table=el('div',undefined,'cd-vars-grid');
+    const thRow=el('div',undefined,'cd-vars-head');
+    thRow.append(el('span','名称'),el('span','值'),el('span','物理量'));
+    table.append(thRow);
+
+    for(const item of vars.slice(0,24)){
+      const row=el('div',undefined,'cd-vars-row');
+      const nameCell=el('span',item.name,'cd-vars-name');
+      nameCell.title=item.name;
+      const valInput=document.createElement('input');
+      valInput.type='text';
+      valInput.className='cd-vars-input';
+      valInput.value=item.value;
+      valInput.setAttribute('aria-label',`设计变量 ${item.name}`);
+      valInput.readOnly=typeof onEditDesignVariable!=='function';
+      if(typeof onEditDesignVariable==='function'){
+        const commit=()=>{
+          const next=valInput.value.trim();
+          if(!next||next===item.value)return;
+          void Promise.resolve(onEditDesignVariable(item,next)).catch(()=>{valInput.value=item.value;});
+        };
+        valInput.addEventListener('keydown',e=>{
+          if(e.key==='Enter'){e.preventDefault();valInput.blur();}
+          else if(e.key==='Escape'){valInput.value=item.value;valInput.blur();}
+        });
+        valInput.addEventListener('blur',commit);
+      }
+      const fmtCell=el('span',item.formatted,'cd-vars-fmt');
+      row.append(nameCell,valInput,fmtCell);
+      table.append(row);
+    }
+    section.append(table);
+    return section;
+  }
+
   function renderExplorer(){
     if(disposed)return;
     const state=getProjectState()||{};
@@ -601,6 +648,8 @@ export function mountSchematicSidebar({
 
     scrollBody.replaceChildren();
     const isFiltering=Boolean(query.trim());
+    const varsNode=renderDesignVariablesSection();
+    if(varsNode)scrollBody.append(varsNode);
     scrollBody.append(renderTreeSection(treeModel,activePath,isFiltering));
     if(summary.kind==='library'||vaModels.length){
       scrollBody.append(renderLibraryProjectSections(summary,vaModels,isFiltering));

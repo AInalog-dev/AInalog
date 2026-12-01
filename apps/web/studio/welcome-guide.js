@@ -4,18 +4,18 @@ export const WELCOME_DISMISSED_KEY='circuitgit.welcome.dismissed.v1';
 
 export const FEATURED_PROJECTS=Object.freeze([
   {
+    libraryId:'basics',
+    cellId:'five-t-ota',
+    name:'五管跨导运算放大器 (5T-OTA)',
+    badge:'ngspice 实跑 · AC/TRAN/DC/Noise',
+    summary:'对称五管差分 OTA 参考工程，内置真实 ngspice 仿真得到的 AC 波特图、单位增益阶跃、DC 传输、CMRR/PSRR 与噪声全维度波形。',
+  },
+  {
     libraryId:'pipetisar-real',
     cellId:'TB_PIPE_RS9_N06',
     name:'1G 12-bit PIPE–TI–SAR ADC',
     badge:'1 GS/s · 12-bit · 22 模块',
     summary:'完整 1 GS/s 12-bit 流水线 + 时间交织 SAR ADC，打开顶层 TB_PIPE_RS9_N06 后可双击下钻全部 Virtuoso 原生原理图与 Verilog-A 模块。',
-  },
-  {
-    libraryId:'basics',
-    cellId:'rc-smoke',
-    name:'RC 参考电路',
-    badge:'免连接波形体验',
-    summary:'浏览器内自带解析波形与探针游标，无需连接本机即可快速体验。',
   },
 ]);
 
@@ -57,12 +57,13 @@ export function mountWelcomeGuide({
   const isWindows=/win/i.test(String(win.navigator?.userAgentData?.platform||win.navigator?.platform||win.navigator?.userAgent||''));
   const el=(tag,cls,text)=>{const n=doc.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
 
-  let destroyed=false,step=1,dismissed=readWelcomeDismissed(storage),expandedDialog=null;
+  // Keep the main workbench crisp and unobstructed on load; onboarding stays 1 click away via toolbar dialog.
+  let destroyed=false,step=1,dismissed=true,expandedDialog=null;
   let showInstaller=false,installDir=isWindows?'%USERPROFILE%\\ChipDock':'~/ChipDock',installAutostart=true;
   let openingProjectId='',copiedTimer=null,lastConnected=false;
 
   // Top-bar trigger so any user can reopen the guided setup anytime.
-  const trigger=el('button','cg-welcome-trigger','新手引导');
+  const trigger=el('button','cg-welcome-trigger','向导');
   trigger.type='button';
   trigger.id='studio-welcome-button';
   trigger.title='打开分步配置引导（连接 Agent / SSH 与选择项目）';
@@ -71,18 +72,19 @@ export function mountWelcomeGuide({
   if(viewMenu)toolbar.insertBefore(trigger,viewMenu);
   else toolbar.append(trigger);
 
-  // Non-blocking docked strip cleanly placed above Dockview (never covers #canvas or panels).
+  // Non-blocking docked strip cleanly placed above Dockview (hidden by default for clean EDA layout).
   const strip=el('section','cg-welcome-strip');
   strip.id='cg-welcome-guide';
+  strip.hidden=true;
   strip.setAttribute('aria-label','快速开始引导');
 
   function currentProjectLabel(){
     const p=getCurrentProject?.();
-    if(!p)return 'RC · 入门电路';
+    if(!p)return '5T-OTA · 五管跨导运放';
     if(p.origin==='local'||p.origin==='ssh')return p.label||p.name||'已导入项目';
     const known=FEATURED_PROJECTS.find(item=>item.libraryId===p.libraryId&&(!item.cellId||item.cellId===p.cellId));
     if(known)return known.name;
-    return p.label||p.libraryName||p.libraryId||'RC · 入门电路';
+    return p.label||p.libraryName||p.libraryId||'5T-OTA · 五管跨导运放';
   }
 
   function isConnected(){

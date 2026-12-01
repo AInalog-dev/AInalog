@@ -117,10 +117,10 @@ test('projectCatalogEntries collapses multi-cell libraries into unified project 
   assert.ok(withArchived.some(e=>e.library_id==='pipetisar-research'));
 });
 
-test('welcome guide featured projects stay streamlined around the 1G 12-bit ADC and RC reference',()=>{
+test('welcome guide featured projects stay streamlined around the 1G 12-bit ADC and 5T-OTA reference',()=>{
   assert.equal(FEATURED_PROJECTS.length,2);
   assert.ok(FEATURED_PROJECTS.some(p=>p.libraryId==='pipetisar-real'&&p.cellId==='TB_PIPE_RS9_N06'));
-  assert.ok(FEATURED_PROJECTS.some(p=>p.libraryId==='basics'&&p.cellId==='rc-smoke'));
+  assert.ok(FEATURED_PROJECTS.some(p=>p.libraryId==='basics'&&p.cellId==='five-t-ota'));
   assert.ok(!FEATURED_PROJECTS.some(p=>p.libraryId==='pipetisar-research'||p.libraryId==='pipesar-original'));
   const map=new Map();
   const storage={getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)};
