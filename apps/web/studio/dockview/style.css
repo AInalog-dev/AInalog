@@ -475,7 +475,7 @@ body.ic-dockview main.drawing > .studio-provenance {
   height: 28px;
   min-height: 28px;
   min-width: 0;
-  padding: 0 8px 0 6px;
+  padding: 0 8px 0 10px;
   gap: 6px;
   font-size: 11px;
   background: var(--cd-surface-subtle, #f5f9f7);
@@ -488,8 +488,7 @@ body.ic-dockview main.drawing > #canvas {
   grid-row: 3;
   grid-column: 1 / -1;
 }
-body.ic-dockview #studio-source-button,
-body.ic-dockview #studio-sidebar-toggle {
+body.ic-dockview #studio-source-button {
   font-size: 10.5px;
   padding: 2px 8px;
   border-radius: 5px;
@@ -497,8 +496,7 @@ body.ic-dockview #studio-sidebar-toggle {
   border-color: var(--cd-line, #d8e3dd);
   color: var(--cd-ink-2, #3c545d);
 }
-body.ic-dockview #studio-source-button:hover:not(:disabled),
-body.ic-dockview #studio-sidebar-toggle:hover:not(:disabled) {
+body.ic-dockview #studio-source-button:hover:not(:disabled) {
   background: var(--cd-surface-hover, #e8f3ee);
   border-color: var(--cd-accent-line, #afd8c7);
   color: var(--cd-accent-ink, #115e48);
