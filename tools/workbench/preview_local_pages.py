@@ -81,7 +81,7 @@ def main():
     utf8_env = {**os.environ, 'PYTHONUTF8': '1'}
 
     if not args.skip_build:
-        print('[CircuitGit] 正在构建本地静态预览页面 (site/)…', flush=True)
+        print('[ChipDock] 正在构建本地静态预览页面 (site/)…', flush=True)
         subprocess.run(
             [sys.executable, '-X', 'utf8', '-B', str(ROOT / 'tools/dev/build_pages.py')],
             cwd=str(ROOT),
@@ -90,13 +90,13 @@ def main():
         )
 
     if not (site_dir / 'index.html').is_file():
-        print('[CircuitGit] 未找到本地 site/index.html，请先去掉 --skip-build 运行以构建本地页面。', file=sys.stderr, flush=True)
+        print('[ChipDock] 未找到本地 site/index.html，请先去掉 --skip-build 运行以构建本地页面。', file=sys.stderr, flush=True)
         return 1
 
     try:
         static_server = PreviewServer(('127.0.0.1', args.site_port), make_site_handler(site_dir))
     except OSError as error:
-        print(f'[CircuitGit] 本地预览页面端口 {args.site_port} 启动失败：{error}', file=sys.stderr, flush=True)
+        print(f'[ChipDock] 本地预览页面端口 {args.site_port} 启动失败：{error}', file=sys.stderr, flush=True)
         return 1
 
     actual_site_port = static_server.server_port
@@ -125,13 +125,13 @@ def main():
         if not ready:
             if exit_code is not None:
                 print(
-                    f'[CircuitGit] 本机连接助手启动失败（退出码 {exit_code}）。'
-                    f'请查看上方具体报错；若之前已打开 Start CircuitGit.bat 占用了端口 {args.helper_port}，请先关闭旧窗口后重试。',
+                    f'[ChipDock] 本机连接助手启动失败（退出码 {exit_code}）。'
+                    f'请查看上方具体报错；若之前已打开 Start ChipDock.bat 占用了端口 {args.helper_port}，请先关闭旧窗口后重试。',
                     file=sys.stderr,
                     flush=True,
                 )
                 return exit_code or 1
-            print(f'[CircuitGit] 等待本机连接助手（端口 {args.helper_port}）超时。', file=sys.stderr, flush=True)
+            print(f'[ChipDock] 等待本机连接助手（端口 {args.helper_port}）超时。', file=sys.stderr, flush=True)
             return 1
 
         print('==========================================', flush=True)
@@ -171,8 +171,8 @@ if __name__ == '__main__':
         from bootstrap_python import run_entrypoint
         raise SystemExit(run_entrypoint(__file__, main))
     except subprocess.CalledProcessError as error:
-        print(f'[CircuitGit] 本地静态页面构建失败（退出码 {error.returncode}）。', file=sys.stderr, flush=True)
+        print(f'[ChipDock] 本地静态页面构建失败（退出码 {error.returncode}）。', file=sys.stderr, flush=True)
         raise SystemExit(error.returncode or 1)
     except Exception as error:
-        print('[CircuitGit] 本地预览启动失败：' + str(error), file=sys.stderr, flush=True)
+        print('[ChipDock] 本地预览启动失败：' + str(error), file=sys.stderr, flush=True)
         raise SystemExit(1)

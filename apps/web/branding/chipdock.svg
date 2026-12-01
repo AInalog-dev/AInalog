@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">ChipDock</title>
+  <desc id="desc">A clean light-fill IC chip with 12 symmetric emerald leads, a gold Pin-1 index mark, and a MOSFET transistor with emerald revision branches inside.</desc>
+  <g fill="#179B78">
+    <rect x="81" y="14" width="14" height="34" rx="5"/>
+    <rect x="121" y="14" width="14" height="34" rx="5"/>
+    <rect x="161" y="14" width="14" height="34" rx="5"/>
+    <rect x="81" y="208" width="14" height="34" rx="5"/>
+    <rect x="121" y="208" width="14" height="34" rx="5"/>
+    <rect x="161" y="208" width="14" height="34" rx="5"/>
+    <rect x="14" y="81" width="34" height="14" rx="5"/>
+    <rect x="14" y="121" width="34" height="14" rx="5"/>
+    <rect x="14" y="161" width="34" height="14" rx="5"/>
+    <rect x="208" y="81" width="34" height="14" rx="5"/>
+    <rect x="208" y="121" width="34" height="14" rx="5"/>
+    <rect x="208" y="161" width="34" height="14" rx="5"/>
+  </g>
+  <rect x="46" y="46" width="164" height="164" rx="26" fill="#F8FBF9" stroke="#182A36" stroke-width="11"/>
+  <circle cx="72" cy="72" r="5.5" fill="#E6A348"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M122 118H166V82" stroke="#179B78" stroke-width="11"/>
+    <path d="M166 112V107Q166 96 155 96H119Q108 96 108 85V82" stroke="#179B78" stroke-width="11"/>
+    <path d="M122 162H166V174" stroke="#182A36" stroke-width="11"/>
+    <path d="M104 122V162M82 142H104M122 114V170" stroke="#182A36" stroke-width="11"/>
+    <circle cx="108" cy="82" r="10.5" fill="#179B78"/>
+    <circle cx="166" cy="82" r="10.5" fill="#179B78"/>
+    <circle cx="166" cy="174" r="9.5" fill="#182A36"/>
+  </g>
+</svg>

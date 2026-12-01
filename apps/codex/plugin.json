@@ -7,7 +7,7 @@
     "com.openai": {
       "onboardingSkill": "./skills/ic-workbench/SKILL.md",
       "interface": {
-        "displayName": "CircuitGit Workbench",
+        "displayName": "ChipDock Workbench",
         "shortDescription": "可排列、关闭和恢复的电路工作台",
         "longDescription": "自动连接本地项目并按需启动工作台后端。使用 Codex 对话和三个 MCP 窗口查看电路、波形、编辑配置，并在宿主中人工确认执行。",
         "defaultPrompt": [

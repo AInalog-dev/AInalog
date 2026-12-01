@@ -4,7 +4,7 @@ chcp 65001 >nul 2>&1
 cd /d "%~dp0" || exit /b 1
 
 echo ==========================================
-echo   CircuitGit (Windows 启动器)
+echo   ChipDock (Windows 启动器)
 echo ==========================================
 
 set "PY_CMD="
@@ -52,7 +52,7 @@ for %%V in (314 313 312 311) do (
   )
 )
 
-echo [CircuitGit] 需要 Python 3.11+。
+echo [ChipDock] 需要 Python 3.11+。
 echo   推荐安装方式：winget install Python.Python.3.12
 echo   或从官网下载：https://www.python.org/downloads/windows/ （安装时勾选 Add Python to PATH）
 pause
@@ -61,14 +61,14 @@ exit /b 1
 :check_git
 where git >nul 2>&1
 if errorlevel 1 (
-  echo [CircuitGit] 需要 Git 才能管理电路版本与安装依赖。
+  echo [ChipDock] 需要 Git 才能管理电路版本与安装依赖。
   echo   推荐安装方式：winget install Git.Git
   echo   或从官网下载：https://git-scm.com/download/win
   pause
   exit /b 1
 )
 
-echo [CircuitGit] 环境检查通过，正在启动本机工作台助手（请保持此窗口运行）…
+echo [ChipDock] 环境检查通过，正在启动本机工作台助手（请保持此窗口运行）…
 echo.
 
 :launch

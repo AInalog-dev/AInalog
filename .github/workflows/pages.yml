@@ -1,4 +1,4 @@
-name: Publish CircuitGit demo
+name: Publish ChipDock demo
 on:
   push:
     branches: [main]

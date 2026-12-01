@@ -137,7 +137,7 @@ export function mountAgentSettings(root, {request, onApplied} = {}) {
   const mcpPane = make('div', '', 'ic-agent-mcp-pane');
   mcpPane.hidden = true;
   const mcpHead = make('div', '', 'ic-agent-mcp-head');
-  const mcpTitle = make('strong', '🔌 CircuitGit 本地 MCP 网关');
+  const mcpTitle = make('strong', '🔌 ChipDock 本地 MCP 网关');
   const mcpBadge = make('span', '待配置', 'ic-agent-mcp-badge');
   mcpHead.append(mcpTitle, mcpBadge);
   const mcpEndpoint = make('p', '正在读取本地 MCP 网关状态…', 'ic-agent-connections-hint');
@@ -151,7 +151,7 @@ export function mountAgentSettings(root, {request, onApplied} = {}) {
   const mcpUiBox = make('div', '', 'ic-agent-mcp-ui-box');
   const openUiLabel = make('label', '', 'ic-agent-mcp-check');
   const openUiCheck = make('input'); openUiCheck.type = 'checkbox'; openUiCheck.checked = true;
-  openUiLabel.append(openUiCheck, make('span', '一键在 Agent 内打开 CircuitGit 浏览器界面（circuitgit_open_ui）'));
+  openUiLabel.append(openUiCheck, make('span', '一键在 Agent 内打开 ChipDock 浏览器界面（circuitgit_open_ui）'));
   const openUiHint = make('p', '', 'ic-agent-connections-hint');
   const mcpUiActions = make('div', '', 'ic-agent-connections-toolbar');
   const mcpLaunchAppBtn = make('button', '🚀 打开客户端', 'ic-agent-btn-primary'); mcpLaunchAppBtn.type = 'button';
@@ -227,7 +227,7 @@ export function mountAgentSettings(root, {request, onApplied} = {}) {
   function renderMcp() {
     const entry = state?.catalog.find(item => item.kind === kind.value);
     const label = (entry?.label || kind.value).replace(/（[^）]*）|\([^)]*\)/g, '').trim() || kind.value;
-    mcpTitle.textContent = `🔌 CircuitGit 本地 MCP 网关（${label}）`;
+    mcpTitle.textContent = `🔌 ChipDock 本地 MCP 网关（${label}）`;
     if (!mcpSetup) {
       mcpBadge.textContent = '读取中…';
       mcpBadge.className = 'ic-agent-mcp-badge';
@@ -277,7 +277,7 @@ export function mountAgentSettings(root, {request, onApplied} = {}) {
     mcpLaunchAppBtn.textContent = `🚀 打开 ${client.desktop_app_name || label}`;
     mcpCopyPromptBtn.disabled = false;
     mcpTestUiBtn.disabled = Boolean(busy);
-    openUiHint.textContent = client.inline_preview_hint || '勾选后，发送下方开场指令即可联动打开 CircuitGit 浏览器界面。';
+    openUiHint.textContent = client.inline_preview_hint || '勾选后，发送下方开场指令即可联动打开 ChipDock 浏览器界面。';
     mcpSnippetDetails.hidden = false;
     mcpSnippetSummary.textContent = `配置文件路径 ${client.config_path} · 展开查看配置片段与开场指令`;
     mcpSnippetPre.textContent = client.config_snippet || '';
@@ -445,7 +445,7 @@ export function mountAgentSettings(root, {request, onApplied} = {}) {
       const res = await request('/mcp/uninstall', {method: 'POST', body: {backend: client.id}, timeout: 30000});
       if (!destroyed) {
         if (record(res?.setup)) mcpSetup = res.setup;
-        notice.textContent = res?.removed ? `已从 ${res.config_path} 移除 CircuitGit MCP 条目。` : '配置文件中未找到 CircuitGit 条目。';
+        notice.textContent = res?.removed ? `已从 ${res.config_path} 移除 ChipDock MCP 条目。` : '配置文件中未找到 ChipDock MCP 条目。';
       }
     } catch (error) {
       if (!destroyed) notice.textContent = `移除 MCP 配置失败：${error.message || '未知错误'}`;
@@ -479,9 +479,9 @@ export function mountAgentSettings(root, {request, onApplied} = {}) {
         const prefix = autoInstalled ? '已自动写入 MCP 配置并' : '已';
         if (activeClient.id === 'dsh') {
           const uiTarget = `${mcpSetup?.ui_url || 'http://127.0.0.1:8766'}/`;
-          notice.textContent = `🚀 ${prefix}打开 DeepSeek Harness 并复制开场指令！在会话中 Cmd+V 发送，点击回复链接即可在右侧内置浏览器打开 CircuitGit（或按 Cmd+T 输入 ${uiTarget}）。`;
+          notice.textContent = `🚀 ${prefix}打开 DeepSeek Harness 并复制开场指令！在会话中 Cmd+V 发送，点击回复链接即可在右侧内置浏览器打开 ChipDock（或按 Cmd+T 输入 ${uiTarget}）。`;
         } else {
-          notice.textContent = `🚀 ${prefix}打开 ${res?.app_name || activeClient.id} 并复制开场指令！在对话中 Cmd+V 发送即可联动 CircuitGit 界面。`;
+          notice.textContent = `🚀 ${prefix}打开 ${res?.app_name || activeClient.id} 并复制开场指令！在对话中 Cmd+V 发送即可联动 ChipDock 界面。`;
         }
       }
     } catch (error) {
@@ -555,7 +555,7 @@ export function mountAgentSettings(root, {request, onApplied} = {}) {
   mcpLaunchAppBtn.addEventListener('click', () => void launchDesktopApp());
   mcpCopyPromptBtn.addEventListener('click', () => {
     const client = currentClient() || Object.values(mcpSetup?.clients || {})[0];
-    void copyClipboard(activeStarterPrompt(client), '已复制开场指令，粘贴到你的 Agent 客户端即可一键联动 CircuitGit 界面！');
+    void copyClipboard(activeStarterPrompt(client), '已复制开场指令，粘贴到你的 Agent 客户端即可一键联动 ChipDock 界面！');
   });
   mcpTestUiBtn.addEventListener('click', () => void testOpenUi());
 

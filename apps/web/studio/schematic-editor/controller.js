@@ -320,7 +320,7 @@ export function mountSchematicEditor({
       resetBuffers(candidate);
       showBuilt(candidate,true);
       adoptSource(nextSource);
-      document.title='CircuitGit';
+      document.title='ChipDock';
       cachedPinsKey='';
       onDocumentUpdated({
         filePath:info.canonicalPath,

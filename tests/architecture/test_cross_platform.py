@@ -29,11 +29,11 @@ class CrossPlatformCompatTests(unittest.TestCase):
     def test_structure_cross_platform_guard_and_launchers(self):
         checked = check_structure.check_cross_platform()
         self.assertGreater(checked, 20)
-        bat = (REPO / 'Start CircuitGit.bat').read_text(encoding='utf-8')
+        bat = (REPO / 'Start ChipDock.bat').read_text(encoding='utf-8')
         self.assertIn('bootstrap_python.py', bat)
         self.assertIn('.venv\\Scripts\\python.exe', bat)
         self.assertIn('where git', bat)
-        cmd = (REPO / 'Start CircuitGit.command').read_text(encoding='utf-8')
+        cmd = (REPO / 'Start ChipDock.command').read_text(encoding='utf-8')
         self.assertIn('bootstrap_python.py', cmd)
         self.assertIn('sys.version_info >= (3, 11)', cmd)
         self.assertIn('command -v git', cmd)

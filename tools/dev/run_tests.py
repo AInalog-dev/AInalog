@@ -315,7 +315,7 @@ def main(argv=None):
         selected_suites = [name for name, steps in plan.items() if steps]
 
     print(
-        f'CircuitGit Cross-Platform Test Runner | OS={platform.system()} ({os.name}) '
+        f'ChipDock Cross-Platform Test Runner | OS={platform.system()} ({os.name}) '
         f'| Python={platform.python_version()} | node={"yes" if node_bin else "no"} '
         f'| ngspice={"yes" if ngspice_bin else "no"} | spiceowl={"yes" if has_spiceowl else "no"}'
     )

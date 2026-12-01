@@ -1,6 +1,6 @@
 # Resource-aware simulation submission
 
-The optional SpiceOwl adapter selects from an explicit server pool before the existing CircuitGit Runner submits a simulation. With no `spiceowl_pool_file`, the gateway retains fixed-site operation. The local simulation controller and IC Service carry the frozen plan through their existing confirmation/review flow. An explicitly configured [standalone runtime](standalone-simulation-runtime.md) also supports direct calls under the operator's installed grant. This does not automatically enable the full submission panel on GitHub Pages or update an already-running helper.
+The optional SpiceOwl adapter selects from an explicit server pool before the existing ChipDock Runner submits a simulation. With no `spiceowl_pool_file`, the gateway retains fixed-site operation. The local simulation controller and IC Service carry the frozen plan through their existing confirmation/review flow. An explicitly configured [standalone runtime](standalone-simulation-runtime.md) also supports direct calls under the operator's installed grant. This does not automatically enable the full submission panel on GitHub Pages or update an already-running helper.
 
 ## One submission, six steps
 
@@ -43,7 +43,7 @@ Retain the normal `site_file`, project registry, runtime directory and existing 
 }
 ```
 
-Host IDs must already exist in SpiceOwl's private registry; arbitrary LAN discovery does not create execution authority. Each site uses CircuitGit's existing `ic.sim.site.v1` shape:
+Host IDs must already exist in SpiceOwl's private registry; arbitrary LAN discovery does not create execution authority. Each site uses ChipDock's existing `ic.sim.site.v1` shape:
 
 ```json
 {
@@ -58,7 +58,7 @@ Host IDs must already exist in SpiceOwl's private registry; arbitrary LAN discov
 }
 ```
 
-These are fictional paths. Use explicit operator-controlled aliases with working SSH identity, jump-host and host-key settings. Resource probing and execution may use different routes, but `expected_host`, `expected_user` and `spectre_bin` must match the selected registered profile. In particular, a SpiceOwl v2 `ssh_hostname` override is not automatically understood by CircuitGit's v1 site transport: provide a matching working SSH alias. Keep credentials, PDKs, license configuration, frozen plans and real receipts outside Git.
+These are fictional paths. Use explicit operator-controlled aliases with working SSH identity, jump-host and host-key settings. Resource probing and execution may use different routes, but `expected_host`, `expected_user` and `spectre_bin` must match the selected registered profile. In particular, a SpiceOwl v2 `ssh_hostname` override is not automatically understood by ChipDock's v1 site transport: provide a matching working SSH alias. Keep credentials, PDKs, license configuration, frozen plans and real receipts outside Git.
 
 The serial `spectre-default` profile with `args: ["-64"]` requests one CPU. Other accepted local profiles require exactly one explicit `+mt=N`, with `N <= cpu_count`. The pool adapter currently permits `-64`, `+aps`/`++aps`, `+mt=N`, and numeric `+lqtimeout`, `-maxw`, `-maxn` options. Automatic/distributed/unknown threading profiles are rejected before scanning. These checks compare the plan to the pool budget; they do not reserve cores or estimate memory from a netlist. Use a pool budget appropriate for the configured analyses.
 
@@ -80,9 +80,9 @@ Signed materialization library/cell metadata is carried with the historical run.
 
 ## Paired changes and checks
 
-A simulation integration feature is one deliverable across CircuitGit and SpiceOwl. Update both adapters, byte-identical supervision schemas, tests, documentation and this repository's exact-commit lock together, then hand off both PRs. The user does not need a separate synchronization task. Keep unrelated changes and live gateway restarts under their existing owners.
+A simulation integration feature is one deliverable across ChipDock and SpiceOwl. Update both adapters, byte-identical supervision schemas, tests, documentation and this repository's exact-commit lock together, then hand off both PRs. The user does not need a separate synchronization task. Keep unrelated changes and live gateway restarts under their existing owners.
 
-From this CircuitGit checkout, with Python 3.11+ and the compatible external environment:
+From this ChipDock checkout, with Python 3.11+ and the compatible external environment:
 
 ```bash
 python3 -B tools/workbench/check_spiceowl_contract.py --spiceowl-root /absolute/spiceowl
@@ -95,7 +95,7 @@ node --test tests/studio/simulation-resource-plan.test.mjs tests/studio/supervis
 From the pinned SpiceOwl checkout:
 
 ```bash
-CIRCUITGIT_ROOT=/absolute/CircuitGit PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_circuitgit_supervision_contract.py'
+CIRCUITGIT_ROOT=/absolute/ChipDock PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_circuitgit_supervision_contract.py'
 ```
 
 These checks use synthetic data, local Git fixtures and loopback HTTP. They do not launch Spectre. A real trial needs its own authorized environment, original or distributable committed input, exact selection/launch receipts, and native waveform validation. Build/import tests prove packaging; they do not prove that the running helper or public demo has loaded the update.

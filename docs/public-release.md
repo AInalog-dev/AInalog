@@ -1,8 +1,8 @@
 # Public release scope
 
-CircuitGit starts from application snapshot `58fa137a66724b2b7aa97e36ff8dfcc59e2a4c25` of the IC on GitHub development project. The new repository preserves its own initial commit and MIT license; private repository history is not imported.
+ChipDock starts from application snapshot `58fa137a66724b2b7aa97e36ff8dfcc59e2a4c25` of the IC on GitHub development project. The new repository preserves its own initial commit and MIT license; private repository history is not imported.
 
-Included: browser source and vendored dependencies, shared modules, CLI/MCP/plugin code, generic gateway/export/simulation tools, contracts, application tests and architecture documentation, a PDK-free RC source/configuration/bundle, and CircuitGit branding. A static adapter reuses the RNL viewer, Dockview layout and waveform renderer for GitHub Pages.
+Included: browser source and vendored dependencies, shared modules, CLI/MCP/plugin code, generic gateway/export/simulation tools, contracts, application tests and architecture documentation, a PDK-free RC source/configuration/bundle, and ChipDock branding. A static adapter reuses the RNL viewer, Dockview layout and waveform renderer for GitHub Pages.
 
 The later circuit-library release adds an explicit inventory of user-authored ADC exports under `lib/`: original native placement, wire and symbol records, dependency documentation, and before/after source hashes. These are read-only viewing snapshots until a complete reviewed simulator project is registered. The importer retains exported geometry and replaces one excluded PDK implementation with a clearly marked empty terminal interface. It does not claim electrical equivalence for that replacement.
 

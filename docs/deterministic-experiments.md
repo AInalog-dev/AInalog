@@ -2,7 +2,7 @@
 
 Registered recipes connect committed circuit source to a frozen testbench, a prelaunch model inventory, one Runner job and five separate report dimensions. The workflow is `prepare → run → inspect`; these steps do not require an LLM. An agent can call the same finite operations through `ic_sim_execute` under an installed operator grant.
 
-Install the paired versions described in [standalone simulation setup](standalone-simulation-runtime.md) and [resource-pool configuration](spiceowl-resource-submission.md). CircuitGit owns source materialization, SSH, submission identity and collection. SpiceOwl supplies deterministic recipe compilation, dependency scanning, measurements and report construction. The gateway Python environment needs the pinned SpiceOwl package and its supported Python version.
+Install the paired versions described in [standalone simulation setup](standalone-simulation-runtime.md) and [resource-pool configuration](spiceowl-resource-submission.md). ChipDock owns source materialization, SSH, submission identity and collection. SpiceOwl supplies deterministic recipe compilation, dependency scanning, measurements and report construction. The gateway Python environment needs the pinned SpiceOwl package and its supported Python version.
 
 The workbench's existing **资源与监控 / Resources and monitoring** view in the simulation panel already renders saved five-dimension reports. This workflow produces the bound report consumed by that display. Register recipes in private operator configuration; use the CLI or native finite operations to execute them. A cached runtime read refreshes stored evidence without preparing, launching or collecting a job.
 

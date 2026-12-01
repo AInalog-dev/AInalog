@@ -56,7 +56,7 @@ class LocalSshSetup:
             row['csrf'],
             state,
             nonce,
-            brand='CircuitGit · SpiceOwl',
+            brand='ChipDock · SpiceOwl',
             action_path='/ssh/setup/action',
             post_message_type='spiceowl.ssh.updated',
         )

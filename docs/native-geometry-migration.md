@@ -1,6 +1,6 @@
 # Virtuoso 原图的历史导入
 
-本页记录 2026-11-09 的 OA/EDIF/RNL 导入背景。现行 CircuitGit 直接编辑 Git 内的 RNL、电气源和仿真配置，不要求安装 Virtuoso，也不以重新导出 OA 作为保存电路的前置步骤。
+本页记录 2026-11-09 的 OA/EDIF/RNL 导入背景。现行 ChipDock 直接编辑 Git 内的 RNL、电气源和仿真配置，不要求安装 Virtuoso，也不以重新导出 OA 作为保存电路的前置步骤。
 
 ## 历史方法和证据
 
@@ -12,10 +12,10 @@
 
 旧的 OA capture/restore、Cadence batch netlist export、rnl-virtuoso 导出启动器和 SI 示例已从当前应用删除。需要研究当时的具体实现时，可查阅固定 Git 源码：
 
-- [OA capture](https://github.com/CircuitGit-dev/CircuitGit/blob/10e067bd341736d39cb1157562e76e9914a311e6/tools/snapshot_oa.py) 与 [OA restore](https://github.com/CircuitGit-dev/CircuitGit/blob/10e067bd341736d39cb1157562e76e9914a311e6/tools/restore_oa.py)。
-- [Cadence batch netlist export](https://github.com/CircuitGit-dev/CircuitGit/blob/10e067bd341736d39cb1157562e76e9914a311e6/tools/netlist_export.py)。
-- [原生几何导出启动器](https://github.com/CircuitGit-dev/CircuitGit/blob/10e067bd341736d39cb1157562e76e9914a311e6/tools/native_geometry/native_export.py) 与 [当时的局部补丁](https://github.com/CircuitGit-dev/CircuitGit/blob/10e067bd341736d39cb1157562e76e9914a311e6/tools/native_geometry/rnl-virtuoso-local-fixes.patch)。
-- [完整历史迁移步骤与覆盖说明](https://github.com/CircuitGit-dev/CircuitGit/blob/10e067bd341736d39cb1157562e76e9914a311e6/docs/native-geometry-migration.md)。
+- [OA capture](https://github.com/CircuitGit-dev/ChipDock/blob/10e067bd341736d39cb1157562e76e9914a311e6/tools/snapshot_oa.py) 与 [OA restore](https://github.com/CircuitGit-dev/ChipDock/blob/10e067bd341736d39cb1157562e76e9914a311e6/tools/restore_oa.py)。
+- [Cadence batch netlist export](https://github.com/CircuitGit-dev/ChipDock/blob/10e067bd341736d39cb1157562e76e9914a311e6/tools/netlist_export.py)。
+- [原生几何导出启动器](https://github.com/CircuitGit-dev/ChipDock/blob/10e067bd341736d39cb1157562e76e9914a311e6/tools/native_geometry/native_export.py) 与 [当时的局部补丁](https://github.com/CircuitGit-dev/ChipDock/blob/10e067bd341736d39cb1157562e76e9914a311e6/tools/native_geometry/rnl-virtuoso-local-fixes.patch)。
+- [完整历史迁移步骤与覆盖说明](https://github.com/CircuitGit-dev/ChipDock/blob/10e067bd341736d39cb1157562e76e9914a311e6/docs/native-geometry-migration.md)。
 
 `tools/native_geometry/exporter-patch-manifest.json` 和 `exporter-LICENSE` 仍保留历史 hash 与许可记录；它们不表示当前应用会重新构建或调用该导出器。`config/native-export.example.json` 也只是历史导入配置示例。
 

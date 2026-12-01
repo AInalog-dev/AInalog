@@ -1,14 +1,14 @@
-# Getting started with CircuitGit
+# Getting started with ChipDock
 
 ## Hosted demo
 
-Open **https://circuitgit-dev.github.io/CircuitGit/**. The static entry loads the existing RNL Viewer, Dockview layout, and shared waveform panel with a public RC reference adapter. Assets are addressed relative to the project path, including the module worker and WASM file.
+Open **https://circuitgit-dev.github.io/ChipDock/**. The static entry loads the existing RNL Viewer, Dockview layout, and shared waveform panel with a public RC reference adapter. Assets are addressed relative to the project path, including the module worker and WASM file.
 
 Drag tabs to rearrange panels. Use ↗ to float a panel and ↙ to return it. The Window menu restores closed panels or the default layout. In Plot, select a voltage probe and click `in`/`out`, or select a current probe and click `R0`. In the waveform panel use F to fit, Z to select a zoom region, A/B for cursors, M for measurements, and ? for shortcuts.
 
 Simulation controls update the RC analytical reference or export `TRAN.json` and `circuit.scs`. The reference is the closed-form first-order response over piecewise-linear input segments, sampled every 5 ps. It is not a Cadence execution, a PSF export, or evidence of a remote job.
 
-The AI panel's default **连接本机 Codex** button opens a local authorization window. Start the local helper once (macOS: double-click `Start CircuitGit.command` with Python 3.11+, Git and Codex installed), approve the connection, then select an engineering project. On first launch the starter creates a project-only Python environment and installs the exact SpiceOwl repository/commit in `contracts/spiceowl-integration.lock.json`; this step needs network access. Subsequent launches reuse a verified environment. Codex's official login page is offered if sign-in is required. No account requests run before confirmation. Server URL/code entry remains under Advanced; follow [connection setup](remote-node.md). The sample canvas remains separate from the AI's real project.
+The AI panel's default **连接本机 Codex** button opens a local authorization window. Start the local helper once (macOS: double-click `Start ChipDock.command` with Python 3.11+, Git and Codex installed), approve the connection, then select an engineering project. On first launch the starter creates a project-only Python environment and installs the exact SpiceOwl repository/commit in `contracts/spiceowl-integration.lock.json`; this step needs network access. Subsequent launches reuse a verified environment. Codex's official login page is offered if sign-in is required. No account requests run before confirmation. Server URL/code entry remains under Advanced; follow [connection setup](remote-node.md). The sample canvas remains separate from the AI's real project.
 
 ## Local application
 

@@ -1,5 +1,5 @@
 {
-  "name": "circuitgit",
+  "name": "chipdock",
   "private": true,
   "type": "module",
   "version": "0.1.0",
@@ -32,10 +32,10 @@
   "devDependencies": {
     "playwright": "1.62.1"
   },
-  "description": "AI-native circuit design, versioned on GitHub.",
+  "description": "ChipDock — The Git-native, AI-ready IC schematic, waveform, and simulation workbench.",
   "repository": {
     "type": "git",
-    "url": "https://github.com/CircuitGit-dev/CircuitGit.git"
+    "url": "https://github.com/CircuitGit-dev/ChipDock.git"
   },
   "license": "MIT"
 }

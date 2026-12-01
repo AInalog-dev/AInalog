@@ -21,7 +21,7 @@ env:
 
 jobs:
   package-portable-bundle:
-    name: Build Portable CircuitGit Bundle
+    name: Build Portable ChipDock Bundle
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -57,13 +57,13 @@ jobs:
           safe_label = ''.join(c if c.isalnum() or c in '._-' else '-' for c in label)
           out_dir = root / 'release-artifacts'
           out_dir.mkdir(exist_ok=True)
-          archive_name = f'CircuitGit-portable-{safe_label}.zip'
+          archive_name = f'ChipDock-portable-{safe_label}.zip'
           archive_path = out_dir / archive_name
-          prefix = f'CircuitGit-{safe_label}'
+          prefix = f'ChipDock-{safe_label}'
 
           explicit_files = [
-              'Start CircuitGit.bat',
-              'Start CircuitGit.command',
+              'Start ChipDock.bat',
+              'Start ChipDock.command',
               'README.md',
               'README.zh-CN.md',
               'LICENSE',
@@ -98,7 +98,7 @@ jobs:
                   p = root / item
                   if p.is_file() and not p.is_symlink():
                       info = zipfile.ZipInfo.from_file(p, f'{prefix}/{item}')
-                      if item == 'Start CircuitGit.command':
+                      if item == 'Start ChipDock.command':
                           info.external_attr = 0o100755 << 16
                       info.compress_type = zipfile.ZIP_DEFLATED
                       zf.writestr(info, p.read_bytes())
@@ -124,7 +124,7 @@ jobs:
       - name: Upload portable archive artifact
         uses: actions/upload-artifact@v4
         with:
-          name: circuitgit-portable-bundle
+          name: chipdock-portable-bundle
           path: release-artifacts/*.zip
           retention-days: 30
 
@@ -135,4 +135,4 @@ jobs:
         run: |
           gh release create "${GITHUB_REF_NAME}" release-artifacts/*.zip \
             --generate-notes \
-            --title "CircuitGit ${GITHUB_REF_NAME}"
+            --title "ChipDock ${GITHUB_REF_NAME}"

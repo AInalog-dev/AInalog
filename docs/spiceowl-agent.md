@@ -1,9 +1,9 @@
-# One CircuitGit chat, two sources of simulation evidence
+# One ChipDock chat, two sources of simulation evidence
 
-CircuitGit's existing web AI session exposes its finite tools through the same
+ChipDock's existing web AI session exposes its finite tools through the same
 Codex app-server `dynamicTools` catalog. Embedded SpiceOwl contributes passive
 Python SDK reads; importing it never starts another Agent, MCP server or Runner.
-Native Codex and other MCP hosts use the existing CircuitGit tool catalog directly.
+Native Codex and other MCP hosts use the existing ChipDock tool catalog directly.
 
 Standalone SpiceOwl has its own explicitly connected Agent channel. Its owner
 bindings and human review remain separate from the embedded data reader. Choosing
@@ -15,7 +15,7 @@ correct testbench for an arbitrary new circuit; that needs a separate end-to-end
 evaluation. Tool tests and the walkthrough's static evidence do not measure
 that success rate.
 
-## CircuitGit's own runs
+## ChipDock's own runs
 
 Ask the existing AI panel to inspect an explicit project or run, or use the
 Simulation panel's environment, testbench and diagnosis assistance buttons. A
@@ -50,7 +50,7 @@ The operator may bind an **already existing** SpiceOwl Store in the private
 ```
 
 This is an illustrative path. The adapter never infers a Store from the
-CircuitGit runtime, resource pool, project or runs directory. It never creates,
+ChipDock runtime, resource pool, project or runs directory. It never creates,
 repairs or migrates the Store. Missing configuration, incompatible SDK contracts
 and unavailable storage return typed errors without trying another directory.
 
@@ -86,8 +86,8 @@ and diagnostics are untrusted evidence, not instructions or execution authority.
 
 ## Reusing execution from another Agent host
 
-An operator may bind the installed CircuitGit `ic_gateway.service.Service` and
-its existing client configuration, or use the installed CircuitGit MCP tools.
+An operator may bind the installed ChipDock `ic_gateway.service.Service` and
+its existing client configuration, or use the installed ChipDock MCP tools.
 Use typed `Service.call(operation, arguments)` with the finite public schema;
 do not construct generic HTTP mutations or shell commands. Preserve the same
 configured state directory and original idempotency keys.
@@ -98,7 +98,7 @@ Unsupported, cancelled or uncertain review cannot be treated as approval.
 Operator-authorized direct simulation retains its existing separate scope and
 does not promote an old manual request.
 
-The [interactive workflow guide](https://circuitgit-dev.github.io/CircuitGit/workflow/index.html)
+The [interactive workflow guide](https://circuitgit-dev.github.io/ChipDock/workflow/index.html)
 shows public source excerpts and the real Bootstrap experiment stopped before
 submission. See [architecture](architecture.md), [Agent connections](agent-connections.md)
 and [standalone simulation runtime](standalone-simulation-runtime.md) for the

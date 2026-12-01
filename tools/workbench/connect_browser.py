@@ -25,7 +25,7 @@ from browser_ssh_setup import LocalSshSetup
 from browser_library import LocalLibrary
 from library_workflow import LibraryWorkflow
 
-PUBLIC_URL = 'https://circuitgit-dev.github.io/CircuitGit/'
+PUBLIC_URL = 'https://circuitgit-dev.github.io/ChipDock/'
 
 
 def library_configuration(root, state):
@@ -268,7 +268,7 @@ def main():
             if args.state_dir == (ROOT / '.local/browser-helper') and not args.from_uri:
                 from connector_install import ensure_protocol_registered
                 ensure_protocol_registered(ROOT)
-            print('CircuitGit 本机连接器已启动（已注册 circuitgit:// 网页一键唤醒）。请保持运行，后续可直接在网页端点击连接。', flush=True)
+            print('ChipDock 本机连接器已启动（已注册网页一键唤醒）。请保持运行，后续可直接在网页端点击连接。', flush=True)
             print('不会自动登录、发送模型消息或运行仿真。关闭此窗口可停止连接器。', flush=True)
             if not args.no_browser:webbrowser.open(PUBLIC_URL)
             def stop(signum, frame):raise KeyboardInterrupt

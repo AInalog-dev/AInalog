@@ -545,7 +545,7 @@ class _ClaudeSession:
             if allowed:
                 payload = {'behavior': 'allow', 'updatedInput': tool_input}
             else:
-                payload = {'behavior': 'deny', 'message': 'User denied this tool execution in CircuitGit.'}
+                payload = {'behavior': 'deny', 'message': 'User denied this tool execution in ChipDock.'}
             try:
                 self._write_claude({
                     'type': 'control_response',
@@ -641,7 +641,7 @@ class ClaudeAcpServer:
                 return
             self.send_result(rid, {
                 'protocolVersion': ACP_PROTOCOL_VERSION,
-                'agentInfo': {'name': 'Claude Code (CircuitGit ACP)', 'version': WRAPPER_VERSION},
+                'agentInfo': {'name': 'Claude Code (ChipDock ACP)', 'version': WRAPPER_VERSION},
                 'agentCapabilities': {'mcpCapabilities': {'stdio': True, 'http': True}},
                 'authMethods': [
                     {

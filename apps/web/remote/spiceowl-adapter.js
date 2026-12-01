@@ -17,7 +17,7 @@ export function createSpiceOwlAdapter({ gateway = null, onboarding = null, win =
       return gateway.request('/spiceowl/embed/' + subpath, { method, body, timeout });
     }
     if (!onboarding || typeof onboarding.requestSpiceOwl !== 'function') {
-      throw Error('请先连接 CircuitGit 本机连接器。');
+      throw Error('请先连接 ChipDock 本机连接器。');
     }
     return onboarding.requestSpiceOwl(subpath, { method, body, timeout });
   }

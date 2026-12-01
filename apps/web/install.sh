@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
-# CircuitGit local connector one-line installer for macOS & Linux.
+# ChipDock local connector one-line installer for macOS & Linux.
 # Usage:
-#   curl -fsSL https://circuitgit-dev.github.io/CircuitGit/install.sh | bash
+#   curl -fsSL https://circuitgit-dev.github.io/ChipDock/install.sh | bash
 # Optional env vars:
-#   CIRCUITGIT_DIR=~/CircuitGit     Install directory (interactive prompt if unset on TTY)
-#   CIRCUITGIT_AUTOSTART=1          Also enable silent login autostart
+#   CHIPDOCK_DIR=~/ChipDock         Install directory (interactive prompt if unset on TTY)
+#   CHIPDOCK_AUTOSTART=1            Also enable silent login autostart
 set -euo pipefail
 
-REPO_URL="https://github.com/CircuitGit-dev/CircuitGit.git"
-DEFAULT_DIR="${HOME}/CircuitGit"
+REPO_URL="https://github.com/CircuitGit-dev/ChipDock.git"
+DEFAULT_DIR="${HOME}/ChipDock"
 
 printf '\n==========================================\n'
-printf '  CircuitGit 本机连接器 · 一键安装 (macOS / Linux)\n'
+printf '  ChipDock 本机连接器 · 一键安装 (macOS / Linux)\n'
 printf '==========================================\n\n'
 
 # 1. Choose install directory
-INSTALL_DIR="${CIRCUITGIT_DIR:-}"
+INSTALL_DIR="${CHIPDOCK_DIR:-${CIRCUITGIT_DIR:-}}"
 if [ -z "$INSTALL_DIR" ]; then
   if [ -r /dev/tty ]; then
     printf '安装目录 [默认 %s，直接回车确认，或输入自定义路径]: ' "$DEFAULT_DIR" >/dev/tty
@@ -34,7 +34,7 @@ printf '[1/4] 安装目录：%s\n' "$INSTALL_DIR"
 
 # 2. Check Git & Python 3.11+
 if ! command -v git >/dev/null 2>&1; then
-  printf '\n[CircuitGit] 未检测到 Git。\n' >&2
+  printf '\n[ChipDock] 未检测到 Git。\n' >&2
   if [ "$(uname -s)" = "Darwin" ]; then
     printf '  请先运行：xcode-select --install\n' >&2
   else
@@ -58,7 +58,7 @@ for candidate in \
 done
 
 if [ -z "$PY_BIN" ]; then
-  printf '\n[CircuitGit] 需要 Python 3.11+。\n' >&2
+  printf '\n[ChipDock] 需要 Python 3.11+。\n' >&2
   if [ "$(uname -s)" = "Darwin" ]; then
     printf '  推荐安装：brew install python@3.12\n' >&2
     printf '  或前往：https://www.python.org/downloads/macos/\n' >&2
@@ -78,11 +78,11 @@ if [ -d "$INSTALL_DIR/.git" ]; then
     printf '  (检测到本地改动，已保留现有目录内容)\n'
   fi
 elif [ -e "$INSTALL_DIR" ] && [ -n "$(ls -A "$INSTALL_DIR" 2>/dev/null || true)" ]; then
-  printf '\n[CircuitGit] 目标目录非空且不是 CircuitGit 仓库：%s\n' "$INSTALL_DIR" >&2
+  printf '\n[ChipDock] 目标目录非空且不是 ChipDock 仓库：%s\n' "$INSTALL_DIR" >&2
   printf '  请重新运行并选择一个空目录或新的文件夹名称。\n' >&2
   exit 1
 else
-  printf '[3/4] 正在下载 CircuitGit 到 %s …\n' "$INSTALL_DIR"
+  printf '[3/4] 正在下载 ChipDock 到 %s …\n' "$INSTALL_DIR"
   mkdir -p "$(dirname "$INSTALL_DIR")"
   git clone --depth 1 --branch main "$REPO_URL" "$INSTALL_DIR"
 fi
@@ -96,7 +96,7 @@ printf '[4/4] 初始化项目专用 Python 与 SpiceOwl 环境（首次约 1–2
 "$PY_BIN" -E -s -B "$INSTALL_DIR/tools/workbench/bootstrap_python.py" --setup-only >/dev/null
 
 AUTOSTART_FLAG=""
-if [ "${CIRCUITGIT_AUTOSTART:-0}" = "1" ]; then
+if [ "${CHIPDOCK_AUTOSTART:-${CIRCUITGIT_AUTOSTART:-0}}" = "1" ]; then
   AUTOSTART_FLAG="--autostart"
 fi
 if [ -n "$AUTOSTART_FLAG" ]; then
@@ -119,12 +119,12 @@ done
 
 printf '\n==========================================\n'
 if [ "$READY" = "1" ]; then
-  printf '  ✓ 安装完成！CircuitGit 本机连接器已在后台运行。\n'
+  printf '  ✓ 安装完成！ChipDock 本机连接器已在后台运行。\n'
 else
   printf '  ✓ 安装完成！连接器正在后台启动。\n'
 fi
 printf '  安装路径：%s\n' "$INSTALL_DIR"
-printf '  已注册 circuitgit:// 协议，以后可直接在网页点击连接。\n'
-printf '  请切回浏览器：https://circuitgit-dev.github.io/CircuitGit/\n'
+printf '  已注册本地唤醒协议，以后可直接在网页点击连接。\n'
+printf '  请切回浏览器：https://circuitgit-dev.github.io/ChipDock/\n'
 printf '  点击弹窗中的「我已启动，重新连接」或「立即授权并连接」即可开始使用！\n'
 printf '==========================================\n\n'

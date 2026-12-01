@@ -299,7 +299,7 @@ def setup_lock(directory):
         try:
             lock_file(lock, nonblocking=True)
         except BlockingIOError:
-            raise BootstrapError('另一个 CircuitGit 启动器正在初始化 Python，请等待该窗口完成。') from None
+            raise BootstrapError('另一个 ChipDock 启动器正在初始化 Python，请等待该窗口完成。') from None
         try:
             yield
         finally:
@@ -309,7 +309,7 @@ def setup_lock(directory):
 def ensure_python(root=ROOT, *, run=None, candidates=None, progress=None, extras=('adctools',)):
     root = Path(root).resolve()
     run = run or subprocess.run
-    progress = progress or (lambda message: print('[CircuitGit] ' + message,
+    progress = progress or (lambda message: print('[ChipDock] ' + message,
                                                 file=sys.stderr, flush=True))
     pin = read_pin(root)
     if not isinstance(extras, (tuple, list)) or not extras or any(value not in ('adctools','mcp') for value in extras) or 'adctools' not in extras:
@@ -413,7 +413,7 @@ def run_entrypoint(entry, application_main, *, argv=None, root=ROOT):
     try:
         python = ensure_python(root)
     except (BootstrapError, OSError) as error:
-        print('[CircuitGit] ' + str(error), file=sys.stderr, flush=True)
+        print('[ChipDock] ' + str(error), file=sys.stderr, flush=True)
         return 1
     if (Path(sys.prefix).resolve() == python.parent.parent.resolve()
             and sys.flags.ignore_environment and sys.flags.no_user_site
@@ -439,7 +439,7 @@ def main(argv=None, *, root=ROOT):
     try:
         python = ensure_python(root)
     except (BootstrapError, OSError) as error:
-        print('[CircuitGit] ' + str(error), file=sys.stderr, flush=True)
+        print('[ChipDock] ' + str(error), file=sys.stderr, flush=True)
         return 1
     if options.setup_only:
         print(json.dumps({'status': 'ready', 'python': str(python),

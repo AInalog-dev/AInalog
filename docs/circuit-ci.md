@@ -96,7 +96,7 @@ identities and all source/TB/script/criteria digests. Its report labels these as
 `reviewed-bundle-source-check` with `analysis_status:not_run`; it never runs a
 candidate Python file or turns source-check success into electrical validation.
 
-CircuitGit records circuit versions as Git commits. Saving an authorized cell CI selection writes `lib/<library>/<cell>/ci.json`; committing and opening/updating a PR attaches the checks to that exact source commit. A local save alone does not run GitHub Actions or establish a new successful simulation.
+ChipDock records circuit versions as Git commits. Saving an authorized cell CI selection writes `lib/<library>/<cell>/ci.json`; committing and opening/updating a PR attaches the checks to that exact source commit. A local save alone does not run GitHub Actions or establish a new successful simulation.
 
 ## Select checks
 

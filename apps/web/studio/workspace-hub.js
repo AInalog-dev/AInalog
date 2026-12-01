@@ -1,14 +1,14 @@
 import {probeLocalConnector,wakeLocalConnector} from '../remote/pair.js';
 
-const REPO_URL = 'https://github.com/CircuitGit-dev/CircuitGit';
+const REPO_URL = 'https://github.com/CircuitGit-dev/ChipDock';
 const RELEASES_URL = REPO_URL + '/archive/refs/heads/main.zip';
 const SETUP_DOC_URL = REPO_URL + '/blob/main/docs/remote-node.md';
-const PAGES_BASE = 'https://circuitgit-dev.github.io/CircuitGit';
+const PAGES_BASE = 'https://circuitgit-dev.github.io/ChipDock';
 
 const UNSAFE_PATH_CHARS = /[\r\n\0`$|;&<>'"]/;
 
 export function sanitizeInstallDir(value, isWindows = false) {
-  const fallback = isWindows ? '%USERPROFILE%\\CircuitGit' : '~/CircuitGit';
+  const fallback = isWindows ? '%USERPROFILE%\\ChipDock' : '~/ChipDock';
   if (typeof value !== 'string') return fallback;
   const trimmed = value.trim();
   if (!trimmed || trimmed.length > 260 || UNSAFE_PATH_CHARS.test(trimmed)) return fallback;
@@ -17,18 +17,18 @@ export function sanitizeInstallDir(value, isWindows = false) {
 
 export function buildInstallCommand({ isWindows = false, dir = '', autostart = true } = {}) {
   const cleanDir = sanitizeInstallDir(dir, isWindows);
-  const defaultDir = isWindows ? '%USERPROFILE%\\CircuitGit' : '~/CircuitGit';
+  const defaultDir = isWindows ? '%USERPROFILE%\\ChipDock' : '~/ChipDock';
   const customDir = cleanDir !== defaultDir;
   if (isWindows) {
     const parts = [];
-    if (customDir) parts.push(`$env:CIRCUITGIT_DIR='${cleanDir}'`);
-    if (autostart) parts.push(`$env:CIRCUITGIT_AUTOSTART='1'`);
+    if (customDir) parts.push(`$env:CHIPDOCK_DIR='${cleanDir}'`);
+    if (autostart) parts.push(`$env:CHIPDOCK_AUTOSTART='1'`);
     parts.push(`irm ${PAGES_BASE}/install.ps1 | iex`);
     return parts.join('; ');
   }
   const envs = [];
-  if (customDir) envs.push(`CIRCUITGIT_DIR="${cleanDir}"`);
-  if (autostart) envs.push('CIRCUITGIT_AUTOSTART=1');
+  if (customDir) envs.push(`CHIPDOCK_DIR="${cleanDir}"`);
+  if (autostart) envs.push('CHIPDOCK_AUTOSTART=1');
   const envPrefix = envs.length ? envs.join(' ') + ' ' : '';
   return `curl -fsSL ${PAGES_BASE}/install.sh | ${envPrefix}bash`;
 }
@@ -48,7 +48,7 @@ export function mountWorkspaceHub({
   if (!toolbar) return { update() {}, open() {}, requireConnector() {}, destroy() {} };
   const doc = toolbar.ownerDocument, win = doc.defaultView || window;
   const isWindows = /win/i.test(String(win.navigator?.userAgentData?.platform || win.navigator?.platform || win.navigator?.userAgent || ''));
-  const launcherName = isWindows ? 'Start CircuitGit.bat' : 'Start CircuitGit.command';
+  const launcherName = isWindows ? 'Start ChipDock.bat' : 'Start ChipDock.command';
   const el = (tag, cls, text) => {
     const node = doc.createElement(tag);
     if (cls) node.className = cls;
@@ -58,7 +58,7 @@ export function mountWorkspaceHub({
   let destroyed = false, dialog = null;
   let connectorState = 'unknown'; // 'unknown' | 'ready' | 'waking' | 'missing'
   let requiredFeature = '';
-  let installDir = isWindows ? '%USERPROFILE%\\CircuitGit' : '~/CircuitGit';
+  let installDir = isWindows ? '%USERPROFILE%\\ChipDock' : '~/ChipDock';
   let installAutostart = true;
   let copiedTimer = null;
 
@@ -172,7 +172,7 @@ export function mountWorkspaceHub({
         const dirInput = el('input');
         dirInput.type = 'text';
         dirInput.value = installDir;
-        dirInput.placeholder = isWindows ? '%USERPROFILE%\\CircuitGit' : '~/CircuitGit';
+        dirInput.placeholder = isWindows ? '%USERPROFILE%\\ChipDock' : '~/ChipDock';
         dirInput.setAttribute('aria-label', '本机连接器安装路径');
         dirRow.append(dirInput);
 

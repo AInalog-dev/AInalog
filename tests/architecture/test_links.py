@@ -42,7 +42,7 @@ class LinkTests(unittest.TestCase):
     def test_current_clone_examples_flag_migrated_first_party_but_keep_unrelated_sources(self):
         self.write('README.md','```sh\ngit clone https://github.com/analog-topology-synth/CircuitGit.git\n```\n[original](https://github.com/analog-topology-synth/IC_on_Github)\n[upstream](https://github.com/rich-netlist/rnl)\n')
         result=self.audit();outdated=[row for row in result['findings'] if row['code']=='outdated_first_party_url']
-        self.assertEqual(len(outdated),1);self.assertEqual(outdated[0]['line'],2);self.assertEqual(outdated[0]['suggested'],'https://github.com/CircuitGit-dev/CircuitGit.git')
+        self.assertEqual(len(outdated),1);self.assertEqual(outdated[0]['line'],2);self.assertEqual(outdated[0]['suggested'],'https://github.com/CircuitGit-dev/ChipDock.git')
     def test_historical_evidence_is_reported_without_rewriting_and_vendor_is_excluded(self):
         original='[archive](missing.md)\nhttps://github.com/analog-topology-synth/CircuitGit\n'
         path=self.write('validation/old/README.md',original);self.write('apps/web/vendor/example/README.md','[source](upstream-only.md)')

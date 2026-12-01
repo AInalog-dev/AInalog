@@ -48,7 +48,7 @@ _DESKTOP_APPS: dict[str, tuple[str, str]] = {
 }
 
 MCP_STARTER_PROMPT = (
-    '请调用 circuitgit_open_ui 工具打开 CircuitGit 工作台界面，在回复中给出返回的可点击链接'
+    '请调用 circuitgit_open_ui 工具打开 ChipDock 工作台界面，在回复中给出返回的可点击链接'
     '（在 DeepSeek Harness / Cursor 等桌面客户端中点击或预览即可直接在内置浏览器侧边栏打开），'
     '并调用 ic_projects 读取当前电路项目与分支状态。'
 )
@@ -83,7 +83,7 @@ def ensure_mcp_token(runtime_root: str | Path) -> tuple[str, Path]:
 def build_ui_url(base_url: str, *, project_id: str | None = None) -> str:
     clean_base = str(base_url or 'http://127.0.0.1:8766').rstrip('/')
     if not clean_base.startswith(('http://', 'https://')):
-        raise ValueError('CircuitGit UI base URL must start with http:// or https://')
+        raise ValueError('ChipDock UI base URL must start with http:// or https://')
     if project_id:
         clean_pid = str(project_id).strip()
         if not re.fullmatch(r'[A-Za-z0-9:._/-]{1,180}', clean_pid):
@@ -147,7 +147,7 @@ def open_circuitgit_ui(
             opened = bool(opener(url))
         except Exception as exc:
             open_error = str(exc)
-    markdown_link = f'[🌐 在内置浏览器 / 浏览器中打开 CircuitGit 工作台]({url})'
+    markdown_link = f'[🌐 在内置浏览器 / 浏览器中打开 ChipDock 工作台]({url})'
     return {
         'ok': True,
         'url': url,
@@ -156,12 +156,12 @@ def open_circuitgit_ui(
         'browser_error': open_error,
         'markdown_link': markdown_link,
         'host_preview_instruction': (
-            f'CircuitGit Web UI is live at {url}. '
+            f'ChipDock Web UI is live at {url}. '
             '1) If this Agent client has a built-in Browser / Preview tool (e.g. Cursor, VS Code, T3 Code, Antigravity), '
             'call that tool to open this URL directly inside the built-in preview pane. '
             f'2) ALWAYS include the clickable Markdown link `{markdown_link}` prominently in your reply — '
             'in desktop clients such as DeepSeek Harness (which opens chat HTTP links in its right-sidebar built-in Browser by default), '
-            'clicking that link opens CircuitGit side-by-side inside the app immediately.'
+            'clicking that link opens ChipDock side-by-side inside the app immediately.'
         ),
     }
 
@@ -172,7 +172,7 @@ def mcp_tool_definitions() -> list[dict]:
         {
             'name': 'circuitgit_open_ui',
             'description': (
-                'Return the exact local CircuitGit Web UI URL and clickable Markdown link (optionally focused on a project_id), '
+                'Return the exact local ChipDock Web UI URL and clickable Markdown link (optionally focused on a project_id), '
                 'and launch it in the OS browser when open_browser is true (default). Always display the returned markdown_link '
                 'in your reply (desktop hosts like DeepSeek Harness open chat HTTP links directly in their right-sidebar built-in browser), '
                 'and open it inside the built-in preview pane if your host supports one.'
@@ -188,7 +188,7 @@ def mcp_tool_definitions() -> list[dict]:
         },
         {
             'name': 'ic_projects',
-            'description': 'List registered CircuitGit projects, configurations, runtime branch, and current source commits.',
+            'description': 'List registered ChipDock projects, configurations, runtime branch, and current source commits.',
             'inputSchema': {'type': 'object', 'properties': {}, 'additionalProperties': False},
         },
         {
@@ -233,7 +233,7 @@ def mcp_tool_definitions() -> list[dict]:
         },
         {
             'name': 'ic_jobs',
-            'description': 'List persisted CircuitGit simulation jobs and their current states.',
+            'description': 'List persisted ChipDock simulation jobs and their current states.',
             'inputSchema': {'type': 'object', 'properties': {}, 'additionalProperties': False},
         },
         {
@@ -248,12 +248,12 @@ def mcp_tool_definitions() -> list[dict]:
         },
         {
             'name': 'ic_library_catalog',
-            'description': 'Read CircuitGit circuit libraries, cells, and branch metadata (read-only).',
+            'description': 'Read ChipDock circuit libraries, cells, and branch metadata (read-only).',
             'inputSchema': {'type': 'object', 'properties': {}, 'additionalProperties': False},
         },
         {
             'name': 'ic_library_read',
-            'description': 'Run one read-only CircuitGit library query operation (catalog, inspect, read_file, branches, history, diff).',
+            'description': 'Run one read-only ChipDock library query operation (catalog, inspect, read_file, branches, history, diff).',
             'inputSchema': {
                 'type': 'object',
                 'properties': {
@@ -272,7 +272,7 @@ def mcp_tool_definitions() -> list[dict]:
         {
             'name': 'ic_spiceowl_direct_read',
             'description': (
-                'Read live local state from the embedded SpiceOwl simulation engine through CircuitGit '
+                'Read live local state from the embedded SpiceOwl simulation engine through ChipDock '
                 '(hosts, runs, run_detail, batch_list, batch_detail, watch_script, watch_events, scope_reports, '
                 'waveform_index, waveform_measure, skills). Read-only; never starts a second Agent or implicit SSH.'
             ),
@@ -819,7 +819,7 @@ def _preview_hint_for_backend(backend_id: str, ui_url: str) -> str:
     if bid == 'dsh':
         return (
             f'DeepSeek Harness 桌面端内置右侧浏览器（按 Cmd+T 输入 {ui_url}/，'
-            '或在对话中直接点击 Agent 返回的链接即可在应用右侧内置打开 CircuitGit）；'
+            '或在对话中直接点击 Agent 返回的链接即可在应用右侧内置打开 ChipDock）；'
             '同时 circuitgit_open_ui 也会立即唤起系统默认浏览器。'
         )
     if bid in ('cursor', 'gemini'):
@@ -827,7 +827,7 @@ def _preview_hint_for_backend(backend_id: str, ui_url: str) -> str:
             '支持内置浏览器/预览面板；勾选后发送开场指令，Agent 调用 circuitgit_open_ui '
             '将返回内嵌预览指引与可点击链接，并自动唤起系统浏览器。'
         )
-    return '该客户端为终端 CLI；调用 circuitgit_open_ui 将一键唤起系统默认浏览器并打开当前 CircuitGit 工作台。'
+    return '该客户端为终端 CLI；调用 circuitgit_open_ui 将一键唤起系统默认浏览器并打开当前 ChipDock 工作台。'
 
 
 def build_mcp_setup_payload(

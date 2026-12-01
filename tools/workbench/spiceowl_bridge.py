@@ -178,7 +178,7 @@ class ManagedSpiceOwl:
             if not self.available:
                 raise SpiceOwlBridgeError(
                     'spiceowl_unavailable',
-                    '当前 Python 环境未安装 SpiceOwl。请使用 CircuitGit 启动器或已安装 SpiceOwl 的 Python 3.11+ 环境。',
+                    '当前 Python 环境未安装 SpiceOwl。请使用 ChipDock 启动器或已安装 SpiceOwl 的 Python 3.11+ 环境。',
                     503,
                 )
             from spiceowl import __version__ as spiceowl_version
@@ -197,7 +197,7 @@ class ManagedSpiceOwl:
                 if exc.code == 'controller_busy' and self.fallback_data_dir != chosen_dir:
                     chosen_dir = self.fallback_data_dir
                     shared_store = False
-                    note = '检测到独立 SpiceOwl 正在占用 ~/.spiceowl，CircuitGit 已自动切换到隔离数据目录。'
+                    note = '检测到独立 SpiceOwl 正在占用 ~/.spiceowl，ChipDock 已自动切换到隔离数据目录。'
                     chosen_dir.mkdir(parents=True, exist_ok=True)
                     controller = Controller(chosen_dir, agent_mode='embedded_in_circuitgit')
                 else:

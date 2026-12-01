@@ -16,11 +16,11 @@ from remote_node import Node
 
 class OrganizationMigrationTests(unittest.TestCase):
     def test_public_repository_and_pages_metadata_agree(self):
-        self.assertEqual(PUBLIC_URL,'https://circuitgit-dev.github.io/CircuitGit/')
+        self.assertEqual(PUBLIC_URL,'https://circuitgit-dev.github.io/ChipDock/')
         self.assertEqual(json.loads((ROOT/'package.json').read_text())['repository']['url'],
-                         'https://github.com/CircuitGit-dev/CircuitGit.git')
+                         'https://github.com/CircuitGit-dev/ChipDock.git')
         for name,key in [('config/workbench.example.json','github_repo'),('apps/web/assets/provenance.json','repository')]:
-            self.assertEqual(json.loads((ROOT/name).read_text())[key],'CircuitGit-dev/CircuitGit')
+            self.assertEqual(json.loads((ROOT/name).read_text())[key],'CircuitGit-dev/ChipDock')
         self.assertEqual(json.loads((ROOT/'contracts/spiceowl-integration.lock.json').read_text())['spiceowl']['repository'],
                          'https://github.com/spiceowl-dev/spiceowl.git')
         for name in ('connect_browser.py','onboarding_server.py'):
@@ -36,13 +36,13 @@ class OrganizationMigrationTests(unittest.TestCase):
             for prefix in ('https://github.com/','git@github.com:','ssh://git@github.com/'):
                 for suffix in ('','.git'):
                     with self.subTest(prefix=prefix,suffix=suffix):
-                        git('config','remote.origin.url',prefix+'CircuitGit-dev/CircuitGit'+suffix)
+                        git('config','remote.origin.url',prefix+'CircuitGit-dev/ChipDock'+suffix)
                         config=library_configuration(root,root/'.local/helper')
-                        self.assertEqual(config['library_repository'],'CircuitGit-dev/CircuitGit')
-                        workflow=LibraryWorkflow(root,'CircuitGit-dev/CircuitGit')
-                        self.assertEqual(workflow.repository,'CircuitGit-dev/CircuitGit')
-            git('config','remote.origin.url','https://github.com/unrelated/CircuitGit.git')
-            with self.assertRaises(WorkflowError):LibraryWorkflow(root,'CircuitGit-dev/CircuitGit')
+                        self.assertEqual(config['library_repository'],'CircuitGit-dev/ChipDock')
+                        workflow=LibraryWorkflow(root,'CircuitGit-dev/ChipDock')
+                        self.assertEqual(workflow.repository,'CircuitGit-dev/ChipDock')
+            git('config','remote.origin.url','https://github.com/unrelated/ChipDock.git')
+            with self.assertRaises(WorkflowError):LibraryWorkflow(root,'CircuitGit-dev/ChipDock')
 
 
 if __name__=='__main__':unittest.main()

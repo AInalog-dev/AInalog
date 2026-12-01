@@ -73,7 +73,7 @@ def setup(root=ROOT, *, python=None, run=None, ensure=None, progress=None):
     root = Path(root).resolve()
     run = run or subprocess.run
     ensure = ensure or bootstrap.ensure_python
-    progress = progress or (lambda text: print('[CircuitGit setup] ' + text, file=sys.stderr, flush=True))
+    progress = progress or (lambda text: print('[ChipDock setup] ' + text, file=sys.stderr, flush=True))
     pin = bootstrap.read_pin(root)
     # The bootstrap's lock protects installation. Keep builds/health in a second
     # project-local lock so two setup commands cannot replace generated output.
@@ -115,10 +115,10 @@ def main(argv=None, *, root=ROOT):
         else:
             report = setup(root, python=options.python)
     except (bootstrap.BootstrapError, OSError, ValueError) as error:
-        print('[CircuitGit setup] ' + str(error), file=sys.stderr)
+        print('[ChipDock setup] ' + str(error), file=sys.stderr)
         return 1
     except KeyboardInterrupt:
-        print('[CircuitGit setup] 已中断；已有项目环境和回执保留，可重新执行此命令。', file=sys.stderr)
+        print('[ChipDock setup] 已中断；已有项目环境和回执保留，可重新执行此命令。', file=sys.stderr)
         return 130
     print(json.dumps(report, indent=2, ensure_ascii=False))
     return 0

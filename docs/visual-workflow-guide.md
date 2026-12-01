@@ -1,4 +1,4 @@
-# CircuitGit visual product guide (2026-11-24)
+# ChipDock visual product guide (2026-11-24)
 
 The guide at `apps/web/workflow/index.html` centers AI-native local circuit design
 and cell-scoped Git management. SpiceOwl owns a different story: Agent-assisted

@@ -662,7 +662,7 @@ export function createProjectImporter({
       const box=el('div','cg-import-connect-box');
       box.append(
         el('strong','','请先连接本机连接器以访问你的 SSH 服务器'),
-        el('p','','浏览器无法直接发起 SSH 连接。一键授权本机连接器后，CircuitGit 会读取你本机 ~/.ssh/config 中的主机列表，安全只读地浏览服务器目录并导入网表（绝不读取私钥或敏感配置）。'),
+        el('p','','浏览器无法直接发起 SSH 连接。一键授权本机连接器后，ChipDock 会读取你本机 ~/.ssh/config 中的主机列表，安全只读地浏览服务器目录并导入网表（绝不读取私钥或敏感配置）。'),
       );
       const actions=el('div','cg-welcome-actions');
       if(typeof onConnect==='function'){

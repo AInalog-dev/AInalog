@@ -268,7 +268,7 @@ export function mountSpiceOwlPanel(container, {
     closeBtn.dataset.action = 'collapse';
     closeBtn.onclick = () => collapse();
     const title = el('strong', '', '🦉 SpiceOwl');
-    const agentBadge = el('span', 'cg-so-pill is-ok', '统一 Agent: CircuitGit');
+    const agentBadge = el('span', 'cg-so-pill is-ok', '统一 Agent: ChipDock');
     left.append(closeBtn, title, agentBadge);
 
     const tabs = el('nav', 'cg-so-overlay-tabs');
@@ -413,7 +413,7 @@ export function mountSpiceOwlPanel(container, {
           scope: msg.scope || null,
           project: msg.project || null,
           testbench: msg.testbench || null,
-        })).catch(err => notify('转交 CircuitGit AI 失败：' + (err?.message || err), { kind: 'error' }));
+        })).catch(err => notify('转交 ChipDock AI 失败：' + (err?.message || err), { kind: 'error' }));
       } else {
         notify('当前窗口未启用 AI 面板。', { kind: 'warning' });
       }
@@ -528,7 +528,7 @@ export function mountSpiceOwlPanel(container, {
     hero.append(head);
 
     if (!state.connected) {
-      hero.append(el('p', 'cg-so-note', '连接一次 CircuitGit 本机连接器，即可在同一窗口直接展开完整的最新版 SpiceOwl：'));
+      hero.append(el('p', 'cg-so-note', '连接一次 ChipDock 本机连接器，即可在同一窗口直接展开完整的最新版 SpiceOwl：'));
       const list = el('ul', 'cg-so-features');
       for (const item of [
         '一键 SSH 连接、跳板机图形向导与实时服务器池 / FlexLM 许可监控',
@@ -614,7 +614,7 @@ export function mountSpiceOwlPanel(container, {
         const unread = s.watch?.unread_events || 0;
         watchInfo.append(
           el('strong', '', `🌙 夜间值守 · ${watchEnabled ? '已开启' : '未开启'}`),
-          el('span', '', unread > 0 ? `${unread} 条待处理异常事件 · 可交由 CircuitGit AI 诊断` : `night_watch.py (${s.watch?.rules_count || 0} 条规则)`),
+          el('span', '', unread > 0 ? `${unread} 条待处理异常事件 · 可交由 ChipDock AI 诊断` : `night_watch.py (${s.watch?.rules_count || 0} 条规则)`),
         );
         const watchActions = el('div', 'cg-so-toolbar');
         const toggleBtn = el('button', watchEnabled ? 'cg-so-primary' : '', state.togglingWatch ? '保存中…' : watchEnabled ? '关闭' : '开启');

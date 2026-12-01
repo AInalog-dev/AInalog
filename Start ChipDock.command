@@ -2,7 +2,7 @@
 cd -- "$(dirname -- "$0")" || exit 1
 
 echo '=========================================='
-echo '  CircuitGit (macOS 启动器)'
+echo '  ChipDock (macOS 启动器)'
 echo '=========================================='
 
 bootstrap_python=''
@@ -19,7 +19,7 @@ for candidate in .venv/bin/python \
 done
 
 if [ -z "$bootstrap_python" ]; then
-  echo '[CircuitGit] 需要 Python 3.11+（未找到符合版本的解释器）。'
+  echo '[ChipDock] 需要 Python 3.11+（未找到符合版本的解释器）。'
   echo '  推荐安装方式：brew install python@3.12'
   echo '  或从官网下载：https://www.python.org/downloads/macos/'
   read -r -p '按回车关闭。'
@@ -27,7 +27,7 @@ if [ -z "$bootstrap_python" ]; then
 fi
 
 if ! command -v git >/dev/null 2>&1; then
-  echo '[CircuitGit] 需要 Git 才能管理电路版本与安装依赖。'
+  echo '[ChipDock] 需要 Git 才能管理电路版本与安装依赖。'
   echo '  推荐安装方式：xcode-select --install  或  brew install git'
   read -r -p '按回车关闭。'
   exit 1
@@ -35,8 +35,8 @@ fi
 
 py_ver="$("$bootstrap_python" -c 'import sys; print(".".join(map(str, sys.version_info[:3])))' 2>/dev/null)"
 git_ver="$(git --version 2>/dev/null)"
-echo "[CircuitGit] Python ${py_ver:-3.11+} (${bootstrap_python}) · ${git_ver:-git}"
-echo '[CircuitGit] 正在启动本机工作台助手，启动后请保持此窗口运行…'
+echo "[ChipDock] Python ${py_ver:-3.11+} (${bootstrap_python}) · ${git_ver:-git}"
+echo '[ChipDock] 正在启动本机工作台助手，启动后请保持此窗口运行…'
 echo
 
 "$bootstrap_python" -E -s -B tools/workbench/bootstrap_python.py "$@"

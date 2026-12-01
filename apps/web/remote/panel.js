@@ -4,7 +4,7 @@ import {pairLocal,saveSessionGrant,loadSessionGrant,clearSessionGrant} from './p
 import {mount as mountAI} from '../studio/ai/index.js';
 import {ARCHIVED_LIBRARY_IDS,formatLibraryName} from '../library/model.js';
 
-const REPO='https://github.com/CircuitGit-dev/CircuitGit';
+const REPO='https://github.com/CircuitGit-dev/ChipDock';
 const DOCS=REPO+'/blob/main/docs/remote-node.md';
 
 /** Deduplicate runtime project entries already represented by a Git-backed library cell. */
@@ -85,8 +85,8 @@ export function mountRemoteNode(host) {
   const platformText=String(win.navigator?.userAgentData?.platform||win.navigator?.platform||win.navigator?.userAgent||'');
   const isWindows=/win/i.test(platformText);
   const oneLineInstall=isWindows
-    ? "$env:CIRCUITGIT_AUTOSTART='1'; irm https://circuitgit-dev.github.io/CircuitGit/install.ps1 | iex"
-    : "curl -fsSL https://circuitgit-dev.github.io/CircuitGit/install.sh | CIRCUITGIT_AUTOSTART=1 bash";
+    ? "$env:CHIPDOCK_AUTOSTART='1'; irm https://circuitgit-dev.github.io/ChipDock/install.ps1 | iex"
+    : "curl -fsSL https://circuitgit-dev.github.io/ChipDock/install.sh | CHIPDOCK_AUTOSTART=1 bash";
   const root=doc.createElement('section');root.className='cg-remote';root.setAttribute('aria-label','连接本机 AI / Codex');
   root.innerHTML=`<div class="cg-node-welcome">
     <strong>使用本机 AI 助手（Codex · ACP · MCP）</strong><p>在本机确认授权后，自动复用本机 Codex 登录，并可随时切换 Claude / Gemini / DeepSeek / Cursor / OpenCode / Kimi 或一键配置持久化 MCP，无需填写地址或访问码。</p>
@@ -231,7 +231,7 @@ export function mountRemoteNode(host) {
 
   async function finishConnect(candidate,info,generation,local=false,owned=true){
     client=candidate;ownsClient=owned;
-    if(info?.schema!=='circuitgit.remote-node.v1'||info.single_owner!==true||info.auth!=='bearer'||!info.capabilities?.chat)throw Error('未找到兼容的 CircuitGit 连接服务。');
+    if(info?.schema!=='circuitgit.remote-node.v1'||info.single_owner!==true||info.auth!=='bearer'||!info.capabilities?.chat)throw Error('未找到兼容的 ChipDock 连接服务。');
     nodeConnectionId=info.connection_id||null;
     const canConfigureAgents=Boolean(local&&typeof host.openAgentConnections==='function'&&(info.capabilities?.agent_settings||info.capabilities?.mcp_connector));
     if(agentConnButton)agentConnButton.hidden=!canConfigureAgents;
@@ -252,7 +252,7 @@ export function mountRemoteNode(host) {
     await refreshOnboardingChoice();if(generation!==epoch||destroyed)return;
     const preferred=canvasProject();
     if(onboardingChoice)projects.value=onboardingChoice.project.id;else if(seen.has(preferred))projects.value=preferred;else if(visibleProjects.length===1)projects.value=visibleProjects[0].id;
-    $('.cg-node-identity strong').textContent=local?'本机 AI / 仿真统一助手':info.name||'CircuitGit server';
+    $('.cg-node-identity strong').textContent=local?'本机 AI / 仿真统一助手':info.name||'ChipDock server';
     form.elements.accessCode.value='';welcome.hidden=true;connected.hidden=false;accountReady=true;emitConn();
     if(local&&info.capabilities.local_login){
       $('.cg-node-account').hidden=false;message('已授权，正在检查本机 AI 登录状态…');

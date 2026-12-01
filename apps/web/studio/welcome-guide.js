@@ -58,7 +58,7 @@ export function mountWelcomeGuide({
   const el=(tag,cls,text)=>{const n=doc.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
 
   let destroyed=false,step=1,dismissed=readWelcomeDismissed(storage),expandedDialog=null;
-  let showInstaller=false,installDir=isWindows?'%USERPROFILE%\\CircuitGit':'~/CircuitGit',installAutostart=true;
+  let showInstaller=false,installDir=isWindows?'%USERPROFILE%\\ChipDock':'~/ChipDock',installAutostart=true;
   let openingProjectId='',copiedTimer=null,lastConnected=false;
 
   // Top-bar trigger so any user can reopen the guided setup anytime.
@@ -124,7 +124,7 @@ export function mountWelcomeGuide({
     box.append(el('p','cg-welcome-installer-note','首次在这台电脑使用需运行一次安装命令（Codex AI、远端 SSH 仿真与本地 Git 共用同一个本机连接器）：'));
     const row=el('div','cg-welcome-installer-row');
     const input=el('input');
-    input.type='text';input.value=installDir;input.placeholder=isWindows?'%USERPROFILE%\\CircuitGit':'~/CircuitGit';
+    input.type='text';input.value=installDir;input.placeholder=isWindows?'%USERPROFILE%\\ChipDock':'~/ChipDock';
     input.setAttribute('aria-label','连接器安装路径');
     const autoLabel=el('label','cg-welcome-check');
     const auto=el('input');auto.type='checkbox';auto.checked=installAutostart;
@@ -313,10 +313,10 @@ export function mountWelcomeGuide({
     if(initialStep)step=initialStep;
     if(!expandedDialog){
       expandedDialog=el('dialog','cg-welcome-dialog');
-      expandedDialog.setAttribute('aria-label','CircuitGit 快速开始向导');
+      expandedDialog.setAttribute('aria-label','ChipDock 快速开始向导');
       expandedDialog.addEventListener('keydown',e=>e.stopPropagation());
       const head=el('header','cg-welcome-dialog-head');
-      head.append(el('strong','','欢迎使用 CircuitGit · 快速配置向导'));
+      head.append(el('strong','','欢迎使用 ChipDock · 快速配置向导'));
       const close=el('button','cg-welcome-btn','关闭');
       close.type='button';close.onclick=()=>expandedDialog.close();
       head.append(close);

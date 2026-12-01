@@ -1,6 +1,6 @@
 # Cross-Platform Compatibility & Testing Guide (macOS, Windows, Linux)
 
-CircuitGit runs natively on **macOS**, **Windows 10/11**, and **Linux** from a single shared codebase. Users interact through the browser UI without typing terminal commands, while contributors and operators share one automated test matrix across all three operating systems.
+ChipDock runs natively on **macOS**, **Windows 10/11**, and **Linux** from a single shared codebase. Users interact through the browser UI without typing terminal commands, while contributors and operators share one automated test matrix across all three operating systems.
 
 ---
 
@@ -10,11 +10,11 @@ You only need to double-click the launcher once per computer session; all subseq
 
 | OS | Double-Click Launcher | Prerequisites |
 |---|---|---|
-| **Windows 10/11** | **`Start CircuitGit.bat`** | Python **3.11+** (with *Add Python to PATH*), Git, optional `ngspice` / Codex |
-| **macOS** | **`Start CircuitGit.command`** | Python **3.11+**, Git, optional `ngspice` (`brew install ngspice`) / Codex |
+| **Windows 10/11** | **`Start ChipDock.bat`** | Python **3.11+** (with *Add Python to PATH*), Git, optional `ngspice` / Codex |
+| **macOS** | **`Start ChipDock.command`** | Python **3.11+**, Git, optional `ngspice` (`brew install ngspice`) / Codex |
 | **Linux** | `python3 -B tools/workbench/connect_browser.py` | Python **3.11+**, Git, optional `ngspice` (`apt install ngspice`) / Codex |
 
-The web panel automatically detects your operating system and prompts for the matching launcher (`Start CircuitGit.bat` on Windows, `Start CircuitGit.command` on macOS). Local open-source PDK paths accept both POSIX (`/path/to/pdk/sky130A`) and Windows (`C:\pdk\sky130A`) absolute paths.
+The web panel automatically detects your operating system and prompts for the matching launcher (`Start ChipDock.bat` on Windows, `Start ChipDock.command` on macOS). Local open-source PDK paths accept both POSIX (`/path/to/pdk/sky130A`) and Windows (`C:\pdk\sky130A`) absolute paths.
 
 ---
 
@@ -92,4 +92,4 @@ All local host Python code (`apps/`, `modules/`, `tools/`) shares one OS abstrac
 4. **No `selectors.DefaultSelector()` or `select.select()` on pipes/stdin**: use `read_bounded_pipes` (or threaded queue fallback on Windows).
 5. **No bare `start_new_session=True` or `os.kill(pid, 0)`**: use `detached_popen_kwargs` / `isolated_popen_kwargs` and `pid_alive`.
 6. **No hardcoded POSIX paths for local host execution**: never hardcode `/usr/bin/ssh`, `/bin/sh` local launchers, `bin/python`, or `core.hooksPath=/dev/null` — use `find_ssh_binary()`, pure-Python workers, `venv_python_path()` / `find_venv_python()`, `os.devnull`, and `is_safe_local_abs_path()`.
-7. **Keep both launchers in sync**: any change to startup arguments in `Start CircuitGit.command` must be mirrored in `Start CircuitGit.bat`.
+7. **Keep both launchers in sync**: any change to startup arguments in `Start ChipDock.command` must be mirrored in `Start ChipDock.bat`.

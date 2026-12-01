@@ -255,7 +255,7 @@ class BootstrapTests(unittest.TestCase):
 
     def test_concurrent_starter_does_not_repeat_installation(self):
         with bootstrap.setup_lock(self.root/'.local/python'):
-            with self.assertRaisesRegex(bootstrap.BootstrapError,'另一个 CircuitGit'):
+            with self.assertRaisesRegex(bootstrap.BootstrapError,'另一个 ChipDock'):
                 self.ensure()
         self.assertEqual(self.runtime.calls,[])
 

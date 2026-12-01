@@ -1,6 +1,6 @@
 # Third-party notices
 
-CircuitGit's MIT license applies to original project code. Bundled third-party works retain their own notices and licenses.
+ChipDock's MIT license applies to original project code. Bundled third-party works retain their own notices and licenses.
 
 - **Rich Netlist (RNL)** — schematic/netlist renderer and WebAssembly core by many-question and contributors. MIT. Source: https://github.com/rich-netlist/rnl. Pinned upstream metadata: `apps/web/vendor/rnl-viewer/provenance.json`. Licenses: `apps/web/vendor/rnl-viewer/LICENSE`, `core/LICENSE`, and the viewer's `THIRD_PARTY_NOTICES.md`.
 - **rnl-virtuoso exporter tooling** — retained notices in `tools/native_geometry/exporter-LICENSE`; local changes are described in the native geometry documentation.

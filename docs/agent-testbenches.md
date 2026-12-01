@@ -1,6 +1,6 @@
 # Agent-authored testbenches
 
-CircuitGit can prepare a testbench supplied by a user or Agent for a general
+ChipDock can prepare a testbench supplied by a user or Agent for a general
 Spectre subcircuit. The Agent declares the experiment; the application does not
 infer that every imported circuit should be tested as an inverter. The existing
 inverter smoke workflow remains an explicitly selected compatibility mode.

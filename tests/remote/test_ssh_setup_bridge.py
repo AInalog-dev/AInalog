@@ -114,7 +114,7 @@ class LocalSshSetupAdapterTests(unittest.TestCase):
         status, hdrs, page = self._request('GET', parsed.path + '?' + parsed.query)
         self.assertEqual(status, 200)
         html_text = page.decode('utf-8')
-        self.assertIn('CircuitGit · SpiceOwl', html_text)
+        self.assertIn('ChipDock · SpiceOwl', html_text)
         self.assertIn("frame-ancestors 'none'", hdrs.get('Content-Security-Policy', ''))
         m = re.search(r'"csrf"\s*:\s*"([^"]+)"', html_text)
         self.assertIsNotNone(m)

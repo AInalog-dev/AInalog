@@ -1,22 +1,22 @@
-﻿# CircuitGit local connector one-line installer for Windows (PowerShell).
+﻿# ChipDock local connector one-line installer for Windows (PowerShell).
 # Usage:
-#   irm https://circuitgit-dev.github.io/CircuitGit/install.ps1 | iex
+#   irm https://circuitgit-dev.github.io/ChipDock/install.ps1 | iex
 # Optional env vars:
-#   $env:CIRCUITGIT_DIR = "$env:USERPROFILE\CircuitGit"
-#   $env:CIRCUITGIT_AUTOSTART = "1"
+#   $env:CHIPDOCK_DIR = "$env:USERPROFILE\ChipDock"
+#   $env:CHIPDOCK_AUTOSTART = "1"
 $ErrorActionPreference = 'Stop'
 
-$RepoUrl = 'https://github.com/CircuitGit-dev/CircuitGit.git'
-$DefaultDir = Join-Path $env:USERPROFILE 'CircuitGit'
+$RepoUrl = 'https://github.com/CircuitGit-dev/ChipDock.git'
+$DefaultDir = Join-Path $env:USERPROFILE 'ChipDock'
 
 Write-Host ''
 Write-Host '=========================================='
-Write-Host '  CircuitGit 本机连接器 · 一键安装 (Windows)'
+Write-Host '  ChipDock 本机连接器 · 一键安装 (Windows)'
 Write-Host '=========================================='
 Write-Host ''
 
 # 1. Choose install directory
-$InstallDir = $env:CIRCUITGIT_DIR
+$InstallDir = if (-not [string]::IsNullOrWhiteSpace($env:CHIPDOCK_DIR)) { $env:CHIPDOCK_DIR } else { $env:CIRCUITGIT_DIR }
 if ([string]::IsNullOrWhiteSpace($InstallDir)) {
   try {
     $UserInput = Read-Host "安装目录 [默认 $DefaultDir，直接回车确认，或输入自定义路径]"
@@ -93,10 +93,10 @@ if (Test-Path (Join-Path $InstallDir '.git')) {
     Write-Host '  (检测到本地改动，已保留现有目录内容)'
   }
 } elseif ((Test-Path $InstallDir) -and ((Get-ChildItem -Force $InstallDir | Measure-Object).Count -gt 0)) {
-  Write-Error "目标目录非空且不是 CircuitGit 仓库：$InstallDir 。请重新运行并选择新的文件夹。"
+  Write-Error "目标目录非空且不是 ChipDock 仓库：$InstallDir 。请重新运行并选择新的文件夹。"
   exit 1
 } else {
-  Write-Host "[3/4] 正在下载 CircuitGit 到 $InstallDir …"
+  Write-Host "[3/4] 正在下载 ChipDock 到 $InstallDir …"
   $ParentDir = Split-Path -Parent $InstallDir
   if ($ParentDir -and -not (Test-Path $ParentDir)) {
     New-Item -ItemType Directory -Path $ParentDir -Force | Out-Null
@@ -116,7 +116,7 @@ if ($LASTEXITCODE -ne 0) {
   exit $LASTEXITCODE
 }
 
-if ($env:CIRCUITGIT_AUTOSTART -eq '1') {
+if (($env:CHIPDOCK_AUTOSTART -eq '1') -or ($env:CIRCUITGIT_AUTOSTART -eq '1')) {
   & $PyCmd @PyArgs -E -s -B $InstallerScript install --autostart | Out-Null
 } else {
   & $PyCmd @PyArgs -E -s -B $InstallerScript install | Out-Null
@@ -137,13 +137,13 @@ for ($i = 0; $i -lt 20; $i++) {
 Write-Host ''
 Write-Host '=========================================='
 if ($Ready) {
-  Write-Host '  ✓ 安装完成！CircuitGit 本机连接器已在后台运行。'
+  Write-Host '  ✓ 安装完成！ChipDock 本机连接器已在后台运行。'
 } else {
   Write-Host '  ✓ 安装完成！连接器正在后台启动。'
 }
 Write-Host "  安装路径：$InstallDir"
-Write-Host '  已注册 circuitgit:// 协议，以后可直接在网页点击连接。'
-Write-Host '  请切回浏览器：https://circuitgit-dev.github.io/CircuitGit/'
+Write-Host '  已注册本地唤醒协议，以后可直接在网页点击连接。'
+Write-Host '  请切回浏览器：https://circuitgit-dev.github.io/ChipDock/'
 Write-Host '  点击弹窗中的「我已启动，重新连接」或「立即授权并连接」即可开始使用！'
 Write-Host '=========================================='
 Write-Host ''

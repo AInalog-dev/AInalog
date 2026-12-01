@@ -131,7 +131,7 @@ jobs:
       - name: Configure Git test identity
         shell: bash
         run: |
-          git config --global user.name "CircuitGit CI"
+          git config --global user.name "ChipDock CI"
           git config --global user.email "ci@circuitgit.invalid"
           git config --global init.defaultBranch main
           git config --global core.autocrlf false
@@ -199,7 +199,7 @@ jobs:
       - name: Configure Git test identity
         shell: bash
         run: |
-          git config --global user.name "CircuitGit CI"
+          git config --global user.name "ChipDock CI"
           git config --global user.email "ci@circuitgit.invalid"
           git config --global init.defaultBranch main
           git config --global core.autocrlf false
@@ -228,13 +228,13 @@ jobs:
         shell: bash
         run: |
           if [ "${{ runner.os }}" = "Windows" ]; then
-            test -f "Start CircuitGit.bat"
+            test -f "Start ChipDock.bat"
             test -f "Preview Local.bat"
             python -B tools/workbench/connect_browser.py --help
             python -B tools/workbench/bootstrap_python.py --entry connect_browser --help
           else
-            test -x "Start CircuitGit.command"
-            bash -n "Start CircuitGit.command"
+            test -x "Start ChipDock.command"
+            bash -n "Start ChipDock.command"
             python -B tools/workbench/connect_browser.py --help
           fi
           python -B tools/dev/check_structure.py
@@ -292,7 +292,7 @@ jobs:
       - name: Configure Git test identity
         shell: bash
         run: |
-          git config --global user.name "CircuitGit CI"
+          git config --global user.name "ChipDock CI"
           git config --global user.email "ci@circuitgit.invalid"
 
       - name: Verify isolated project Python bootstrap (SpiceOwl + ADCToolbox)

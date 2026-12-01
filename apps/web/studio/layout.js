@@ -18,12 +18,12 @@ async function buildLayout(){
 }
 
 function createChrome(){
-  document.body.classList.add('ic-studio');document.title='CircuitGit';
+  document.body.classList.add('ic-studio');document.title='ChipDock';
   const toolbar=node('header','studio-toolbar');toolbar.id='studio-toolbar';
-  toolbar.innerHTML='<strong class="studio-brand">CircuitGit</strong><label>项目 <select id="studio-project" aria-label="项目" disabled></select></label><label class="studio-entry-label">视图入口 <select id="studio-entry" aria-label="视图入口" disabled></select></label><label>运行 <select id="studio-run" aria-label="已保存运行" disabled><option value="">未选择运行</option></select></label><span id="studio-identity"></span><button id="studio-simulation-toggle" type="button">仿真</button><button id="studio-ai-toggle" type="button">AI</button>';
+  toolbar.innerHTML='<strong class="studio-brand">ChipDock</strong><label>项目 <select id="studio-project" aria-label="项目" disabled></select></label><label class="studio-entry-label">视图入口 <select id="studio-entry" aria-label="视图入口" disabled></select></label><label>运行 <select id="studio-run" aria-label="已保存运行" disabled><option value="">未选择运行</option></select></label><span id="studio-identity"></span><button id="studio-simulation-toggle" type="button">仿真</button><button id="studio-ai-toggle" type="button">AI</button>';
   const brand=toolbar.querySelector('.studio-brand'),logo=document.createElement('img');
-  logo.src=new URL('../branding/circuitgit.svg',import.meta.url);logo.alt='';brand.prepend(logo);
-  if(!document.querySelector('link[rel="icon"]')){const fav=document.createElement('link');fav.rel='icon';fav.type='image/svg+xml';fav.href=new URL('../branding/circuitgit-small.svg',import.meta.url);document.head.append(fav);}
+  logo.src=new URL('../branding/chipdock.svg',import.meta.url);logo.alt='';brand.prepend(logo);
+  if(!document.querySelector('link[rel="icon"]')){const fav=document.createElement('link');fav.rel='icon';fav.type='image/svg+xml';fav.href=new URL('../branding/chipdock-small.svg',import.meta.url);document.head.append(fav);}
   document.getElementById('menubar').after(toolbar);
   const slots={};
   for(const [id,title] of Object.entries(TITLES)){

@@ -52,10 +52,10 @@ def main():
     (OUTPUT / '.nojekyll').write_text('')
     (OUTPUT / 'index.html').write_text(f'''<!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="CircuitGit: AI-native circuit design, versioned on GitHub. Interactive schematic and waveform workbench.">
-<title>CircuitGit · Interactive workbench</title><link rel="icon" href="branding/circuitgit-small.svg">
+<meta name="description" content="ChipDock: The Git-native, AI-ready IC schematic, waveform, and simulation workbench.">
+<title>ChipDock · Interactive IC Workbench</title><link rel="icon" href="branding/chipdock-small.svg">
 <script src="pages-redirect.js?v={rev}" defer></script></head><body>
-<h1>CircuitGit</h1><p>AI-native circuit design, versioned on GitHub.</p>
+<h1>ChipDock</h1><p>The Git-native, AI-ready IC schematic, waveform, and simulation workbench.</p>
 <a href="studio/index.html?layout=dockview&amp;demo=1&amp;native=1&amp;studio=1&amp;v={rev}">Open interactive demo</a>
 <a href="workflow/index.html">Explore the real-circuit workflow and capability boundaries</a>
 </body></html>''')
@@ -64,7 +64,7 @@ def main():
     output=subprocess.check_output(['git','log','-8','--format=%H%x09%s'],cwd=ROOT,text=True)
     for line in output.splitlines():
         sha,subject=line.split('\t',1);commits.append({'sha':sha,'subject':subject})
-    (OUTPUT / 'demo/release.json').write_text(json.dumps({'repository':'CircuitGit-dev/CircuitGit','commits':commits},indent=2)+'\n')
+    (OUTPUT / 'demo/release.json').write_text(json.dumps({'repository':'CircuitGit-dev/ChipDock','commits':commits},indent=2)+'\n')
     library = publish_library(ROOT, OUTPUT)
     published_library_files = {item['path'] for item in library['files']}
     history = publish_library_history(ROOT, OUTPUT)

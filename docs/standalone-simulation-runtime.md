@@ -1,6 +1,6 @@
 # Standalone Spectre runtime
 
-CircuitGit's optional simulation runtime uses the separately installed, pinned SpiceOwl package for host probes, monitoring, Spectre diagnostics and PSF ASCII parsing. CircuitGit's existing Runner remains the only executor and native run ledger. The browser panel, paired helper, native agent and SpiceOwl CLI/Web reach this same runtime.
+ChipDock's optional simulation runtime uses the separately installed, pinned SpiceOwl package for host probes, monitoring, Spectre diagnostics and PSF ASCII parsing. ChipDock's existing Runner remains the only executor and native run ledger. The browser panel, paired helper, native agent and SpiceOwl CLI/Web reach this same runtime.
 
 This path runs the remote Spectre executable without starting Virtuoso, ADE or OCEAN. Model files, license setup and external aliases remain on the execution server. Local source editing and configuration preview do not require local PDK files. A real launch still requires a registered source bundle, exact source commit, selected site's alias mappings, model pins and successful remote preflight. A testbench lacking a source bundle is not runnable merely because its schematic is visible.
 

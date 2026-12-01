@@ -65,7 +65,7 @@ SIMULATION_RE = re.compile(
 )
 
 REMOTE_RE = re.compile(
-    r'^(?:Start CircuitGit\.(?:bat|command)$|Preview Local\.bat$|tools/dev/setup_env\.py$|'
+    r'^(?:Start ChipDock\.(?:bat|command)$|Preview Local\.bat$|tools/dev/setup_env\.py$|'
     r'tools/workbench/(?:connect_browser|preview_local_pages|bootstrap_python|launch|'
     r'platform_compat|connector_install|configuration|browser_[^/]+|upstream_sources|'
     r'test_bootstrap_python|test_launch|test_onboarding_launcher|test_upstream_sources)\.py$|'
@@ -268,7 +268,7 @@ def route(files, *, event='pull_request', mode='', suites_override=''):
             matched = True
             linux_suites.add('remote')
             cross_suites.add('remote')
-            if path in ('Start CircuitGit.bat', 'Start CircuitGit.command', 'Preview Local.bat'):
+            if path in ('Start ChipDock.bat', 'Start ChipDock.command', 'Preview Local.bat'):
                 linux_suites.add('architecture')
                 cross_suites.add('architecture')
 

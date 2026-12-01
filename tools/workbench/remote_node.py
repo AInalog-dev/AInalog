@@ -234,7 +234,7 @@ def node_identity(state):
     return token, identity.read_text().strip(), key
 
 class Node:
-    def __init__(self, routes, token, origins, node_id, public_url, label='CircuitGit node'):
+    def __init__(self, routes, token, origins, node_id, public_url, label='ChipDock node'):
         self.routes = routes
         self.token = token
         self.origins = {origin(x) for x in origins}
@@ -753,7 +753,7 @@ def main():
     p.add_argument('--allow-origin', action='append', required=True)
     p.add_argument('--port', type=int, default=8767)
     p.add_argument('--public-url', help='HTTPS reverse-proxy URL, optionally with a path prefix')
-    p.add_argument('--name', default='My CircuitGit node')
+    p.add_argument('--name', default='My ChipDock node')
     args = p.parse_args()
     config = node_config(args.config, args.gateway_url, args.state_dir, args.codex_bin)
     state = Path(config['state_dir']).resolve()

@@ -74,7 +74,7 @@ python3 -B tools/dev/check_links.py --path README.md --path docs
 python3 -B tools/dev/check_links.py --online --max-external 50 --timeout 5
 ```
 
-The default audit is offline. It discovers repository Markdown and document HTML, checks rendered relative file links, Markdown/HTML anchors and source line anchors, and flags outdated first-party CircuitGit/SpiceOwl documentation URLs, including clone examples. It understands images and reference-style links; code examples and comments are not treated as rendered local links. Generated outputs, dependency/vendor trees, caches and symlink documents are excluded and listed in coverage.
+The default audit is offline. It discovers repository Markdown and document HTML, checks rendered relative file links, Markdown/HTML anchors and source line anchors, and flags outdated first-party ChipDock/SpiceOwl documentation URLs, including clone examples. It understands images and reference-style links; code examples and comments are not treated as rendered local links. Generated outputs, dependency/vendor trees, caches and symlink documents are excluded and listed in coverage.
 
 Historical evidence and license/provenance documents are not rewritten. Unresolved historical references are warnings requiring human interpretation. The tool checks document hyperlinks, not every URL-like string in JavaScript, private configuration, arbitrary files or live application routes. Unsupported URI or asset-fragment formats receive explicit skip records.
 

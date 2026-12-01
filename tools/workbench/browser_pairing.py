@@ -60,15 +60,15 @@ def confirmation_html(origin, state, rid, csrf, local_url, script_nonce, *, mode
     if mode not in ('codex', 'simulation-only'):
         raise ValueError('Unsupported local connection display mode')
     if mode == 'simulation-only':
-        title = '授权 CircuitGit 连接本机仿真环境'
+        title = '授权 ChipDock 连接本机仿真环境'
         heading = '连接本机仿真环境'
-        introduction = '允许以下网站使用这台电脑上的 CircuitGit 仿真连接吗？'
+        introduction = '允许以下网站使用这台电脑上的 ChipDock 仿真连接吗？'
         description = '连接后可读取你提供的独立网表，在你选中的仿真主机及授权范围内准备、运行仿真并查看结果。'
         note = '这是本机仿真连接确认，本次确认不会启动仿真。'
     else:
-        title = '授权 CircuitGit 连接本机'
+        title = '授权 ChipDock 连接本机'
         heading = '连接本机 Codex'
-        introduction = '允许以下网站使用这台电脑上的 CircuitGit 项目和 Codex 对话吗？'
+        introduction = '允许以下网站使用这台电脑上的 ChipDock 项目和 AI 对话吗？'
         description = '授权后会检查本机 Codex 登录状态。需要登录时，由 Codex 打开官方登录页。账号凭据保留在本机，连接后可直接保存电路、记录检查点、恢复版本、提交 Git 和创建或更新 PR；远端仿真使用已配置的授权范围。'
         note = '这是本机连接确认，不会启动模型消息或仿真。'
     config = json.dumps({'origin': origin, 'state': state, 'requestId': rid, 'csrf': csrf, 'localUrl': local_url}).replace('<', '\\u003c')
@@ -88,7 +88,7 @@ async function decide(allow){
   try{const r=await fetch('/connect/confirm',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'omit',cache:'no-store',body:JSON.stringify({request_id:c.requestId,csrf:c.csrf,allow})});
     const data=await r.json();if(!r.ok||!data.ok)throw Error('授权已过期或无法确认，请返回网页重新连接。');
     post('circuitgit.local.result',{allowed:data.data.allowed,accessCode:data.data.accessCode,endpoint:c.localUrl});
-    status.textContent=allow?'已授权，请返回 CircuitGit 网页。':'已取消。';
+    status.textContent=allow?'已授权，请返回 ChipDock 网页。':'已取消。';
   }catch(e){status.textContent=e.message;}
 }
 document.querySelector('#allow').onclick=()=>decide(true);document.querySelector('#deny').onclick=()=>decide(false);

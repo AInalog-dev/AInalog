@@ -19,7 +19,7 @@ Use `--resume-onboarding` with that same directory and ports to reopen it. The
 connection ID persists. A fresh command refuses a nonempty directory; resume
 refuses unrelated, redirected or altered storage. Occupied ports and a second
 process using the same state are rejected without stopping an existing service.
-The existing `Start CircuitGit.command` remains the legacy chat/helper entry;
+The existing `Start ChipDock.command` remains the legacy chat/helper entry;
 this development entry is selected explicitly.
 
 ## What an operator supplies

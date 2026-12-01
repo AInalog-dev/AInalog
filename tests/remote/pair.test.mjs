@@ -73,19 +73,19 @@ test('session grant round-trips in tab storage and clears cleanly',()=>{
 
 test('buildInstallCommand generates safe macOS/Linux and Windows one-liners with custom install path',()=>{
   assert.equal(
-    buildInstallCommand({isWindows:false,dir:'~/CircuitGit',autostart:false}),
-    'curl -fsSL https://circuitgit-dev.github.io/CircuitGit/install.sh | bash'
+    buildInstallCommand({isWindows:false,dir:'~/ChipDock',autostart:false}),
+    'curl -fsSL https://circuitgit-dev.github.io/ChipDock/install.sh | bash'
   );
   assert.equal(
-    buildInstallCommand({isWindows:false,dir:'/Users/alice/EDA/CircuitGit',autostart:true}),
-    'curl -fsSL https://circuitgit-dev.github.io/CircuitGit/install.sh | CIRCUITGIT_DIR="/Users/alice/EDA/CircuitGit" CIRCUITGIT_AUTOSTART=1 bash'
+    buildInstallCommand({isWindows:false,dir:'/Users/alice/EDA/ChipDock',autostart:true}),
+    'curl -fsSL https://circuitgit-dev.github.io/ChipDock/install.sh | CHIPDOCK_DIR="/Users/alice/EDA/ChipDock" CHIPDOCK_AUTOSTART=1 bash'
   );
   assert.equal(
-    buildInstallCommand({isWindows:true,dir:'D:\\Tools\\CircuitGit',autostart:true}),
-    "$env:CIRCUITGIT_DIR='D:\\Tools\\CircuitGit'; $env:CIRCUITGIT_AUTOSTART='1'; irm https://circuitgit-dev.github.io/CircuitGit/install.ps1 | iex"
+    buildInstallCommand({isWindows:true,dir:'D:\\Tools\\ChipDock',autostart:true}),
+    "$env:CHIPDOCK_DIR='D:\\Tools\\ChipDock'; $env:CHIPDOCK_AUTOSTART='1'; irm https://circuitgit-dev.github.io/ChipDock/install.ps1 | iex"
   );
-  assert.equal(sanitizeInstallDir('~/ok; rm -rf /',false),'~/CircuitGit');
-  assert.equal(sanitizeInstallDir('C:\\bad$(whoami)',true),'%USERPROFILE%\\CircuitGit');
+  assert.equal(sanitizeInstallDir('~/ok; rm -rf /',false),'~/ChipDock');
+  assert.equal(sanitizeInstallDir('C:\\bad$(whoami)',true),'%USERPROFILE%\\ChipDock');
 });
 
 test('visibleCatalogProjects deduplicates runtime entries shadowed by Git library cells',()=>{

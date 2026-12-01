@@ -149,7 +149,7 @@ is complete. Selection saves immutable private evidence and a separate binding
 to this connection, source requirements, probe capture and discovery. Preparation
 verifies both and recomputes the projection from the retained library.
 
-When an explicit discovery request hits the cache, CircuitGit retains the exact
+When an explicit discovery request hits the cache, ChipDock retains the exact
 SDK-exported library snapshot in that intake after verifying its cache ID,
 content fingerprint, observed server and root set. The catalog never searches
 another intake or silently falls back to the global cache. Older discovery
@@ -167,7 +167,7 @@ submissions block selection changes.
 
 Prepare performs the actual remote dependency audit with the normalized selected
 configuration. SpiceOwl verifies the exact file/hash set, visited scopes,
-declarations and TMI evidence. CircuitGit binds this comparison to the real audit
+declarations and TMI evidence. ChipDock binds this comparison to the real audit
 call and frozen source/configuration; a pure comparison alone never proves a
 fresh remote observation. Review retains the public scope and comparison. A
 matched audit still requires the existing human review before a solver run.

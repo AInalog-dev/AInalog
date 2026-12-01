@@ -159,7 +159,7 @@ class LocalDevelopment:
             config = {'development_workspace': body['workspace'], 'development_access': body['access']}
             profile = development_info(config)
             if body['enabled'] and not profile['available']:
-                raise Failure('development_unavailable', 'Choose a valid CircuitGit application checkout: ' + profile['reason'], 4)
+                raise Failure('development_unavailable', 'Choose a valid ChipDock application checkout: ' + profile['reason'], 4)
             for sid, binding in self.bindings.items():
                 if binding['grant'] != key: continue
                 registry = self.routes.sessions
@@ -234,11 +234,11 @@ class LocalDevelopment:
 def settings_html(origin, rid, csrf, value, nonce):
     config = json.dumps({'requestId': rid, 'csrf': csrf}).replace('<', '\\u003c')
     return '''<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>CircuitGit 本机开发设置</title><style nonce="''' + nonce + '''">
+<title>ChipDock 本机开发设置</title><style nonce="''' + nonce + '''">
 body{font:15px system-ui;max-width:520px;margin:36px auto;padding:24px;background:#f7f9f8;color:#243c32}h1{font-size:23px}p{line-height:1.7}label{display:block;margin:20px 0}input[type=text],select{box-sizing:border-box;width:100%;font:inherit;padding:10px;margin-top:8px;border:1px solid #c2cfc8;border-radius:6px}button{font:inherit;padding:11px 18px;background:#177652;color:white;border:0;border-radius:6px;cursor:pointer}small{color:#586d61}strong{overflow-wrap:anywhere}#status{min-height:2em}</style>
 <h1>本机开发设置</h1><p>仅为当前已配对的网站连接配置应用开发权限：</p><strong>''' + html.escape(origin) + '''</strong>
 <form id="settings"><label><input id="enabled" type="checkbox"''' + (' checked' if value['enabled'] else '') + '''> 允许此连接使用开发模式</label>
-<label>应用代码工作区<input id="workspace" type="text" autocomplete="off" spellcheck="false" placeholder="CircuitGit 的绝对目录" value="''' + html.escape(value['workspace'], quote=True) + '''"></label>
+<label>应用代码工作区<input id="workspace" type="text" autocomplete="off" spellcheck="false" placeholder="ChipDock 的绝对目录" value="''' + html.escape(value['workspace'], quote=True) + '''"></label>
 <label>应用开发权限<select id="access"><option value="manual"''' + (' selected' if value['access'] == 'manual' else '') + '''>手动批准（默认）</option><option value="full"''' + (' selected' if value['access'] == 'full' else '') + '''>完全访问（无需逐项批准）</option></select></label>
 <p id="scope">完全访问允许当前开发线程使用本机文件和命令工具，无需逐项批准。电路修改、仿真与发布等受控工程操作仍按原审批流程执行。</p>
 <button type="submit">保存并确认</button><button id="done" type="button" hidden>完成，返回网页</button><p id="status" role="status"></p><small>更改不会发送消息或恢复旧任务。返回网页重新打开设置即可刷新；助手重启或重新配对后，需要再次在这里确认开发权限。</small></form>
