@@ -4,7 +4,7 @@ import {pairLocal,saveSessionGrant,loadSessionGrant,clearSessionGrant} from './p
 import {mount as mountAI} from '../studio/ai/index.js';
 import {ARCHIVED_LIBRARY_IDS,formatLibraryName} from '../library/model.js';
 
-const REPO='https://github.com/CircuitGit-dev/ChipDock';
+const REPO='https://github.com/ChipDock-dev/ChipDock';
 const DOCS=REPO+'/blob/main/docs/remote-node.md';
 
 /** Deduplicate runtime project entries already represented by a Git-backed library cell. */
@@ -85,8 +85,8 @@ export function mountRemoteNode(host) {
   const platformText=String(win.navigator?.userAgentData?.platform||win.navigator?.platform||win.navigator?.userAgent||'');
   const isWindows=/win/i.test(platformText);
   const oneLineInstall=isWindows
-    ? "$env:CHIPDOCK_AUTOSTART='1'; irm https://circuitgit-dev.github.io/ChipDock/install.ps1 | iex"
-    : "curl -fsSL https://circuitgit-dev.github.io/ChipDock/install.sh | CHIPDOCK_AUTOSTART=1 bash";
+    ? "$env:CHIPDOCK_AUTOSTART='1'; irm https://chipdock-dev.github.io/ChipDock/install.ps1 | iex"
+    : "curl -fsSL https://chipdock-dev.github.io/ChipDock/install.sh | CHIPDOCK_AUTOSTART=1 bash";
   const root=doc.createElement('section');root.className='cg-remote';root.setAttribute('aria-label','连接本机 AI / Codex');
   root.innerHTML=`<div class="cg-node-welcome">
     <strong>使用本机 AI 助手（Codex · ACP · MCP）</strong><p>在本机确认授权后，自动复用本机 Codex 登录，并可随时切换 Claude / Gemini / DeepSeek / Cursor / OpenCode / Kimi 或一键配置持久化 MCP，无需填写地址或访问码。</p>

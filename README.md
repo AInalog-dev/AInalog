@@ -2,15 +2,15 @@
 
 <h1 align="center">ChipDock</h1>
 <p align="center"><strong>The Git-native, AI-ready IC schematic &amp; simulation workbench.</strong></p>
-<p align="center"><a href="https://circuitgit-dev.github.io/ChipDock/workflow/index.html"><strong>Explore the product showcase</strong></a> · <a href="https://circuitgit-dev.github.io/ChipDock/">Open workbench</a> · <a href="docs/open-source-simulation.md">Local open-source simulation</a> · <a href="docs/cross-platform-testing.md">Windows / macOS &amp; Testing</a> · <a href="docs/remote-node.md">Connect your AI / MCP node</a> · <a href="README.zh-CN.md">中文介绍</a></p>
+<p align="center"><a href="https://chipdock-dev.github.io/ChipDock/workflow/index.html"><strong>Explore the product showcase</strong></a> · <a href="https://chipdock-dev.github.io/ChipDock/">Open workbench</a> · <a href="docs/open-source-simulation.md">Local open-source simulation</a> · <a href="docs/cross-platform-testing.md">Windows / macOS &amp; Testing</a> · <a href="docs/remote-node.md">Connect your AI / MCP node</a> · <a href="README.zh-CN.md">中文介绍</a></p>
 
 ChipDock *(formerly CircuitGit)* is an AI-native IC workbench for schematic design, waveform probing, simulation, and Git-based circuit versioning on **macOS, Windows 10/11, and Linux**. Agents read and edit circuit source directly in a local checkout, RNL renders the schematic, local `ngspice`/`Xyce` (with optional open PDKs) or remote Spectre (via [SpiceOwl](https://spiceowl-dev.github.io/spiceowl/workflow.html)) runs simulations, and Git records reviewable design changes. Everyday source editing, schematic viewing, and local open-source simulation do not require an online Virtuoso session or commercial licenses; SpiceOwl provides tools for remote licensed simulation preparation, supervision and analysis.
 
 ## Highlights & New Capabilities
 
-- **Web-First workbench (`circuitgit-dev.github.io/ChipDock`) + one-line installer & `circuitgit://` wakeup**: Use the web workbench directly for schematics, circuit libraries, waveforms, remote SSH simulation (SpiceOwl), AI (Codex), and Git branches/PRs. No ZIP extraction or macOS Gatekeeper / Windows SmartScreen popups—run the official one-line installer once (choose your install folder, set up SpiceOwl, register `circuitgit://`, and start the connector automatically):
-  - **macOS / Linux**: `curl -fsSL https://circuitgit-dev.github.io/ChipDock/install.sh | bash`
-  - **Windows (PowerShell)**: `irm https://circuitgit-dev.github.io/ChipDock/install.ps1 | iex`
+- **Web-First workbench (`chipdock-dev.github.io/ChipDock`) + one-line installer & `circuitgit://` wakeup**: Use the web workbench directly for schematics, circuit libraries, waveforms, remote SSH simulation (SpiceOwl), AI (Codex), and Git branches/PRs. No ZIP extraction or macOS Gatekeeper / Windows SmartScreen popups—run the official one-line installer once (choose your install folder, set up SpiceOwl, register `circuitgit://`, and start the connector automatically):
+  - **macOS / Linux**: `curl -fsSL https://chipdock-dev.github.io/ChipDock/install.sh | bash`
+  - **Windows (PowerShell)**: `irm https://chipdock-dev.github.io/ChipDock/install.ps1 | iex`
   After that, click **连接本机 (SSH / AI)** in the browser every day ([guide](docs/cross-platform-testing.md)).
 - **Local open-source SPICE & open PDKs in the Web UI**: Run **`ngspice`** or **`Xyce`** locally without SSH or commercial licenses, with built-in PDK-free models (`rc-smoke`, `open-cmos-inverter` TRAN/DC/AC) or local **`SKY130` / `GF180MCU` / `IHP SG13G2`** PDK profiles—auto-detected and configurable directly in **Simulation → 环境与PDK** ([guide](docs/open-source-simulation.md)).
 - **Unified workspace connection hub & bidirectional AI + SpiceOwl scheduling**: A single topbar connection hub coordinates Codex AI, remote Spectre/PDK onboarding (SpiceOwl), and local library/Git access from one pairing flow—with unified simulation run tracking, saved non-secret remote host/PDK hint presets, and cross-panel Agent assistance drafts.
@@ -20,7 +20,7 @@ ChipDock *(formerly CircuitGit)* is an AI-native IC workbench for schematic desi
 
 ## Product showcase
 
-**[Explore ChipDock: local AI design and Git circuit management](https://circuitgit-dev.github.io/ChipDock/workflow/index.html)**
+**[Explore ChipDock: local AI design and Git circuit management](https://chipdock-dev.github.io/ChipDock/workflow/index.html)**
 
 - Explore the six-part architecture connecting libraries, RNL, Agent, Git, testbench CI and SpiceOwl.
 - Inspect a real inverter-to-buffer topology edit, native RNL rendering, and recorded Git save, commit and restore operations.
@@ -42,13 +42,13 @@ The interface builds on [Rich Netlist](https://github.com/rich-netlist/rnl), wit
 
 ## Try it
 
-**[circuitgit-dev.github.io/ChipDock](https://circuitgit-dev.github.io/ChipDock/)**
+**[chipdock-dev.github.io/ChipDock](https://chipdock-dev.github.io/ChipDock/)**
 
 The GitHub Pages demo runs entirely in your browser. Drag panel tabs, float and return windows, inspect a fixed-layout RC schematic, select voltage/current probes, pan and zoom waveforms, and export a simulation configuration with its netlist.
 
 The demo waveforms are explicitly labeled **analytical RC references**, calculated in the browser. Opening the website does not contact your local machine or start an AI model or Spectre job.
 
-The [product showcase](https://circuitgit-dev.github.io/ChipDock/workflow/index.html) also includes saved native Spectre waveforms and independently recomputed metrics from separate Bootstrap and inverter runs. The earlier ten-stage onboarding snapshot remains available as a historical reference; those later runs do not complete its pending review.
+The [product showcase](https://chipdock-dev.github.io/ChipDock/workflow/index.html) also includes saved native Spectre waveforms and independently recomputed metrics from separate Bootstrap and inverter runs. The earlier ten-stage onboarding snapshot remains available as a historical reference; those later runs do not complete its pending review.
 
 Open **Libraries / 电路库** to browse library → cell → view. The published ADC snapshots preserve the exported Virtuoso component positions, wires and symbols. Their documentation identifies missing device models and replay inputs; browsing a snapshot does not register it as a runnable project. Selecting an ADC view clears the RC reference waveforms. See the [circuit library guide](docs/circuit-libraries.md) and [library catalog](lib/README.md).
 
@@ -78,7 +78,7 @@ Connection, account, project and model controls are grouped in the chat's **sett
 Requires Python **3.11+** and Git. The basic web/gateway build uses Python's standard library; Node **22+** is used for JavaScript tests. Simulation onboarding uses the exact SpiceOwl commit recorded in the integration lock. The optional SDK MCP adapter has its own dependency file.
 
 ```bash
-git clone https://github.com/CircuitGit-dev/ChipDock.git
+git clone https://github.com/ChipDock-dev/ChipDock.git
 cd ChipDock
 python3 -B tools/workbench/launch.py
 ```

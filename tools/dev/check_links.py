@@ -117,11 +117,14 @@ def outdated_url(value):
     try:parsed=urlsplit(value);host=(parsed.hostname or '').lower();path=parsed.path
     except ValueError:return None
     replacements={
-        ('github.com','/analog-topology-synth/circuitgit'):('github.com','/CircuitGit-dev/ChipDock'),
-        ('github.com','/circuitgit-dev/circuitgit'):('github.com','/CircuitGit-dev/ChipDock'),
+        ('github.com','/analog-topology-synth/circuitgit'):('github.com','/ChipDock-dev/ChipDock'),
+        ('github.com','/circuitgit-dev/circuitgit'):('github.com','/ChipDock-dev/ChipDock'),
+        ('github.com','/circuitgit-dev/chipdock'):('github.com','/ChipDock-dev/ChipDock'),
         ('github.com','/analog-topology-synth/spiceowl'):('github.com','/spiceowl-dev/spiceowl'),
-        ('analog-topology-synth.github.io','/circuitgit'):('circuitgit-dev.github.io','/ChipDock'),
-        ('circuitgit-dev.github.io','/circuitgit'):('circuitgit-dev.github.io','/ChipDock'),
+        ('analog-topology-synth.github.io','/circuitgit'):('chipdock-dev.github.io','/ChipDock'),
+        ('circuitgit-dev.github.io','/circuitgit'):('chipdock-dev.github.io','/ChipDock'),
+        ('circuitgit-dev.github.io','/chipdock'):('chipdock-dev.github.io','/ChipDock'),
+        ('circuitgit-dev.github.io',''):('chipdock-dev.github.io',''),
     }
     for (old_host,old_path),(new_host,new_path) in replacements.items():
         if host==old_host and path.lower().startswith(old_path) and path[len(old_path):len(old_path)+1] in ('','/','.'):

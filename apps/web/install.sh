@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # ChipDock local connector one-line installer for macOS & Linux.
 # Usage:
-#   curl -fsSL https://circuitgit-dev.github.io/ChipDock/install.sh | bash
+#   curl -fsSL https://chipdock-dev.github.io/ChipDock/install.sh | bash
 # Optional env vars:
 #   CHIPDOCK_DIR=~/ChipDock         Install directory (interactive prompt if unset on TTY)
 #   CHIPDOCK_AUTOSTART=1            Also enable silent login autostart
 set -euo pipefail
 
-REPO_URL="https://github.com/CircuitGit-dev/ChipDock.git"
+REPO_URL="https://github.com/ChipDock-dev/ChipDock.git"
 DEFAULT_DIR="${HOME}/ChipDock"
 
 printf '\n==========================================\n'
@@ -110,7 +110,7 @@ printf '正在后台启动本机连接器…\n'
 
 READY=0
 for _ in $(seq 1 20); do
-  if curl -fsS -H "Origin: https://circuitgit-dev.github.io" "http://127.0.0.1:8767/health" >/dev/null 2>&1; then
+  if curl -fsS -H "Origin: https://chipdock-dev.github.io" "http://127.0.0.1:8767/health" >/dev/null 2>&1; then
     READY=1
     break
   fi
@@ -125,6 +125,6 @@ else
 fi
 printf '  安装路径：%s\n' "$INSTALL_DIR"
 printf '  已注册本地唤醒协议，以后可直接在网页点击连接。\n'
-printf '  请切回浏览器：https://circuitgit-dev.github.io/ChipDock/\n'
+printf '  请切回浏览器：https://chipdock-dev.github.io/ChipDock/\n'
 printf '  点击弹窗中的「我已启动，重新连接」或「立即授权并连接」即可开始使用！\n'
 printf '==========================================\n\n'

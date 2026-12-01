@@ -22,7 +22,7 @@ from urllib.parse import urlencode
 _ORIGIN_RE = re.compile(r'^https?://[A-Za-z0-9._-]+(?::\d{1,5})?$')
 _ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$')
 _ACTIVE_STATUSES = frozenset({'prepared', 'staged', 'submitted', 'queued', 'running', 'collecting'})
-_DEFAULT_ALLOWED_ORIGINS = ('https://circuitgit-dev.github.io', 'https://spiceowl-dev.github.io')
+_DEFAULT_ALLOWED_ORIGINS = ('https://chipdock-dev.github.io', 'https://spiceowl-dev.github.io')
 
 
 class SpiceOwlBridgeError(RuntimeError):

@@ -32,7 +32,7 @@ class LocalSshSetupAdapterTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.ssh_dir = Path(self.tmp.name).resolve() / '.ssh'
         self.ssh_dir.mkdir(mode=0o700)
-        self.browser_origin = 'https://circuitgit-dev.github.io'
+        self.browser_origin = 'https://chipdock-dev.github.io'
         self.server = remote_node.Server(('127.0.0.1', 0), remote_node.Handler)
         self.node_origin = 'http://127.0.0.1:' + str(self.server.server_port)
         self.node = remote_node.Node(

@@ -1,9 +1,9 @@
 import {probeLocalConnector,wakeLocalConnector} from '../remote/pair.js';
 
-const REPO_URL = 'https://github.com/CircuitGit-dev/ChipDock';
+const REPO_URL = 'https://github.com/ChipDock-dev/ChipDock';
 const RELEASES_URL = REPO_URL + '/archive/refs/heads/main.zip';
 const SETUP_DOC_URL = REPO_URL + '/blob/main/docs/remote-node.md';
-const PAGES_BASE = 'https://circuitgit-dev.github.io/ChipDock';
+const PAGES_BASE = 'https://chipdock-dev.github.io/ChipDock';
 
 const UNSAFE_PATH_CHARS = /[\r\n\0`$|;&<>'"]/;
 

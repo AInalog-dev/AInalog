@@ -98,7 +98,7 @@ Unsupported, cancelled or uncertain review cannot be treated as approval.
 Operator-authorized direct simulation retains its existing separate scope and
 does not promote an old manual request.
 
-The [interactive workflow guide](https://circuitgit-dev.github.io/ChipDock/workflow/index.html)
+The [interactive workflow guide](https://chipdock-dev.github.io/ChipDock/workflow/index.html)
 shows public source excerpts and the real Bootstrap experiment stopped before
 submission. See [architecture](architecture.md), [Agent connections](agent-connections.md)
 and [standalone simulation runtime](standalone-simulation-runtime.md) for the

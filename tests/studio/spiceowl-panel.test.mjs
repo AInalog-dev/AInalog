@@ -83,7 +83,7 @@ function createFakeDom() {
   }
 
   const win = {
-    location: { origin: 'https://circuitgit-dev.github.io' },
+    location: { origin: 'https://chipdock-dev.github.io' },
     addEventListener(type, fn) {
       if (!listeners.has(type)) listeners.set(type, new Set());
       listeners.get(type).add(fn);
@@ -128,7 +128,7 @@ function createFakeDom() {
 test('buildSpiceOwlEmbedUrl constructs loopback iframe URL with embed params and hash', () => {
   const url = buildSpiceOwlEmbedUrl('http://127.0.0.1:49152/', {
     page: 'direct',
-    parentOrigin: 'https://circuitgit-dev.github.io',
+    parentOrigin: 'https://chipdock-dev.github.io',
     tab: 'recovery',
     runId: 'run-42',
   });
@@ -136,7 +136,7 @@ test('buildSpiceOwlEmbedUrl constructs loopback iframe URL with embed params and
   assert.equal(parsed.origin, 'http://127.0.0.1:49152');
   assert.equal(parsed.searchParams.get('embed'), '1');
   assert.equal(parsed.searchParams.get('source'), 'circuitgit');
-  assert.equal(parsed.searchParams.get('parent_origin'), 'https://circuitgit-dev.github.io');
+  assert.equal(parsed.searchParams.get('parent_origin'), 'https://chipdock-dev.github.io');
   assert.equal(parsed.searchParams.get('tab'), 'recovery');
   assert.equal(parsed.searchParams.get('run_id'), 'run-42');
   assert.equal(parsed.hash, '#direct');

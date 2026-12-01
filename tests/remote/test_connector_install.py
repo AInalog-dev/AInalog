@@ -135,7 +135,7 @@ class ConnectorInstallTests(unittest.TestCase):
         node = rn.Node(
             routes=None,
             token='x' * 43,
-            origins=['https://circuitgit-dev.github.io'],
+            origins=['https://chipdock-dev.github.io'],
             node_id='0' * 32,
             public_url='http://127.0.0.1:8767',
         )
@@ -150,7 +150,7 @@ class ConnectorInstallTests(unittest.TestCase):
             handler.do_GET()
             return captured[0]
 
-        status, body = call_get('/health', 'https://circuitgit-dev.github.io')
+        status, body = call_get('/health', 'https://chipdock-dev.github.io')
         self.assertEqual(status, 200)
         self.assertTrue(body['ok'])
         self.assertTrue(body['data']['ready'])
@@ -160,7 +160,7 @@ class ConnectorInstallTests(unittest.TestCase):
         self.assertEqual(status, 403)
         self.assertFalse(body['ok'])
 
-        status, body = call_get('/health?foo=bar', 'https://circuitgit-dev.github.io')
+        status, body = call_get('/health?foo=bar', 'https://chipdock-dev.github.io')
         self.assertEqual(status, 400)
 
 

@@ -55,7 +55,7 @@ class ManagedSpiceOwlTests(unittest.TestCase):
             csp = res.getheader('Content-Security-Policy') or ''
             self.assertEqual(res.status, 200)
             self.assertIn("frame-ancestors 'self'", csp)
-            self.assertIn('https://circuitgit-dev.github.io', csp)
+            self.assertIn('https://chipdock-dev.github.io', csp)
             self.assertIn('http://127.0.0.1:8766', csp)
         finally:
             conn.close()

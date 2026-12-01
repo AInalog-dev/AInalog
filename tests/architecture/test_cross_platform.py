@@ -184,7 +184,7 @@ class CrossPlatformCompatTests(unittest.TestCase):
             with patch.object(library_workflow.LibraryWorkflow, '_assert_repository'):
                 wf = library_workflow.LibraryWorkflow(
                     tmp,
-                    'CircuitGit-dev/ChipDock',
+                    'ChipDock-dev/ChipDock',
                     state_dir=str(Path(tmp) / '.local' / 'state'),
                 )
             seen = []
@@ -196,7 +196,7 @@ class CrossPlatformCompatTests(unittest.TestCase):
             with patch.object(library_workflow.subprocess, 'run', side_effect=fake_run):
                 wf._git('rev-parse', 'HEAD')
                 wf._git('update-index', '--cacheinfo', '100644,' + ('0' * 40) + ',a.scs', data=b'payload')
-                wf._gh('api', 'repos/CircuitGit-dev/ChipDock')
+                wf._gh('api', 'repos/ChipDock-dev/ChipDock')
             # Call 0: rev-parse (data=None) -> must pass stdin=DEVNULL
             self.assertEqual(seen[0][1].get('stdin'), subprocess.DEVNULL)
             self.assertNotIn('input', seen[0][1])

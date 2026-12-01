@@ -35,7 +35,7 @@
   "description": "ChipDock — The Git-native, AI-ready IC schematic, waveform, and simulation workbench.",
   "repository": {
     "type": "git",
-    "url": "https://github.com/CircuitGit-dev/ChipDock.git"
+    "url": "https://github.com/ChipDock-dev/ChipDock.git"
   },
   "license": "MIT"
 }

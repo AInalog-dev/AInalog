@@ -25,7 +25,7 @@ from browser_ssh_setup import LocalSshSetup
 from browser_library import LocalLibrary
 from library_workflow import LibraryWorkflow
 
-PUBLIC_URL = 'https://circuitgit-dev.github.io/ChipDock/'
+PUBLIC_URL = 'https://chipdock-dev.github.io/ChipDock/'
 
 
 def library_configuration(root, state):
@@ -216,7 +216,7 @@ def main():
             try:lock_file(remote_lock, nonblocking=True)
             except BlockingIOError:raise RuntimeError('已有服务使用此 AI 会话目录，未启动重复实例。')
             routes = AiRoutes(Service(config))
-            node = Node(routes, token, ['https://circuitgit-dev.github.io', *args.allow_origin], identity, 'http://127.0.0.1:'+str(browser.server_port), '本机 AI / 仿真助手')
+            node = Node(routes, token, ['https://chipdock-dev.github.io', *args.allow_origin], identity, 'http://127.0.0.1:'+str(browser.server_port), '本机 AI / 仿真助手')
             if gateway:
                 node.onboarding = gateway.app.onboarding
                 node.spiceowl_embed = gateway.app.spiceowl_embed
