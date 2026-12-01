@@ -121,12 +121,16 @@ export function createNodeClient({url,accessCode,fetchImpl=fetch,timeout=45000,o
     const library=['/library/read','/library/prepare','/library/review-request','/library/execute'].includes(path);
     const onboarding=isOnboardingRequest(path,method);
     const spiceowlEmbed=typeof path==='string'&&path.startsWith('/spiceowl/embed/')&&['GET','POST'].includes(method);
+    const agentSettings=(method==='GET'&&(path==='/agents'||path==='/mcp/status'))
+      ||(method==='POST'&&['/agents','/agents/probe','/mcp/install','/mcp/uninstall','/mcp/launch','/mcp/open-ui'].includes(path));
     const simulation=path==='/simulation/execute'||onboarding||spiceowlEmbed;
-    if(!['GET','POST'].includes(method)||(!path.startsWith('/ai/')&&path!=='/node/info'&&!library&&!simulation))throw Error('请求不属于运行节点接口。');
+    if(!['GET','POST'].includes(method)||(!path.startsWith('/ai/')&&path!=='/node/info'&&!library&&!simulation&&!agentSettings))throw Error('请求不属于运行节点接口。');
     const target=new URL(base+(path==='/node/info'?path:'/api'+path));
     const expected=new URL(base);
     if(target.origin!==expected.origin||!target.pathname.startsWith(expected.pathname.replace(/\/$/,'')+'/'))throw Error('节点接口越界。');
-    const budget=onboarding?onboardingTransportTimeout(path,method,body,requestTimeout):timeout;
+    const budget=onboarding
+      ? onboardingTransportTimeout(path,method,body,requestTimeout)
+      : (Number.isInteger(requestTimeout)&&requestTimeout>0&&requestTimeout<=120000?requestTimeout:timeout);
     const controller=new AbortController();pending.add(controller);const timer=setTimeout(()=>controller.abort(),budget);
     try {
       const response=await fetchImpl(target.href,{method,headers:{Accept:'application/json',Authorization:'Bearer '+secret,...(body===undefined?{}:{'Content-Type':'application/json'})},

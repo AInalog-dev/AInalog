@@ -17,6 +17,7 @@ import {clearSource} from '../vendor/rnl-viewer/text.js';
 import {renderHierarchy} from '../vendor/rnl-viewer/hierarchy.js';
 import {createLayout} from './layout.js';
 import {mountWorkspaceHub} from './workspace-hub.js';
+import {buildImportedRnlSource} from './project-import.js';
 import {whenVisible} from './lazy-slot.js';
 import {createCommitMessage} from '../../../modules/workspace/commit-message.js';
 import {createOnboardingBridge,snapshotOnboardingSource} from '../remote/onboarding-bridge.js';
@@ -248,6 +249,21 @@ export async function mountStudio({ui:providedUI}={}){
     if(!current()){next.destroy();throw Error('窗口或电路已变化；请重新打开波形。');}
     onboardingWaveformMount=next;return next;
   }
+  async function importSpiceOwlRnl(msg){
+    if(!msg||typeof msg.text!=='string'||!msg.text.trim())throw Error('未收到可导入的网表或 RNL 源码。');
+    const fileName=String(msg.fileName||msg.file_name||`${msg.projectName||msg.project_name||'spiceowl_schematic'}.scs`);
+    const supportFiles=msg.supportFiles&&typeof msg.supportFiles==='object'
+      ? msg.supportFiles
+      : (msg.support_files&&typeof msg.support_files==='object'?msg.support_files:{});
+    const rnlSource=buildImportedRnlSource({entryPath:fileName,fileName,text:msg.text,supportFiles});
+    await openNativeSource(rnlSource,false);
+    fit();
+    ui.slots.schematic?.setVisible(true);
+    ui.setNativeState({loading:false,hidden:false});
+    $('studio-native-note').textContent=`已从 SpiceOwl 导入原理图 · ${fileName}`;
+    notify(`已在原理图画布打开 SpiceOwl 导出的 ${fileName}`);
+    return true;
+  }
   const libraryBridge=createLibraryBridge();
   let libraryManager=null,activeLibrarySelection=null;
   const librarySelectionListeners=new Set();
@@ -259,7 +275,7 @@ export async function mountStudio({ui:providedUI}={}){
   };
   const emitLibrarySelection=()=>{const scope=librarySelectionScope();for(const fn of librarySelectionListeners)try{fn(scope);}catch{}};
   const getSimulationMode=()=>!state.active?.configurations?.length||!!doc&&(!manifest||!doc.path.startsWith('/'+manifest.id+'/'))?'environment':'project';
-  const host=Object.freeze({version:1,agentAssistance,requestAgentAssistance:request=>agentAssistance.request(request),context:contextOwner.api,gateway:api,slots:ui.slots,registerCommand:register,notify,plot,onboarding,onboardingSync,spiceowl,openExternalUrl,getSpiceOwlCircuit,libraryBridge,getSimulationMode,
+  const host=Object.freeze({version:1,agentAssistance,requestAgentAssistance:request=>agentAssistance.request(request),context:contextOwner.api,gateway:api,slots:ui.slots,registerCommand:register,notify,plot,onboarding,onboardingSync,spiceowl,openExternalUrl,getSpiceOwlCircuit,onImportRnl:importSpiceOwlRnl,libraryBridge,getSimulationMode,
     openLibraryManager:()=>libraryManager?.show?.(),getLibrarySelection:librarySelectionScope,subscribeLibrarySelection:fn=>{librarySelectionListeners.add(fn);return()=>librarySelectionListeners.delete(fn);},
     ...(ui.slots.waveforms?{openOnboardingWaveforms,openSpiceOwlWaveforms}:{}),getOnboardingSource,getProject:identity,getRuns:()=>clone(state.jobs),selectRun,openSource:openCanonicalEditor,createCommitMessage:options=>createCommitMessage({gateway:api,...options}),versioning:Object.freeze({sync:syncRepository}),async refresh({project=false,runs=false}={}){if(project)await loadProject();if(runs)await refreshRuns();}});
   let healthCaps=null;

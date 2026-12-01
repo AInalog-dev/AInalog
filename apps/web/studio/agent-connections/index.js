@@ -42,7 +42,7 @@ function useStyle(document) {
  * @param {{connection?: import('./config.js').Connection}} options
  * @returns {{show: Function, hide: Function, updateConnection: Function, getState: Function, destroy: Function}}
  */
-export function mount(host, {connection} = {}) {
+export function mount(host, {connection, onAgentChanged} = {}) {
   if (!host || typeof host.registerCommand !== 'function') {
     throw new TypeError('AI / MCP connections requires host.registerCommand');
   }
@@ -136,6 +136,9 @@ export function mount(host, {connection} = {}) {
     agentSettings = mountAgentSettings(local, {request, onApplied: (next, protoMode = 'acp') => {
       codexSection.hidden = protoMode !== 'acp' || next !== 'codex';
       if (protoMode === 'acp' && next === 'codex') void localCodex?.refresh();
+      if (typeof onAgentChanged === 'function') {
+        try { onAgentChanged({kind: next, protoMode}); } catch {}
+      }
     }});
     localCodex = mountLocalCodex(codexSection, {request});
     local.append(codexSection);

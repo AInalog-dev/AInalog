@@ -37,6 +37,8 @@ ONBOARDING_WRITES = {'netlist','ssh-browse','ssh-import','ssh-export-schematic',
 SPICEOWL_EMBED_PREFIX = '/api/spiceowl/embed/'
 SPICEOWL_EMBED_READS = {'status', 'summary', 'waveforms/catalog', 'waveforms/window'}
 SPICEOWL_EMBED_WRITES = {'sync-circuit', 'watch-toggle', 'direct-read', 'direct-control'}
+AGENT_GET_ROUTES = {'/api/agents', '/api/mcp/status'}
+AGENT_POST_ROUTES = {'/api/agents', '/api/agents/probe', '/api/mcp/install', '/api/mcp/uninstall', '/api/mcp/launch', '/api/mcp/open-ui'}
 
 def onboarding_entry_origin(headers):
     # This header is provenance only. The bearer/pairing guards run first.
@@ -132,6 +134,53 @@ class GatewaySpiceOwlEmbed:
             payload['parent_origin'] = parent_origin
         return self.gateway.request(SPICEOWL_EMBED_PREFIX + sub, payload, route_timeout=90)
 
+class LocalAgentController:
+    """Paired-local bridge for 7-backend ACP/Codex settings and persistent /mcp setup."""
+    def __init__(self, app, gateway_url, *, reload_routes=None):
+        self.app = app
+        self.gateway_url = str(gateway_url).rstrip('/')
+        self.reload_routes = reload_routes
+
+    def read(self):
+        return self.app.agent_settings()
+
+    def probe(self, body):
+        return self.app.probe_agent(body)
+
+    def save(self, body):
+        result = self.app.save_agent_settings(body, self.gateway_url)
+        if callable(self.reload_routes):
+            self.reload_routes(result)
+        return result
+
+    def mcp_status(self):
+        return self.app.mcp_status(self.gateway_url)
+
+    def mcp_install(self, backend):
+        import mcp_connector
+        res = mcp_connector.install_mcp_config(
+            backend, mcp_url=self.gateway_url + '/mcp', token=self.app.get_mcp_token(),
+        )
+        res['setup'] = self.mcp_status()
+        return res
+
+    def mcp_uninstall(self, backend):
+        import mcp_connector
+        res = mcp_connector.uninstall_mcp_config(backend)
+        res['setup'] = self.mcp_status()
+        return res
+
+    def mcp_launch(self, backend):
+        import mcp_connector
+        return mcp_connector.launch_agent_desktop_app(backend)
+
+    def mcp_open_ui(self, project_id=None, open_browser=True):
+        import mcp_connector
+        return mcp_connector.open_circuitgit_ui(
+            self.gateway_url, project_id=project_id, open_browser=bool(open_browser),
+        )
+
+
 def node_config(config_path=None, gateway_url='http://127.0.0.1:8766', state_dir=None, codex_bin=None):
     config = load_config(config_path) if config_path else {'gateway_url': gateway_url}
     # Never reuse an existing web host's session registry or approval state.
@@ -203,6 +252,7 @@ class Node:
         self.simulation = None
         self.onboarding = None
         self.spiceowl_embed = None
+        self.agents = None
         self.onboarding_review_base = getattr(getattr(getattr(routes, 'service', None), 'gateway', None), 'origin', None)
 
     def onboarding_result(self, data):
@@ -243,7 +293,9 @@ class Node:
                                  'simulation_onboarding_native_entry': onboarding_enabled,
                                  'simulation_onboarding_ssh_import': onboarding_enabled and getattr(self.onboarding, 'ssh_import_enabled', True),
                                  'local_ssh_setup': self.ssh_setup is not None and self.public_origin.startswith('http://127.0.0.1:') and not self.prefix,
-                                 'local_login': self.login is not None and self.public_origin.startswith('http://127.0.0.1:') and not self.prefix},
+                                 'local_login': self.login is not None and self.public_origin.startswith('http://127.0.0.1:') and not self.prefix,
+                                 'agent_settings': self.agents is not None and self.public_origin.startswith('http://127.0.0.1:') and not self.prefix,
+                                 'mcp_connector': self.agents is not None and self.public_origin.startswith('http://127.0.0.1:') and not self.prefix},
                 'automatic_model_start': False,
                 'library_activity': self.library.activity() if self.library else {'running_actions': 0}}
 
@@ -300,6 +352,13 @@ class Handler(BaseHTTPRequestHandler):
         if (not self.node.login or not self.node.pairing.accepts(
                 self.headers.get('Authorization', '')[7:], self.headers.get('Origin'))):
             raise PermissionError('Official login requires a confirmed local browser connection')
+
+    def agents_guard(self):
+        self.local_guard()
+        token, browser_origin = self.browser_identity()
+        if not self.node.agents or not self.node.pairing.accepts(token, browser_origin):
+            raise PermissionError('Agent & MCP settings require a confirmed local browser connection')
+        return self.node.agents
 
     def body(self, limit=MAX_BODY):
         if self.headers.get('Transfer-Encoding') or len(self.headers.get_all('Content-Length', [])) != 1:
@@ -432,7 +491,7 @@ class Handler(BaseHTTPRequestHandler):
             path, _ = self.route()
             onboarding_route=path.startswith(ONBOARDING_PREFIX) and path[len(ONBOARDING_PREFIX):] in ONBOARDING_READS|ONBOARDING_WRITES
             spiceowl_embed_route=path.startswith(SPICEOWL_EMBED_PREFIX) and path[len(SPICEOWL_EMBED_PREFIX):] in SPICEOWL_EMBED_READS|SPICEOWL_EMBED_WRITES
-            if path not in ('/node/info', '/health') and path not in LIBRARY_ROUTES and path != SIMULATION_ROUTE and not onboarding_route and not spiceowl_embed_route and not (path.startswith('/api/ai/') and path[8:] in GET_ROUTES | POST_ROUTES):
+            if path not in ('/node/info', '/health') and path not in LIBRARY_ROUTES and path not in (AGENT_GET_ROUTES | AGENT_POST_ROUTES) and path != SIMULATION_ROUTE and not onboarding_route and not spiceowl_embed_route and not (path.startswith('/api/ai/') and path[8:] in GET_ROUTES | POST_ROUTES):
                 raise ValueError('Unknown preflight route')
             if self.headers.get('Access-Control-Request-Method') not in ('GET', 'POST'):
                 raise PermissionError('Method is not allowed')
@@ -468,6 +527,11 @@ class Handler(BaseHTTPRequestHandler):
             path, qs = self.route()
             if path == '/node/info' and not qs:
                 data = self.node.info()
+            elif path in AGENT_GET_ROUTES:
+                if qs:
+                    raise ValueError('Agent & MCP status routes do not accept query fields')
+                agents = self.agents_guard()
+                data = agents.read() if path == '/api/agents' else agents.mcp_status()
             elif path.startswith(SPICEOWL_EMBED_PREFIX) and path[len(SPICEOWL_EMBED_PREFIX):] in SPICEOWL_EMBED_READS:
                 embed = self.node.spiceowl_embed
                 if embed is None:
@@ -552,6 +616,34 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(200, {'ok': True, 'data': data}); return
             self.guard()
             path, qs = self.route()
+            if path in AGENT_POST_ROUTES:
+                if qs:
+                    raise ValueError('Agent & MCP write routes do not accept query fields')
+                agents = self.agents_guard()
+                body = self.body(65536)
+                if path == '/api/agents':
+                    data = agents.save(body)
+                elif path == '/api/agents/probe':
+                    data = agents.probe(body)
+                elif path == '/api/mcp/install':
+                    if set(body) != {'backend'}:
+                        raise ValueError('MCP install requires only backend')
+                    data = agents.mcp_install(body['backend'])
+                elif path == '/api/mcp/uninstall':
+                    if set(body) != {'backend'}:
+                        raise ValueError('MCP uninstall requires only backend')
+                    data = agents.mcp_uninstall(body['backend'])
+                elif path == '/api/mcp/launch':
+                    if set(body) != {'backend'}:
+                        raise ValueError('MCP launch requires only backend')
+                    data = agents.mcp_launch(body['backend'])
+                elif path == '/api/mcp/open-ui':
+                    if set(body) - {'project_id', 'open_browser'}:
+                        raise ValueError('MCP open-ui accepts only optional project_id and open_browser')
+                    data = agents.mcp_open_ui(project_id=body.get('project_id'), open_browser=bool(body.get('open_browser', True)))
+                else:
+                    raise ValueError('Unknown Agent & MCP route')
+                self.send(200, {'ok': True, 'data': data}); return
             if path.startswith(SPICEOWL_EMBED_PREFIX) and path[len(SPICEOWL_EMBED_PREFIX):] in SPICEOWL_EMBED_WRITES:
                 token, browser_origin = self.browser_identity()
                 if not self.node.pairing.accepts(token, browser_origin):

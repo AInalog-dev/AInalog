@@ -269,7 +269,64 @@ def mcp_tool_definitions() -> list[dict]:
             'description': 'Inspect the embedded SpiceOwl bridge and read-only simulation store availability.',
             'inputSchema': {'type': 'object', 'properties': {}, 'additionalProperties': False},
         },
+        {
+            'name': 'ic_spiceowl_direct_read',
+            'description': (
+                'Read live local state from the embedded SpiceOwl simulation engine through CircuitGit '
+                '(hosts, runs, run_detail, batch_list, batch_detail, watch_script, watch_events, scope_reports, '
+                'waveform_index, waveform_measure, skills). Read-only; never starts a second Agent or implicit SSH.'
+            ),
+            'inputSchema': {
+                'type': 'object',
+                'properties': {
+                    'operation': {'type': 'string', 'minLength': 1, 'maxLength': 64},
+                    'arguments': {'type': 'object'},
+                },
+                'required': ['operation'],
+                'additionalProperties': False,
+            },
+        },
+        {
+            'name': 'ic_spiceowl_direct_control',
+            'description': (
+                'Run safe non-destructive embedded SpiceOwl operations via CircuitGit MCP '
+                '(instant_report, save_ai_report, instant_scope_report, save_scope_report, '
+                'test_watch_script, run_status, sync_circuit). '
+                'Operations that mutate remote runs or Night Watch config still require interactive approval in CircuitGit Studio.'
+            ),
+            'inputSchema': {
+                'type': 'object',
+                'properties': {
+                    'operation': {
+                        'type': 'string',
+                        'enum': [
+                            'instant_report',
+                            'save_ai_report',
+                            'instant_scope_report',
+                            'save_scope_report',
+                            'test_watch_script',
+                            'run_status',
+                            'sync_circuit',
+                        ],
+                    },
+                    'arguments': {'type': 'object'},
+                },
+                'required': ['operation'],
+                'additionalProperties': False,
+            },
+        },
     ]
+
+
+_SAFE_MCP_SPICEOWL_CONTROL_OPS = frozenset({
+    'instant_report',
+    'save_ai_report',
+    'instant_scope_report',
+    'save_scope_report',
+    'test_watch_script',
+    'run_status',
+    'sync_circuit',
+})
 
 
 def dispatch_workbench_mcp_tool(app, name: str, args: dict, *, ui_base_url: str, browser_opener=None):
@@ -282,13 +339,40 @@ def dispatch_workbench_mcp_tool(app, name: str, args: dict, *, ui_base_url: str,
             browser_opener=browser_opener,
         )
     if name == 'ic_projects':
+        if hasattr(app.workspace, 'describe'):
+            return app.workspace.describe()
         return app.workspace.list_projects()
     if name == 'ic_read':
         pid = args.get('project_id')
         if not isinstance(pid, str) or not pid.strip():
             raise ValueError('project_id is required')
+        pid = pid.strip()
         path = args.get('path')
-        data = app.workspace.read_file(pid, path if isinstance(path, str) and path else None)
+        req_path = path.strip() if isinstance(path, str) and path.strip() else None
+        if hasattr(app.workspace, 'file'):
+            proj_meta = None
+            if hasattr(app.workspace, 'describe'):
+                desc = app.workspace.describe()
+                for row in (desc.get('projects') or []):
+                    if isinstance(row, dict) and row.get('id') == pid:
+                        proj_meta = row
+                        break
+            if proj_meta is None and hasattr(app.workspace, 'projects') and isinstance(app.workspace.projects, dict):
+                raw_proj = app.workspace.projects.get(pid)
+                if isinstance(raw_proj, dict):
+                    proj_meta = {'id': raw_proj.get('id', pid), 'name': raw_proj.get('name', pid), 'source_path': raw_proj.get('source_path')}
+            if proj_meta is None:
+                raise FileNotFoundError(f'Unknown project: {pid}')
+            target_path = req_path or proj_meta.get('source_path')
+            if not isinstance(target_path, str) or not target_path:
+                raise ValueError(f'No source_path configured for project: {pid}')
+            file_data = app.workspace.file(target_path)
+            return {
+                'project': proj_meta,
+                'file': file_data,
+                'geometry': {'available': bool(getattr(app, 'geometry', None))},
+            }
+        data = app.workspace.read_file(pid, req_path)
         return {
             'project': data.get('project'),
             'file': data.get('file'),
@@ -297,7 +381,8 @@ def dispatch_workbench_mcp_tool(app, name: str, args: dict, *, ui_base_url: str,
     if name == 'ic_diff_preview':
         return app.workspace.preview(args['base_commit'], args['changes'])
     if name == 'ic_jobs':
-        rows = [app.public_job(r) for r in app.runner.list_runs()]
+        runs = app.runner.list() if hasattr(app.runner, 'list') else app.runner.list_runs()
+        rows = [app.public_job(r) for r in runs]
         return {'jobs': rows}
     if name == 'ic_job_results':
         rid = args.get('run_id')
@@ -326,6 +411,26 @@ def dispatch_workbench_mcp_tool(app, name: str, args: dict, *, ui_base_url: str,
             'embed_status': embed.status(parent_origin=ui_base_url) if (embed and embed.available) else None,
             'readonly_enabled': bool(reads and reads.enabled),
         }
+    if name == 'ic_spiceowl_direct_read':
+        embed = getattr(app, 'spiceowl_embed', None)
+        if not (embed and embed.available):
+            raise ValueError('Embedded SpiceOwl engine is not available in this workspace.')
+        op = str(args.get('operation') or '').strip()
+        if not op:
+            raise ValueError('operation is required')
+        op_args = args.get('arguments') if isinstance(args.get('arguments'), dict) else {}
+        return embed.direct_read(op, op_args)
+    if name == 'ic_spiceowl_direct_control':
+        embed = getattr(app, 'spiceowl_embed', None)
+        if not (embed and embed.available):
+            raise ValueError('Embedded SpiceOwl engine is not available in this workspace.')
+        op = str(args.get('operation') or '').strip()
+        if op not in _SAFE_MCP_SPICEOWL_CONTROL_OPS:
+            raise ValueError(
+                f'Operation {op!r} requires manual approval inside CircuitGit Studio and is not allowed on headless /mcp.'
+            )
+        op_args = args.get('arguments') if isinstance(args.get('arguments'), dict) else {}
+        return embed.direct_control(op, op_args)
     raise ValueError(f'Unknown CircuitGit MCP tool: {name}')
 
 

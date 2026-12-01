@@ -1,5 +1,6 @@
 import {createAgentAssistance} from '../ai/assistance.js';
 import {createLayout} from '../studio/layout.js';
+import {mount as mountAgentConnections} from '../studio/agent-connections/index.js';
 import {mountWorkspaceHub} from '../studio/workspace-hub.js';
 import {mountWelcomeGuide} from '../studio/welcome-guide.js';
 import {buildImportedRnlSource,createProjectImporter} from '../studio/project-import.js';
@@ -898,6 +899,30 @@ export async function mountStudio({ui:providedUI}={}) {
         if(/未检测到本机连接助手/.test(msg))workspaceHub?.open({feature:'连接本机 Agent 与远端 SSH 仿真'});
         ui.notify(msg,{kind:'error'});
       });
+  const activeNodeClient=()=>remoteAI?.getClient?.()||pairedFromOnboarding?.client||null;
+  const agentConnections=mountAgentConnections({
+    registerCommand:host.registerCommand,
+    gateway:{
+      request:async(path,options)=>{
+        const client=activeNodeClient();
+        if(!client)throw Error('请先连接本机连接器后再配置 Agent / MCP。');
+        return client.request(path,options);
+      },
+    },
+  },{
+    onAgentChanged:()=>{
+      void remoteAI?.refreshAccount?.().catch(()=>{});
+      workspaceHub?.update();
+    },
+  });
+  window.addEventListener('pagehide',()=>agentConnections.destroy(),{once:true});
+  host.openAgentConnections=()=>{
+    if(!activeNodeClient()){
+      workspaceHub?.requireConnector('配置本机 AI Agent（Codex / Claude / Gemini / DeepSeek / Cursor / OpenCode / Kimi）与持久化 MCP');
+      return;
+    }
+    agentConnections.show();
+  };
   workspaceHub=mountWorkspaceHub({
     toolbar:$('studio-toolbar'),
     mode:'demo',
@@ -905,6 +930,7 @@ export async function mountStudio({ui:providedUI}={}) {
     subscribe:subscribeHub,
     onConnect:connectDirect,
     onDisconnect:()=>{remoteAI?.disconnect?.();host.onboarding.disconnect();},
+    onOpenConnections:host.openAgentConnections,
     onOpenAI:()=>{ui.slots.ai.setVisible(true);void aiLoader.ensure();},
     onOpenSimulation:()=>{showSpiceOwl();},
   });

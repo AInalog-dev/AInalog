@@ -38,6 +38,20 @@ class LocalLogin:
 
     def status(self):
         with self.lock:
+            if self.config.get('agent_backend') == 'acp':
+                kind = str(self.config.get('agent_kind') or 'acp')
+                return {
+                    'account': {
+                        'account_type': 'acp',
+                        'login_status': 'signed_in',
+                        'plan_type': kind,
+                        'requires_openai_auth': False,
+                    },
+                    'login_id': None,
+                    'login_state': 'idle',
+                    'can_login': False,
+                    'credentials_returned': False,
+                }
             account = project_account(self.call(self.runtime(), 'account/read', {'refreshToken': False}))
             with self.events_lock:
                 result = self.login_result.get(self.login_id)
@@ -48,6 +62,8 @@ class LocalLogin:
 
     def start(self):
         with self.lock:
+            if self.config.get('agent_backend') == 'acp':
+                raise Failure('login_not_needed', '当前已使用本机 ACP Agent（复用对应本机 CLI 登录态），无需 ChatGPT 登录。', 4)
             rpc = self.runtime()
             account = project_account(self.call(rpc, 'account/read', {'refreshToken': False}))
             if account['login_status'] != 'signed_out' or account['requires_openai_auth'] is not True:

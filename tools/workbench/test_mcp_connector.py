@@ -199,20 +199,33 @@ class FakeWorkbenchApp:
         self.ai = None
         self.library = None
         self.spiceowl_reads = mock.Mock(enabled=False)
-        self.spiceowl_embed = mock.Mock(available=False)
+        self.spiceowl_embed = mock.Mock(available=True)
+        self.spiceowl_embed.status.return_value = {'available': True, 'running': True, 'port': 18765}
+        self.spiceowl_embed.direct_read.side_effect = lambda op, a: {'op': op, 'args': a, 'hosts': []}
+        self.spiceowl_embed.direct_control.side_effect = lambda op, a: {'op': op, 'args': a, 'ok': True}
         self.mcp_base_url = None
         self._mcp_token_cache = None
 
         class _WS:
-            def list_projects(self):
-                return {'projects': [{'id': 'demo-inv', 'name': 'CMOS Inverter'}]}
+            projects = {'demo-inv': {'id': 'demo-inv', 'name': 'CMOS Inverter', 'source_path': 'design/inv.rnl'}}
+
+            def describe(self):
+                return {'repo': 'demo', 'projects': [{'id': 'demo-inv', 'name': 'CMOS Inverter', 'source_path': 'design/inv.rnl'}]}
+
+            def file(self, path):
+                if path != 'design/inv.rnl':
+                    raise FileNotFoundError(path)
+                return {'path': path, 'content': 'rnl 0.3\nmodule inv\n', 'sha256': 'abc123', 'base_commit': 'deadbeef', 'editable': True}
 
         class _Runner:
-            def list_runs(self):
-                return []
+            def list(self):
+                return [{'run_id': 'run_001', 'state': 'complete'}]
 
         self.workspace = _WS()
         self.runner = _Runner()
+
+    def public_job(self, r):
+        return {'run_id': r['run_id'], 'state': r['state']}
 
     def get_mcp_token(self):
         if self._mcp_token_cache is None:
@@ -306,7 +319,47 @@ class McpHttpHandlerTests(unittest.TestCase):
         c4, r4 = self.req('POST', '/mcp', {'jsonrpc': '2.0', 'id': 4, 'method': 'tools/call',
                                            'params': {'name': 'ic_projects', 'arguments': {}}}, headers=auth)
         self.assertEqual(c4, 200)
+        self.assertFalse(r4['result']['isError'])
         self.assertIn('demo-inv', r4['result']['content'][0]['text'])
+
+        # ic_read using real Workspace.describe() + Workspace.file()
+        c_read, r_read = self.req('POST', '/mcp', {'jsonrpc': '2.0', 'id': 41, 'method': 'tools/call',
+                                                   'params': {'name': 'ic_read', 'arguments': {'project_id': 'demo-inv'}}}, headers=auth)
+        self.assertEqual(c_read, 200)
+        self.assertFalse(r_read['result']['isError'])
+        read_payload = json.loads(r_read['result']['content'][0]['text'])
+        self.assertEqual(read_payload['file']['path'], 'design/inv.rnl')
+        self.assertIn('module inv', read_payload['file']['content'])
+
+        # ic_jobs using real Runner.list()
+        c_jobs, r_jobs = self.req('POST', '/mcp', {'jsonrpc': '2.0', 'id': 42, 'method': 'tools/call',
+                                                   'params': {'name': 'ic_jobs', 'arguments': {}}}, headers=auth)
+        self.assertEqual(c_jobs, 200)
+        self.assertFalse(r_jobs['result']['isError'])
+        jobs_payload = json.loads(r_jobs['result']['content'][0]['text'])
+        self.assertEqual(jobs_payload['jobs'][0]['run_id'], 'run_001')
+
+        # Embedded SpiceOwl direct read & safe direct control via /mcp
+        self.assertIn('ic_spiceowl_direct_read', names)
+        self.assertIn('ic_spiceowl_direct_control', names)
+        c_so_r, r_so_r = self.req('POST', '/mcp', {'jsonrpc': '2.0', 'id': 43, 'method': 'tools/call',
+                                                   'params': {'name': 'ic_spiceowl_direct_read', 'arguments': {'operation': 'hosts'}}}, headers=auth)
+        self.assertEqual(c_so_r, 200)
+        self.assertFalse(r_so_r['result']['isError'])
+        self.assertEqual(json.loads(r_so_r['result']['content'][0]['text'])['op'], 'hosts')
+
+        c_so_c, r_so_c = self.req('POST', '/mcp', {'jsonrpc': '2.0', 'id': 44, 'method': 'tools/call',
+                                                   'params': {'name': 'ic_spiceowl_direct_control', 'arguments': {'operation': 'instant_report', 'arguments': {'run_id': 'r1'}}}}, headers=auth)
+        self.assertEqual(c_so_c, 200)
+        self.assertFalse(r_so_c['result']['isError'])
+        self.assertTrue(json.loads(r_so_c['result']['content'][0]['text'])['ok'])
+
+        # Destructive SpiceOwl control ops stay blocked on headless /mcp
+        c_so_blk, r_so_blk = self.req('POST', '/mcp', {'jsonrpc': '2.0', 'id': 45, 'method': 'tools/call',
+                                                       'params': {'name': 'ic_spiceowl_direct_control', 'arguments': {'operation': 'run_cancel', 'arguments': {'run_id': 'r1'}}}}, headers=auth)
+        self.assertEqual(c_so_blk, 200)
+        self.assertTrue(r_so_blk['result']['isError'])
+        self.assertIn('manual approval', r_so_blk['result']['content'][0]['text'])
 
         # /api/mcp/open-ui with CSRF
         c5, r5 = self.req('POST', '/api/mcp/open-ui', {'open_browser': False}, csrf=True)

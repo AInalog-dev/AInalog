@@ -265,4 +265,55 @@ class Tests(unittest.TestCase):
         self.assertEqual(calls,[('run',body['arguments'],body['idempotency_key'],'paired-helper')])
         self.assertEqual(self.routes.calls,[])
 
+    def test_paired_local_agent_and_mcp_routes_enforce_pairing_and_reload(self):
+        from browser_login import LocalLogin
+        reloaded=[]
+        class StubApp:
+            def agent_settings(self):
+                return {'schema':'circuitgit.agent-settings.v1','current':{'kind':'codex'},'catalog':[{'kind':'codex'},{'kind':'gemini'}]}
+            def probe_agent(self,body):
+                return {'schema':'ic.ai.agent-probe.v1','status':'ready','kind':body.get('kind')}
+            def save_agent_settings(self,body,gw):
+                return {'schema':'circuitgit.agent-settings.v1','current':{'kind':body.get('kind')},'gateway_url':gw}
+            def mcp_status(self,gw):
+                return {'mcp_url':gw+'/mcp','ui_url':gw,'clients':{'cursor':{'id':'cursor','installed':False}}}
+            def get_mcp_token(self):
+                return 'tok_local_test_1234567890'
+        self.server.node=node.Node(self.routes,TOKEN,[ORIGIN],'local-test',self.base)
+        self.server.node.agents=node.LocalAgentController(StubApp(),'http://127.0.0.1:18766',reload_routes=lambda r:reloaded.append(r))
+        # Info advertises agent_settings & mcp_connector on loopback local connector.
+        st_info,_,info_body=self.call('/node/info',prefix='')
+        self.assertEqual(st_info,200)
+        self.assertTrue(info_body['data']['capabilities']['agent_settings'])
+        self.assertTrue(info_body['data']['capabilities']['mcp_connector'])
+        # Unpaired owner bearer token is denied for local agent/MCP routes.
+        self.assertEqual(self.call('/api/agents',prefix='')[0],403)
+        self.assertEqual(self.call('/api/mcp/status',prefix='')[0],403)
+        self.assertEqual(self.call('/api/agents','POST',{'kind':'gemini'},prefix='')[0],403)
+        # Confirmed local browser pairing succeeds.
+        rid,csrf=self.server.node.pairing.create(ORIGIN,'p'*32)
+        code=self.server.node.pairing.decide(rid,csrf,True)['accessCode']
+        headers={'Authorization':'Bearer '+code}
+        st_opt,_,_=self.call('/api/agents','OPTIONS',prefix='',headers={'Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'Authorization, Content-Type'})
+        self.assertEqual(st_opt,204)
+        st_get,_,body_get=self.call('/api/agents',prefix='',headers=headers)
+        self.assertEqual(st_get,200)
+        self.assertEqual(body_get['data']['current']['kind'],'codex')
+        st_mcp,_,body_mcp=self.call('/api/mcp/status',prefix='',headers=headers)
+        self.assertEqual(st_mcp,200)
+        self.assertEqual(body_mcp['data']['mcp_url'],'http://127.0.0.1:18766/mcp')
+        st_save,_,body_save=self.call('/api/agents','POST',{'kind':'gemini'},prefix='',headers=headers)
+        self.assertEqual(st_save,200)
+        self.assertEqual(body_save['data']['current']['kind'],'gemini')
+        self.assertEqual(len(reloaded),1)
+        st_probe,_,body_probe=self.call('/api/agents/probe','POST',{'kind':'gemini'},prefix='',headers=headers)
+        self.assertEqual(st_probe,200)
+        self.assertEqual(body_probe['data']['status'],'ready')
+        # ACP mode bypasses Codex-only LocalLogin cleanly without spawning Codex.
+        acp_login=LocalLogin({'agent_backend':'acp','agent_kind':'gemini'})
+        status=acp_login.status()
+        self.assertEqual(status['account']['account_type'],'acp')
+        self.assertEqual(status['account']['login_status'],'signed_in')
+        self.assertFalse(status['can_login'])
+
 if __name__ == '__main__':unittest.main()

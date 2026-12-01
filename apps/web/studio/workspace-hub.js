@@ -240,9 +240,13 @@ export function mountWorkspaceHub({
     const actions = el('div', 'cg-hub-actions');
     if (mode === 'demo') {
       if (!anyConnected && typeof onConnect === 'function') {
-        const directAuth = el('button', connectorState === 'missing' ? '' : 'cg-hub-primary', s.connecting ? '正在授权…' : '立即授权并连接');
+        const directAuth = el('button', connectorState === 'ready' ? 'cg-hub-primary' : '',
+          connectorState === 'ready' ? (s.connecting ? '正在授权…' : '立即授权并连接') : '直接打开授权页');
         directAuth.type = 'button';
         directAuth.disabled = Boolean(s.connecting);
+        if (connectorState !== 'ready') {
+          directAuth.title = '仅当你确认本机 127.0.0.1:8767 已启动时使用；未启动请先安装或点击左侧检测按钮。';
+        }
         directAuth.onclick = () => {
           requiredFeature = '';
           dialog.close();
@@ -251,13 +255,26 @@ export function mountWorkspaceHub({
         if (connectorState === 'ready') {
           actions.append(directAuth);
         } else {
-          const wakeBtn = el('button', connectorState === 'missing' ? 'cg-hub-primary' : '',
-            connectorState === 'waking' ? '正在唤起本机连接器…' : connectorState === 'missing' ? '我已启动，重新检测' : '通过 circuitgit:// 唤起');
+          const wakeBtn = el('button', 'cg-hub-primary',
+            connectorState === 'waking'
+              ? '正在检测 / 唤起本机连接器…'
+              : connectorState === 'missing'
+                ? '我已启动，重新检测'
+                : '检测并唤起本机连接器');
           wakeBtn.type = 'button';
           wakeBtn.disabled = Boolean(s.connecting || connectorState === 'waking');
           wakeBtn.onclick = () => { void attemptWakeup(); };
-          actions.append(directAuth, wakeBtn);
+          actions.append(wakeBtn, directAuth);
         }
+      }
+      if (anyConnected && typeof onOpenConnections === 'function') {
+        const mcp = el('button', 'cg-hub-primary', '配置 AI / MCP 连接…');
+        mcp.type = 'button';
+        mcp.onclick = () => {
+          dialog.close();
+          void onOpenConnections();
+        };
+        actions.append(mcp);
       }
       if (anyConnected && typeof onDisconnect === 'function') {
         const disc = el('button', 'cg-hub-danger', '断开连接');

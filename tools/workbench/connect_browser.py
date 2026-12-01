@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'apps/codex'))
 from icwb.host import AiRoutes
 from icwb.service import Service
-from remote_node import Server, Handler, Node, GatewayOnboarding, GatewaySpiceOwlEmbed, node_config, node_identity
+from remote_node import Server, Handler, Node, GatewayOnboarding, GatewaySpiceOwlEmbed, LocalAgentController, node_config, node_identity
 from browser_login import LocalLogin
 from browser_development import LocalDevelopment
 from browser_ssh_setup import LocalSshSetup
@@ -120,6 +120,37 @@ def configuration(state):
     return value
 
 
+_SAVED_AGENT_KEYS = ('agent_kind', 'agent_backend', 'codex_bin', 'acp_bin', 'acp_profile', 'acp_args', 'mcp_connection')
+
+
+def _merge_saved_agent_config(base_config, state_cfg, config_path):
+    """Apply saved local agent settings (7-backend ACP/Codex) without overriding loopback gateway or state_dir."""
+    merged = dict(base_config)
+    for key in _SAVED_AGENT_KEYS:
+        merged.pop(key, None)
+    if not isinstance(state_cfg, dict) or config_path is None:
+        return merged
+    try:
+        import agent_settings
+        ai_path = agent_settings.client_path(config_path, state_cfg)
+        if not ai_path.is_file():
+            return merged
+        saved = json.loads(ai_path.read_text(encoding='utf-8'))
+        if not isinstance(saved, dict):
+            return merged
+        for key in _SAVED_AGENT_KEYS:
+            if key in saved and saved[key] is not None:
+                merged[key] = saved[key]
+        if merged.get('agent_backend') == 'acp':
+            merged.pop('codex_bin', None)
+        else:
+            for key in ('acp_bin', 'acp_profile', 'acp_args'):
+                merged.pop(key, None)
+    except Exception:
+        return dict(base_config)
+    return merged
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--state-dir', type=Path, default=ROOT / '.local/browser-helper')
@@ -155,32 +186,37 @@ def main():
         gateway_started = False
         thread = None
         cfg = None
+        config_path = state / 'workbench.local.json'
         try:
             gateway_url = args.gateway_url
             if not gateway_url:
                 cfg = library_runtime_configuration(configuration(state), ROOT, state)
                 import server as engineering
                 cfg = engineering.default_onboarding_configuration(cfg)
-                app = engineering.Application(cfg, ROOT / 'apps/web')
+                app = engineering.Application(cfg, ROOT / 'apps/web', config_path=config_path)
                 gateway = engineering.Server(('127.0.0.1', 0), engineering.Handler);gateway.app = app
                 thread = threading.Thread(target=gateway.serve_forever, daemon=True);thread.start();gateway_started = True
                 if getattr(app, 'simulation', None) is not None:
                     app.simulation.resume()
                 gateway_url = 'http://127.0.0.1:' + str(gateway.server_port)
-            config = node_config(gateway_url=gateway_url, state_dir=state / 'ai')
-            config.update(library_configuration(ROOT, state))
+                app.mcp_base_url = gateway_url
+            base_config = node_config(gateway_url=gateway_url, state_dir=state / 'ai')
+            base_config.update(library_configuration(ROOT, state))
             if app is not None and getattr(app.onboarding, 'review_authority_key_file', None):
-                config['onboarding_review_authority_key_file'] = str(app.onboarding.review_authority_key_file)
+                base_config['onboarding_review_authority_key_file'] = str(app.onboarding.review_authority_key_file)
             if app is not None and getattr(app, 'spiceowl_embed', None) is not None and app.spiceowl_embed.available:
-                config['spiceowl_embed'] = {'enabled': True}
+                base_config['spiceowl_embed'] = {'enabled': True}
+            if app is not None:
+                base_config['mcp_http'] = lambda: ({'url': gateway_url + '/mcp', 'token': app.get_mcp_token()})
             if cfg and cfg.get('simulation_direct'):
-                config['simulation_direct'] = dict(cfg['simulation_direct'])
+                base_config['simulation_direct'] = dict(cfg['simulation_direct'])
+            config = _merge_saved_agent_config(base_config, app.cfg if app is not None else None, config_path if app is not None else None)
             token, identity, _ = node_identity(Path(config['state_dir']))
             remote_lock = (Path(config['state_dir']) / 'remote-node.lock').open('a+b')
             try:lock_file(remote_lock, nonblocking=True)
             except BlockingIOError:raise RuntimeError('已有服务使用此 AI 会话目录，未启动重复实例。')
             routes = AiRoutes(Service(config))
-            node = Node(routes, token, ['https://circuitgit-dev.github.io', *args.allow_origin], identity, 'http://127.0.0.1:'+str(browser.server_port), '本机 Codex')
+            node = Node(routes, token, ['https://circuitgit-dev.github.io', *args.allow_origin], identity, 'http://127.0.0.1:'+str(browser.server_port), '本机 AI / 仿真助手')
             if gateway:
                 node.onboarding = gateway.app.onboarding
                 node.spiceowl_embed = gateway.app.spiceowl_embed
@@ -194,6 +230,31 @@ def main():
             if config.get('simulation_direct', {}).get('enabled') and callable(getattr(routes.service, 'execute_simulation', None)):
                 node.simulation = routes.service.execute_simulation
             node.development = LocalDevelopment(state / 'owner-settings', routes, node.pairing, node.url, workspace_hint=ROOT)
+            if app is not None:
+                def _reload_node_routes(_result=None):
+                    nonlocal routes
+                    next_cfg = _merge_saved_agent_config(base_config, app.cfg, config_path)
+                    next_routes = AiRoutes(Service(next_cfg))
+                    prev_routes = node.routes
+                    prev_login = node.login
+                    node.routes = next_routes
+                    routes = next_routes
+                    if node.development is not None:
+                        node.development.routes = next_routes
+                    if next_cfg.get('simulation_direct', {}).get('enabled') and callable(getattr(next_routes.service, 'execute_simulation', None)):
+                        node.simulation = next_routes.service.execute_simulation
+                    node.login = LocalLogin(next_cfg)
+                    if prev_login is not None:
+                        try:
+                            prev_login.close()
+                        except Exception:
+                            pass
+                    if prev_routes is not None and prev_routes is not next_routes:
+                        try:
+                            prev_routes.close()
+                        except Exception:
+                            pass
+                node.agents = LocalAgentController(app, gateway_url, reload_routes=_reload_node_routes)
             ssh_cfg_path = (cfg or {}).get('onboarding', {}).get('ssh_config') if isinstance(cfg, dict) else None
             ssh_dir = Path(ssh_cfg_path).expanduser().parent if isinstance(ssh_cfg_path, str) and ssh_cfg_path else Path.home() / '.ssh'
             node.ssh_setup = LocalSshSetup(ssh_dir, node.pairing, node.url)

@@ -87,14 +87,14 @@ export function mountRemoteNode(host) {
   const oneLineInstall=isWindows
     ? "$env:CIRCUITGIT_AUTOSTART='1'; irm https://circuitgit-dev.github.io/CircuitGit/install.ps1 | iex"
     : "curl -fsSL https://circuitgit-dev.github.io/CircuitGit/install.sh | CIRCUITGIT_AUTOSTART=1 bash";
-  const root=doc.createElement('section');root.className='cg-remote';root.setAttribute('aria-label','连接 Codex');
+  const root=doc.createElement('section');root.className='cg-remote';root.setAttribute('aria-label','连接本机 AI / Codex');
   root.innerHTML=`<div class="cg-node-welcome">
-    <strong>使用你的 Codex</strong><p>在本机确认授权后，自动检查 Codex 登录状态。无需填写地址或访问码。</p>
+    <strong>使用本机 AI 助手（Codex · ACP · MCP）</strong><p>在本机确认授权后，自动复用本机 Codex 登录，并可随时切换 Claude / Gemini / DeepSeek / Cursor / OpenCode / Kimi 或一键配置持久化 MCP，无需填写地址或访问码。</p>
     <button class="cg-primary" type="button" data-action="local">连接本机 Codex</button>
     <details class="cg-node-setup"><summary>首次使用？一键安装本机连接器（仅需一次）</summary>
       <p>打开${isWindows?' PowerShell ':' 终端 '}粘贴运行下方命令，脚本会让你选择安装路径、自动下载并注册 <code>circuitgit://</code> 网页一键唤醒（无压缩包安全拦截弹窗）：</p>
       <pre class="cg-node-install-cmd"><code>${oneLineInstall}</code></pre>
-      <small>需要 Python 3.11+ 和 Git；不会更改全局 Python 或 Codex 设置。安装完成后回来点「连接本机 Codex」即可。</small>
+      <small>需要 Python 3.11+ 和 Git；不会更改全局 Python 或本机 CLI 设置。安装完成后回来点「连接本机 Codex」即可。</small>
       <a href="${DOCS}" target="_blank" rel="noopener noreferrer">安装与后台自启说明 ↗</a>
     </details>
     <details class="cg-node-advanced"><summary>高级：连接自己的服务器</summary>
@@ -105,10 +105,10 @@ export function mountRemoteNode(host) {
         <button type="submit">授权并连接</button>
       </form>
     </details>
-    <small>本机未登录时可继续前往官方登录页。无需本机助手的纯云端订阅登录尚未接入。</small>
+    <small>本机未登录时可继续前往官方登录页，或在连接后切换到本机其他 ACP Agent。无需本机助手的纯云端订阅登录尚未接入。</small>
   </div>
   <div class="cg-node-connected" hidden>
-    <div class="cg-node-identity"><strong></strong><button type="button" data-action="disconnect">断开</button></div>
+    <div class="cg-node-identity"><strong></strong><button type="button" data-action="agent-connections" hidden>切换 Agent / MCP</button><button type="button" data-action="disconnect">断开</button></div>
     <div class="cg-node-account" hidden><span></span><button type="button" data-action="login" hidden>在官方页面登录 ChatGPT</button><button type="button" data-action="account-refresh">重新检查</button></div>
     <div class="cg-node-project"><select aria-label="选择协作项目"><option value="">选择项目</option></select><button type="button" data-action="open-project">打开对话</button><button type="button" data-action="use-canvas">同步当前项目</button></div>
     <p class="cg-context-label">选择项目后自动切换画布到项目顶层原理图，AI 可协作查看与编辑项目内所有层级模块。</p>
@@ -123,7 +123,7 @@ export function mountRemoteNode(host) {
   parent.element.replaceChildren(root);
   const $=s=>root.querySelector(s),welcome=$('.cg-node-welcome'),form=$('form'),connected=$('.cg-node-connected'),status=$('.cg-node-status'),chat=$('.cg-node-chat'),projects=$('.cg-node-project select');
   const projectBar=$('.cg-ai-project-bar'),projectBarSelect=$('.cg-ai-project-select'),browseProjectsButton=$('[data-action=browse-projects]'),importProjectButton=$('[data-action=import-project]');
-  const localButton=$('[data-action=local]'),openButton=$('[data-action=open-project]'),canvasButton=$('[data-action=use-canvas]'),loginButton=$('[data-action=login]');
+  const localButton=$('[data-action=local]'),openButton=$('[data-action=open-project]'),canvasButton=$('[data-action=use-canvas]'),loginButton=$('[data-action=login]'),agentConnButton=$('[data-action=agent-connections]');
   const initialSettings=doc.createElement('div'),initialToggle=doc.createElement('button'),initialHint=doc.createElement('span'),settingsHome=doc.createElement('div'),connectionSettings=doc.createElement('details'),connectionSummary=doc.createElement('summary');
   initialSettings.className='cg-node-initial-settings';initialToggle.type='button';initialToggle.textContent='⚙';initialToggle.setAttribute('aria-label','AI连接设置');initialToggle.setAttribute('aria-expanded','false');initialHint.textContent='在设置中连接工作台助手（Codex + 远端仿真 + 本地库）';initialSettings.append(initialToggle,initialHint);
   settingsHome.className='cg-node-settings-home';settingsHome.hidden=true;connectionSettings.className='cg-node-connection-settings';connectionSummary.textContent='连接与工程';connectionSettings.append(connectionSummary,welcome,connected,status);settingsHome.append(connectionSettings);root.insertBefore(initialSettings,chat);root.insertBefore(settingsHome,chat);
@@ -204,20 +204,23 @@ export function mountRemoteNode(host) {
   const offCanvas=host.context?.subscribe(()=>void refreshOnboardingChoice().catch(()=>{}));
   function disconnect(){
     clearSessionGrant(win.sessionStorage);
-    drop();setBusy(false);welcome.hidden=false;connected.hidden=true;$('.cg-node-account').hidden=true;$('.cg-node-project').hidden=false;
+    drop();setBusy(false);welcome.hidden=false;connected.hidden=true;if(agentConnButton)agentConnButton.hidden=true;$('.cg-node-account').hidden=true;$('.cg-node-project').hidden=false;
     projects.disabled=false;projects.title='';openButton.disabled=false;openButton.textContent='打开对话';
     projects.replaceChildren(new Option('选择工程',''));form.elements.accessCode.value='';
     showConnectionSettings();
     message('已断开。失去心跳的 AI 回合会由助手暂停；已提交的仿真不会因此取消。未自动重发或批准。');
   }
   $('[data-action=disconnect]').onclick=disconnect;
+  if(agentConnButton)agentConnButton.onclick=()=>{host.openAgentConnections?.();};
 
   async function refreshAccount(generation=epoch) {
     const result=await client.request('/ai/auth/status');if(generation!==epoch||destroyed)return null;
     const account=result.account||{};const signedOut=account.login_status==='signed_out';
     accountReady=!signedOut;openButton.disabled=busy||!accountReady;canvasButton.disabled=busy||!accountReady;
     loginButton.hidden=!result.can_login;loginButton.disabled=result.login_state==='pending';
-    const label=account.account_type==='chatgpt'||account.account_type==='chatgptAuthTokens'
+    const label=account.account_type==='acp'
+      ? '本机 ACP Agent 已就绪 · '+(account.plan_type||'acp')
+      : account.account_type==='chatgpt'||account.account_type==='chatgptAuthTokens'
       ? 'Codex 已登录 · '+(account.plan_type==='unknown'?'订阅类型未报告':account.plan_type)
       : signedOut?'Codex 尚未登录'
       : account.requires_openai_auth===false?'使用本机已配置的模型服务 · 订阅信息未报告'
@@ -230,6 +233,8 @@ export function mountRemoteNode(host) {
     client=candidate;ownsClient=owned;
     if(info?.schema!=='circuitgit.remote-node.v1'||info.single_owner!==true||info.auth!=='bearer'||!info.capabilities?.chat)throw Error('未找到兼容的 CircuitGit 连接服务。');
     nodeConnectionId=info.connection_id||null;
+    const canConfigureAgents=Boolean(local&&typeof host.openAgentConnections==='function'&&(info.capabilities?.agent_settings||info.capabilities?.mcp_connector));
+    if(agentConnButton)agentConnButton.hidden=!canConfigureAgents;
     if(info.capabilities.simulation_onboarding===true&&!host.onboarding?.getState().connected){
       await host.onboarding?.bindClient(client,info);
       if(generation!==epoch||destroyed)return;
@@ -247,11 +252,11 @@ export function mountRemoteNode(host) {
     await refreshOnboardingChoice();if(generation!==epoch||destroyed)return;
     const preferred=canvasProject();
     if(onboardingChoice)projects.value=onboardingChoice.project.id;else if(seen.has(preferred))projects.value=preferred;else if(visibleProjects.length===1)projects.value=visibleProjects[0].id;
-    $('.cg-node-identity strong').textContent=local?'本机 Codex · 统一助手':info.name||'CircuitGit server';
+    $('.cg-node-identity strong').textContent=local?'本机 AI / 仿真统一助手':info.name||'CircuitGit server';
     form.elements.accessCode.value='';welcome.hidden=true;connected.hidden=false;accountReady=true;emitConn();
     if(local&&info.capabilities.local_login){
-      $('.cg-node-account').hidden=false;message('已授权，正在检查本机 Codex 登录状态…');
-      try{await refreshAccount(generation);}catch(error){if(generation===epoch&&!destroyed){accountReady=false;openButton.disabled=true;message(error.message,true);return;}}
+      $('.cg-node-account').hidden=false;message('已授权，正在检查本机 AI 登录状态…');
+      try{await refreshAccount(generation);}catch(error){if(generation===epoch&&!destroyed){accountReady=false;openButton.disabled=true;message(error.message+(canConfigureAgents?'（可点上方「切换 Agent / MCP」改用 Gemini / Claude / DeepSeek 等本机 CLI）':''),true);return;}}
       if(generation!==epoch||destroyed)return;
     }
     message(accountReady?'已连接（AI / 远端仿真 / 本地库共用）。选择工程后打开对话。':'请在官方页面完成登录，然后继续。');pendingDrafts.render();
@@ -456,7 +461,7 @@ export function mountRemoteNode(host) {
     await openButton.onclick();
     return context?.project?.id === targetId;
   }
-  const off=host.registerCommand({id:'ai.remote.connect',menu:'window',label:'连接 Codex',run:()=>{parent.setVisible(true);if(!context){showConnectionSettings();(connected.hidden?localButton:openButton).focus();}else ai?.show();}});
+  const off=host.registerCommand({id:'ai.remote.connect',menu:'window',label:'连接本机 AI / Codex',run:()=>{parent.setVisible(true);if(!context){showConnectionSettings();(connected.hidden?localButton:openButton).focus();}else ai?.show();}});
   const offAssistance=host.agentAssistance?.registerReceiver(queueDraft);
-  return {queueDraft,takePendingDrafts:()=>[...pendingDrafts.take(),...(ai?.takePendingDrafts?.()||[])],adoptClient,tryResumeSession,syncProjectFromCanvas,syncOnboardingProject,connectLocal:()=>{parent.setVisible(true);showConnectionSettings();return localButton.onclick();},disconnect,getConnectionState:()=>({connected:!!client,connecting:busy&&!client,connectionId:nodeConnectionId,hasChat:!!ai}),subscribeConnection(fn){connListeners.add(fn);return()=>connListeners.delete(fn);},destroy(){if(destroyed)return;destroyed=true;connListeners.clear();offAssistance?.();offOnboarding?.();offCanvas?.();drop();pendingDrafts.destroy();off?.();css.remove();root.remove();}};
+  return {queueDraft,takePendingDrafts:()=>[...pendingDrafts.take(),...(ai?.takePendingDrafts?.()||[])],adoptClient,tryResumeSession,syncProjectFromCanvas,syncOnboardingProject,getClient:()=>client,refreshAccount:()=>(client?refreshAccount():Promise.resolve(null)),connectLocal:()=>{parent.setVisible(true);showConnectionSettings();return localButton.onclick();},disconnect,getConnectionState:()=>({connected:!!client,connecting:busy&&!client,connectionId:nodeConnectionId,hasChat:!!ai}),subscribeConnection(fn){connListeners.add(fn);return()=>connListeners.delete(fn);},destroy(){if(destroyed)return;destroyed=true;connListeners.clear();offAssistance?.();offOnboarding?.();offCanvas?.();drop();pendingDrafts.destroy();off?.();css.remove();root.remove();}};
 }

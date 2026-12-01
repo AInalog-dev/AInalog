@@ -49,6 +49,7 @@ export function mount(host) {
         context:{schema:'ic.simulation.agent-assistance.v1',origin:'runtime',source:'spiceowl_embed',action:String(req?.action||'spiceowl_assist'),title:String(req?.title||'SpiceOwl 仿真协作'),run_id:req?.run_id||null,scope:req?.scope||null,project:req?.project||null,testbench:req?.testbench||null},
       });
     }):null,
+    onImportRnl:host.onImportRnl||null,
     onOpenRunWaveforms:host.openSpiceOwlWaveforms||null,
     openExternalUrl:host.openExternalUrl||null,
     localBackendRoot,
