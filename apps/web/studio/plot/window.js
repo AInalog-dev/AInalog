@@ -1,11 +1,19 @@
 import {mountWaveformPanel} from '../../waveforms/panel.js';
 import {waveformAPI} from '../../waveforms/api.js';
 import {CHANNEL,token,validEnvelope,validState,bindingOf,same,probeReason} from './protocol.js';
+import {observePanelDensity} from '../../../../modules/workspace/panel-density.js';
+
+const THEME_KEY='chipdock.waveform.theme';
+const readTheme=()=>{try{return localStorage.getItem(THEME_KEY)==='dark'?'dark':'light';}catch{return 'light';}};
 
 const $=id=>document.getElementById(id),origin=location.origin,peer=window.opener;
 const params=new URLSearchParams(location.hash.slice(1)),sender=params.get('sender'),session=params.get('session'),child=crypto.randomUUID();
 let context=null,mode='none',latestSeq=0,latestStateSeq=0,seq=0,connected=false,lastHeard=0,welcomed=false,exitPending=false;
 let panel=null,panelBinding=null,setup=Promise.resolve(),generation=0;
+const densityObserver=observePanelDensity(document.documentElement,{target:document.body,thresholds:'waveforms',initial:'expanded',onChange:()=>panel?.paint?.()});
+const syncThemeBtn=()=>{const b=$('wf-theme-toggle');if(!b)return;const dark=(panel?.getTheme?.()||readTheme())==='dark';b.textContent=dark?'☀':'☾';b.title=dark?'切换为浅色仪器画布':'切换为深色示波器画布';};
+syncThemeBtn();
+$('wf-theme-toggle')?.addEventListener('click',()=>{const cur=panel?.getTheme?.()||readTheme();const next=cur==='dark'?'light':'dark';try{localStorage.setItem(THEME_KEY,next);}catch{}panel?.setTheme?.(next);syncThemeBtn();});
 const listeners=new Set();
 const adapter=Object.freeze({getContext:()=>context,subscribe:fn=>{listeners.add(fn);return()=>listeners.delete(fn);}});
 const freeze=value=>{if(value&&typeof value==='object'){Object.values(value).forEach(freeze);Object.freeze(value);}return value;};
@@ -48,8 +56,9 @@ async function applyState(m){
     feedback(binding.runId?'来源已更新，旧曲线已清空。':'请先在主窗口选择已保存运行。');
     if(binding.projectId&&binding.runId&&binding.sourceHash){
       const section=document.createElement('section');section.id='ic-waveform-panel';$('waveform-mount').append(section);
-      panel=mountWaveformPanel(section,{contextAdapter:adapter,api:controlledAPI(binding),followSelection:false,manualSignals:true,managedRun:true,
+      panel=mountWaveformPanel(section,{contextAdapter:adapter,api:controlledAPI(binding),followSelection:false,manualSignals:true,managedRun:true,initialTheme:readTheme(),
         probeAllowed:ctx=>connected&&!exitPending&&!probeReason(ctx,mode)&&ctx.revision===context.revision&&same(bindingOf(ctx),bindingOf(context))});
+      syncThemeBtn();
       setup=panel.setRun(binding.runId);
     }else setup=Promise.resolve();
   }else listeners.forEach(fn=>fn(context));
@@ -90,5 +99,5 @@ if(!peer||!token(sender)||!token(session)){
     if(!welcomed)send('ready');
     else if(Date.now()-lastHeard>16000&&connected)disconnect('主窗口连接超时，请在主窗口重新打开波形窗口。');
   },1000);
-  window.addEventListener('pagehide',()=>{reply('closing');clearInterval(timer);panel?.destroy();});
+  window.addEventListener('pagehide',()=>{reply('closing');clearInterval(timer);densityObserver.destroy();panel?.destroy();});
 }

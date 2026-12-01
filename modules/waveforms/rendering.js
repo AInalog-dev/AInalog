@@ -17,6 +17,49 @@ export function displayEnvelope(points,start,end,columns){
   return [...new Set(selected)].sort((a,b)=>a-b).map(i=>points[i]);
 }
 
+/** Compute human-friendly engineering axis ticks (1 / 2 / 2.5 / 5 × 10^n) within [low, high]. */
+export function niceTicks(low,high,targetCount=5){
+  if(!Number.isFinite(low)||!Number.isFinite(high))return [];
+  if(high<low)[low,high]=[high,low];
+  const span=high-low;
+  if(!(span>0))return [low];
+  const count=Math.max(2,Math.min(12,Math.round(targetCount||5)));
+  const rawStep=span/Math.max(1,count-1);
+  const mag=10**Math.floor(Math.log10(rawStep));
+  const norm=rawStep/mag;
+  const mult=norm<=1.2?1:norm<=2.2?2:norm<=3.2?2.5:norm<=6?5:10;
+  const step=mult*mag;
+  const eps=step*1e-7;
+  const startIndex=Math.ceil((low-eps)/step);
+  const endIndex=Math.floor((high+eps)/step);
+  const ticks=[];
+  for(let i=startIndex;i<=endIndex&&ticks.length<24;i++){
+    const v=i*step;
+    const clean=Math.abs(v)<eps?0:Number(v.toPrecision(10));
+    if(clean>=low-eps&&clean<=high+eps)ticks.push(clean);
+  }
+  if(ticks.length<2){
+    return [low,low+span*0.5,high].map(v=>Math.abs(v)<eps?0:Number(v.toPrecision(10)));
+  }
+  return ticks;
+}
+
+/** Linear interpolation helper for live interactive hover readout (display-only). */
+export function sampleAtTime(points,t){
+  if(!Array.isArray(points)||!points.length||!Number.isFinite(t))return null;
+  if(t<points[0][0]||t>points[points.length-1][0])return null;
+  let lo=0,hi=points.length-1;
+  while(hi-lo>1){
+    const mid=(lo+hi)>>>1;
+    if(points[mid][0]<=t)lo=mid;else hi=mid;
+  }
+  const p=points[lo],q=points[hi];
+  if(!p||!q)return null;
+  const dx=q[0]-p[0];
+  if(!(dx>0))return p[1];
+  return p[1]+(q[1]-p[1])*((t-p[0])/dx);
+}
+
 export function frameScheduler(draw,request,cancel){
   let frame=null,disposed=false;
   return {schedule(){if(disposed||frame!==null)return;frame=request(()=>{frame=null;if(!disposed)draw();});},

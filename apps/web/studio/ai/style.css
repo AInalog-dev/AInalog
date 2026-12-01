@@ -97,7 +97,7 @@
 }
 .ic-ai-studio .ic-ai-form .ic-ai-add-image { padding-inline: 8px; }
 .ic-ai-studio .ic-ai-form .ic-ai-settings-button { flex: 0 0 32px; width: 32px; padding: 0; font: 18px/1 system-ui,sans-serif; }
-.ic-ai-studio .ic-ai-form.is-draft-received textarea { border-color: #2b6796; box-shadow: 0 0 0 2px #2b679633; transition: box-shadow .2s ease, border-color .2s ease; }
+.ic-ai-studio .ic-ai-form.is-draft-received textarea { border-color: var(--cd-accent, #178868); box-shadow: 0 0 0 2px rgba(23, 136, 104, 0.22); transition: box-shadow .2s ease, border-color .2s ease; }
 .ic-ai-studio .ic-ai-attachments { max-height: 145px; overflow: auto; }
 .ic-ai-studio .ic-ai-image-previews { flex-wrap: nowrap; overflow-x: auto; }
 .ic-ai-studio .ic-ai-image-preview { flex: 0 0 auto; }
@@ -135,7 +135,7 @@
 .ic-ai-studio button:focus-visible,
 .ic-ai-studio textarea:focus-visible,
 .ic-ai-studio .ic-ai-dock-details:focus-visible {
-  outline: 2px solid var(--accent, #327a9c);
+  outline: 2px solid var(--cd-accent, #178868);
   outline-offset: -2px;
 }
 
@@ -143,15 +143,24 @@
 .ic-ai [hidden] { display: none !important; }
 .ic-ai-studio[data-presentation=clean] .ic-ai-entry {
   display: grid;
-  grid-template-columns: 24px minmax(0, 1fr);
+  grid-template-columns: 28px minmax(0, 1fr);
   gap: 8px;
   border: 0;
-  padding: 5px 0;
+  padding: 7px 8px;
+  border-radius: 8px;
+  margin-bottom: 4px;
+}
+.ic-ai-studio[data-presentation=clean] .ic-ai-entry[data-role=user] {
+  background: var(--cd-accent-soft, #e7f6f0);
 }
 .ic-ai-studio[data-presentation=clean] .ic-ai-role {
-  padding-top: 1px;
-  font-size: 11px;
-  color: var(--muted, #607180);
+  padding-top: 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--cd-muted, #60767e);
+}
+.ic-ai-studio[data-presentation=clean] .ic-ai-entry[data-role=user] .ic-ai-role {
+  color: var(--cd-accent-ink, #115e48);
 }
 .ic-ai-studio .ic-ai-message-body {
   min-width: 0;
@@ -226,7 +235,7 @@
 .ic-ai-dialog .ic-ai-approval { margin: 8px 0; }
 .ic-ai-dialog .ic-ai-approval pre { max-height: 45vh; }
 .ic-ai-dialog .ic-ai-approval-note { margin: 0 0 10px; color: #8a5916; }
-.ic-ai-dialog button:focus-visible { outline: 2px solid var(--accent, #327a9c); outline-offset: 2px; }
+.ic-ai-dialog button:focus-visible { outline: 2px solid var(--cd-accent, #178868); outline-offset: 2px; }
 
 .ic-ai-studio .ic-ai-progress { margin: 3px 0 6px 32px; font: 12px/1.5 system-ui; color: var(--muted, #526778); }
 .ic-ai-studio .ic-ai-progress > summary { cursor: pointer; font-variant-numeric: tabular-nums; }
@@ -236,7 +245,7 @@
 .ic-ai-studio .ic-ai-steps summary { cursor: pointer; overflow-wrap: anywhere; }
 .ic-ai-studio .ic-ai-steps pre { color: var(--fg, #15222d); padding: 6px; background: var(--bg, #f5f7f9); }
 .ic-ai-studio .ic-ai-model:focus-visible,
-.ic-ai-studio .ic-ai-progress summary:focus-visible { outline: 2px solid var(--accent, #327a9c); outline-offset: -2px; }
+.ic-ai-studio .ic-ai-progress summary:focus-visible { outline: 2px solid var(--cd-accent, #178868); outline-offset: -2px; }
 
 .ic-ai-studio .ic-ai-form .ic-ai-perm-badge {
   flex: 0 1 auto;
@@ -258,14 +267,14 @@
   color: var(--fg, #15222d);
 }
 .ic-ai-studio .ic-ai-form .ic-ai-perm-badge.is-supervised {
-  background: #e7f4f8;
-  border-color: #7dbbd1;
-  color: #12536e;
+  background: var(--cd-accent-soft, #e7f6f0);
+  border-color: var(--cd-accent-line, #afd8c7);
+  color: var(--cd-accent-ink, #115e48);
 }
 .ic-ai-studio .ic-ai-form .ic-ai-perm-badge.is-supervised:hover:not(:disabled) {
-  background: #d7ecf4;
-  border-color: #4f9eb9;
-  color: #0d4258;
+  background: var(--cd-surface-active, #dff0e8);
+  border-color: var(--cd-accent, #178868);
+  color: var(--cd-accent-ink, #115e48);
 }
 .ic-ai-studio .ic-ai-form .ic-ai-perm-badge.is-full-access {
   background: linear-gradient(180deg, #fff4e0 0%, #ffeae5 100%);

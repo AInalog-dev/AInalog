@@ -3,6 +3,7 @@ import {createNodeClient} from './client.js';
 import {pairLocal,saveSessionGrant,loadSessionGrant,clearSessionGrant} from './pair.js';
 import {mount as mountAI} from '../studio/ai/index.js';
 import {ARCHIVED_LIBRARY_IDS,formatLibraryName} from '../library/model.js';
+import {observePanelDensity} from '../../../modules/workspace/panel-density.js';
 
 const REPO='https://github.com/ChipDock-dev/ChipDock';
 const DOCS=REPO+'/blob/main/docs/remote-node.md';
@@ -124,11 +125,32 @@ export function mountRemoteNode(host) {
   const $=s=>root.querySelector(s),welcome=$('.cg-node-welcome'),form=$('form'),connected=$('.cg-node-connected'),status=$('.cg-node-status'),chat=$('.cg-node-chat'),projects=$('.cg-node-project select');
   const projectBar=$('.cg-ai-project-bar'),projectBarSelect=$('.cg-ai-project-select'),browseProjectsButton=$('[data-action=browse-projects]'),importProjectButton=$('[data-action=import-project]');
   const localButton=$('[data-action=local]'),openButton=$('[data-action=open-project]'),canvasButton=$('[data-action=use-canvas]'),loginButton=$('[data-action=login]'),agentConnButton=$('[data-action=agent-connections]');
-  const initialSettings=doc.createElement('div'),initialToggle=doc.createElement('button'),initialHint=doc.createElement('span'),settingsHome=doc.createElement('div'),connectionSettings=doc.createElement('details'),connectionSummary=doc.createElement('summary');
-  initialSettings.className='cg-node-initial-settings';initialToggle.type='button';initialToggle.textContent='⚙';initialToggle.setAttribute('aria-label','AI连接设置');initialToggle.setAttribute('aria-expanded','false');initialHint.textContent='在设置中连接工作台助手（Codex + 远端仿真 + 本地库）';initialSettings.append(initialToggle,initialHint);
+  const initialSettings=doc.createElement('div'),initialHead=doc.createElement('div'),initialBrand=doc.createElement('strong'),initialPill=doc.createElement('span'),initialToggle=doc.createElement('button'),initialHint=doc.createElement('p'),settingsHome=doc.createElement('div'),connectionSettings=doc.createElement('details'),connectionSummary=doc.createElement('summary');
+  initialSettings.className='cg-node-initial-settings';
+  initialHead.className='cg-node-initial-head';
+  initialBrand.textContent='ChipDock AI';
+  initialPill.className='cg-node-pill';initialPill.textContent='未连接';
+  initialHead.append(initialBrand,initialPill);
+  initialHint.className='cg-node-initial-hint';initialHint.textContent='复用本机 Codex / ACP / MCP，协助编辑电路、调试仿真与分析波形。';
+  initialToggle.type='button';initialToggle.className='cg-node-initial-btn';initialToggle.textContent='连接本机 AI / 设置 ⚙';initialToggle.setAttribute('aria-label','AI连接设置');initialToggle.setAttribute('aria-expanded','false');
+  initialSettings.append(initialHead,initialHint,initialToggle);
   settingsHome.className='cg-node-settings-home';settingsHome.hidden=true;connectionSettings.className='cg-node-connection-settings';connectionSummary.textContent='连接与工程';connectionSettings.append(connectionSummary,welcome,connected,status);settingsHome.append(connectionSettings);root.insertBefore(initialSettings,chat);root.insertBefore(settingsHome,chat);
+  let manualSettingsToggle=false;
   function showConnectionSettings(){settingsHome.hidden=false;connectionSettings.open=true;initialToggle.setAttribute('aria-expanded','true');}
-  initialToggle.onclick=()=>{settingsHome.hidden=!settingsHome.hidden;initialToggle.setAttribute('aria-expanded',String(!settingsHome.hidden));if(!settingsHome.hidden)connectionSettings.open=true;};
+  initialToggle.onclick=()=>{manualSettingsToggle=true;settingsHome.hidden=!settingsHome.hidden;initialToggle.setAttribute('aria-expanded',String(!settingsHome.hidden));if(!settingsHome.hidden)connectionSettings.open=true;};
+  const densityHost=parent.element.closest?.('.studio-panel-ai')||root;
+  const densityObserver=observePanelDensity(densityHost,{
+    target:root,
+    thresholds:'ai',
+    onChange(next){
+      if(destroyed||ai||client)return;
+      if(next==='expanded'){
+        settingsHome.hidden=false;connectionSettings.open=true;initialToggle.setAttribute('aria-expanded','true');
+      }else if(!manualSettingsToggle){
+        settingsHome.hidden=true;initialToggle.setAttribute('aria-expanded','false');
+      }
+    },
+  });
   let client=null,ai=null,epoch=0,context=null,busy=false,destroyed=false,pairing=null,loginTimer=null,accountReady=true,ownerWindow=null,ownerTimer=null,ownerResolve=null,inflightTurns=0,ownsClient=true;
   let nodeConnectionId=null,onboardingChoice=null,choiceTask=null,projectByLibraryId=new Map();
   const connListeners=new Set();
@@ -463,5 +485,5 @@ export function mountRemoteNode(host) {
   }
   const off=host.registerCommand({id:'ai.remote.connect',menu:'window',label:'连接本机 AI / Codex',run:()=>{parent.setVisible(true);if(!context){showConnectionSettings();(connected.hidden?localButton:openButton).focus();}else ai?.show();}});
   const offAssistance=host.agentAssistance?.registerReceiver(queueDraft);
-  return {queueDraft,takePendingDrafts:()=>[...pendingDrafts.take(),...(ai?.takePendingDrafts?.()||[])],adoptClient,tryResumeSession,syncProjectFromCanvas,syncOnboardingProject,getClient:()=>client,refreshAccount:()=>(client?refreshAccount():Promise.resolve(null)),connectLocal:()=>{parent.setVisible(true);showConnectionSettings();return localButton.onclick();},disconnect,getConnectionState:()=>({connected:!!client,connecting:busy&&!client,connectionId:nodeConnectionId,hasChat:!!ai}),subscribeConnection(fn){connListeners.add(fn);return()=>connListeners.delete(fn);},destroy(){if(destroyed)return;destroyed=true;connListeners.clear();offAssistance?.();offOnboarding?.();offCanvas?.();drop();pendingDrafts.destroy();off?.();css.remove();root.remove();}};
+  return {queueDraft,takePendingDrafts:()=>[...pendingDrafts.take(),...(ai?.takePendingDrafts?.()||[])],adoptClient,tryResumeSession,syncProjectFromCanvas,syncOnboardingProject,getClient:()=>client,refreshAccount:()=>(client?refreshAccount():Promise.resolve(null)),connectLocal:()=>{parent.setVisible(true);showConnectionSettings();return localButton.onclick();},disconnect,getConnectionState:()=>({connected:!!client,connecting:busy&&!client,connectionId:nodeConnectionId,hasChat:!!ai}),subscribeConnection(fn){connListeners.add(fn);return()=>connListeners.delete(fn);},destroy(){if(destroyed)return;destroyed=true;densityObserver.destroy();connListeners.clear();offAssistance?.();offOnboarding?.();offCanvas?.();drop();pendingDrafts.destroy();off?.();css.remove();root.remove();}};
 }

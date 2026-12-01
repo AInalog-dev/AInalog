@@ -28,7 +28,7 @@ try{
     window.fixture={delay:120,active:0,maxActive:0,requests:[],responses:[],paints:[],fail:false,held:false};
     const f=fixture,proto=CanvasRenderingContext2D.prototype,fill=proto.fillRect,stroke=proto.stroke;
     proto.fillRect=function(...args){if(this.canvas.matches('.wf-plot')&&args[0]===0&&args[1]===0){f.paints.push({curves:0,at:performance.now(),held:f.held});}return fill.apply(this,args);};
-    proto.stroke=function(...args){if(this.canvas.matches('.wf-plot')&&this.strokeStyle==='#58d5ee'&&f.paints.length)f.paints.at(-1).curves++;return stroke.apply(this,args);};
+    proto.stroke=function(...args){if(this.canvas.matches('.wf-plot')&&this.strokeStyle==='#0f8b6d'&&f.paints.length)f.paints.at(-1).curves++;return stroke.apply(this,args);};
     const api={
       jobs:async()=>({jobs:[]}),mapping:async run=>({status:'unmapped',run_id:run}),
       catalog:async run=>({run_id:run,source_commit:'test',csv_sha256:'test',signals:[signal]}),

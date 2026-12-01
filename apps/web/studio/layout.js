@@ -11,7 +11,7 @@ async function buildLayout(){
   const docked=new URLSearchParams(location.search).get('layout')==='dockview'||document.body.classList.contains('workbench-entry');
   // Start the Dockview download alongside CSS, without constructing an intermediate layout.
   const dock=docked?import('./dockview/layout.js'):null;
-  await stylesheet('./style.css');
+  await Promise.all([stylesheet('./theme.css'),stylesheet('./style.css')]);
   const ui=createChrome();
   if(docked)return (await dock).mountDockview(ui);
   return mountLegacy(ui);

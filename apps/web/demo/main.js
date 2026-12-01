@@ -271,7 +271,7 @@ export async function mountStudio({ui:providedUI}={}) {
   const simulationNav=document.createElement('nav');simulationNav.className='ic-sim-nav';simulationNav.setAttribute('aria-label','仿真工作流');
   const spiceowlTab=document.createElement('button'),environmentTab=document.createElement('button'),runsTab=document.createElement('button');
   spiceowlTab.type=environmentTab.type=runsTab.type='button';
-  spiceowlTab.textContent='🦉 SpiceOwl';spiceowlTab.dataset.field='page-spiceowl';
+  spiceowlTab.textContent='SpiceOwl';spiceowlTab.dataset.field='page-spiceowl';
   environmentTab.textContent='经典向导';environmentTab.dataset.field='page-environment';
   runsTab.textContent='历史波形';runsTab.dataset.field='page-runs';
   simulationNav.append(spiceowlTab,environmentTab,runsTab);

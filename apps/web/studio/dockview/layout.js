@@ -1,6 +1,7 @@
 import {createDockview,themeLight} from '../../vendor/dockview/dockview.js';
 import {remainingLayout,homeRelations,boundedFloat,shouldShareSchematicSidebar} from './homes.js';
 import {stylesheet} from '../styles.js';
+import {observePanelDensity} from '../../../../modules/workspace/panel-density.js';
 
 const TITLES={schematic:'原理图',simulation:'仿真',waveforms:'波形',ai:'AI',versions:'版本管理',veriloga:'Verilog-A'};
 const KEY='ic-studio.dockview.v1';
@@ -14,8 +15,19 @@ export async function mountDockview(ui){
   const area=document.createElement('div');area.id='studio-dockview';area.setAttribute('aria-label','可排列工作台');app.before(area);
   const nodes={schematic:app,...Object.fromEntries(Object.entries(ui.slots).map(([id,slot])=>[id,slot.element]))};
   nodes.waveforms.classList.add('studio-waveforms-content');
-  const roots={},mounts={};
-  for(const [id,node] of Object.entries(nodes)){const root=document.createElement('section');root.className='studio-panel studio-panel-'+id;root.dataset.studioPanel=id;root.hidden=true;root.inert=true;root.setAttribute('aria-label',TITLES[id]);root.append(node);parking.append(root);roots[id]=root;}
+  const roots={},mounts={},densityObservers={};
+  const DENSITY_PANELS=new Set(['waveforms','simulation','ai']);
+  for(const [id,node] of Object.entries(nodes)){
+    const root=document.createElement('section');
+    root.className='studio-panel studio-panel-'+id;
+    root.dataset.studioPanel=id;
+    root.hidden=true;root.inert=true;
+    root.setAttribute('aria-label',TITLES[id]);
+    root.append(node);parking.append(root);roots[id]=root;
+    if(DENSITY_PANELS.has(id)){
+      densityObservers[id]=observePanelDensity(root,{target:root,thresholds:id});
+    }
+  }
   let restoring=false,saveTimer,saveFailed=false;const homes=new Map(),floatPositions=new Map(),dragHomes=new Map();
   let resizeFrame=null,schematicSize='',sharingSidebar=false;
   const resize=()=>{if(resizeFrame!==null)return;resizeFrame=requestAnimationFrame(()=>{resizeFrame=null;
@@ -91,11 +103,18 @@ export async function mountDockview(ui){
         if(group.api.location.type==='floating'){dockGroup(group);return;}
         const panel=group.activePanel;if(!panel)return;
         dragHomes.delete(panel.id);const home=rememberHome(group,[panel.id]);homes.set(panel.id,home);
-        api.addFloatingGroup(panel,boundedFloat(floatPositions.get(panel.id),area.getBoundingClientRect()));
+        const rect=area.getBoundingClientRect();
+        let saved=floatPositions.get(panel.id);
+        if(!saved&&DENSITY_PANELS.has(panel.id)){
+          const w=Math.round(Math.min(1020,Math.max(760,rect.width-48)));
+          const h=Math.round(Math.min(700,Math.max(500,rect.height-48)));
+          saved={width:w,height:h,left:Math.max(12,Math.round((rect.width-w)/2)),top:Math.max(12,Math.round((rect.height-h)/2))};
+        }
+        api.addFloatingGroup(panel,boundedFloat(saved,rect));
         home.remaining=remainingLayout(api.toJSON(),home.ids);save();
       });
       action('最大化或还原当前面板','□',()=>{const p=group.activePanel?.api;if(p)p.isMaximized()?p.exitMaximized():p.maximize();});
-      const update=()=>{const floating=group.api.location.type==='floating',label=floating?'放回主布局':'浮动当前面板';float.title=label;float.setAttribute('aria-label',label);float.textContent=floating?'↙':'↗';};
+      const update=()=>{const floating=group.api.location.type==='floating',label=floating?'放回主布局':'浮动当前面板';float.title=label;float.setAttribute('aria-label',label);float.textContent=floating?'↙':'↗';for(const p of group.panels||[]){if(roots[p.id])roots[p.id].dataset.panelLocation=group.api.location.type;densityObservers[p.id]?.refresh();}};
       const subscription=group.api.onDidLocationChange(update);
       return {element,init:update,dispose(){subscription.dispose();}};
     },

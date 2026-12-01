@@ -1,15 +1,24 @@
 /**
- * Shared CircuitGit <-> SpiceOwl compact dock + expandable full-window UI.
+ * Shared ChipDock <-> SpiceOwl adaptive dock + inline/overlay full-window UI.
  *
  * Pure shared browser module: never imports from apps/ and never calls window.open
  * directly (host window open / connector / AI / RNL / waveform actions are injected).
+ *
+ * Density behavior (observed on container size, including floating/popout windows):
+ * - `compact` (docked or shrunk small): clean concise status & quick-action cards.
+ * - `expanded` (enlarged / maximized / popped out wide & tall): embeds the full
+ *   SpiceOwl web workspace inline when connected, or a balanced 2-column dashboard
+ *   when disconnected. Shrinking below exit threshold automatically degrades back
+ *   to `compact` without dropping the live SpiceOwl session or iframe state.
  */
 
+import { observePanelDensity } from '../workspace/panel-density.js';
+
 const SPICEOWL_PAGES = [
-  { id: 'quickstart', label: '首页与 SSH', icon: '🚀' },
-  { id: 'hosts', label: '服务器池', icon: '🖥️' },
-  { id: 'direct', label: 'Agent 仿真', icon: '⚡' },
-  { id: 'overview', label: '总览与报告', icon: '📊' },
+  { id: 'quickstart', label: '首页与 SSH' },
+  { id: 'hosts', label: '服务器池' },
+  { id: 'direct', label: 'Agent 仿真' },
+  { id: 'overview', label: '总览与报告' },
 ];
 
 const RUN_STATUS_LABELS = {
@@ -89,6 +98,7 @@ export function mountSpiceOwlPanel(container, {
 
   const root = doc.createElement('section');
   root.className = 'cg-so-panel';
+  root.dataset.density = 'compact';
   root.setAttribute('aria-label', 'SpiceOwl 仿真工作台');
   container.replaceChildren(root);
 
@@ -99,6 +109,8 @@ export function mountSpiceOwlPanel(container, {
     togglingWatch: false,
     summary: null,
     error: '',
+    density: 'compact',
+    inlineActive: false,
     overlayOpen: false,
     activePage: 'quickstart',
     activeTab: '',
@@ -112,9 +124,13 @@ export function mountSpiceOwlPanel(container, {
   let pollTimer = null;
   let refreshSeq = 0;
   let overlay = null;
-  let iframe = null;
+  let overlayShell = null;
   let overlayStatus = null;
   let overlayTabButtons = new Map();
+  let inlineShell = null;
+  let inlineStatus = null;
+  let inlineTabButtons = new Map();
+  let iframe = null;
 
   const el = (tag, cls, text) => {
     const node = doc.createElement(tag);
@@ -133,13 +149,158 @@ export function mountSpiceOwlPanel(container, {
   function syncPoll() {
     clearPoll();
     if (disposed || !state.connected || !state.summary?.running) return;
-    const shouldPoll = (state.summary.active_runs_count || 0) > 0 || state.overlayOpen;
+    const shouldPoll = (state.summary.active_runs_count || 0) > 0 || state.overlayOpen || state.inlineActive;
     if (!shouldPoll) return;
     pollTimer = setInterval(() => {
       if (!disposed && state.connected && !state.loading) {
         void refresh({ silent: true });
       }
     }, pollIntervalMs);
+  }
+
+  function ensureIframe() {
+    if (iframe) return iframe;
+    iframe = doc.createElement('iframe');
+    iframe.className = 'cg-so-overlay-frame';
+    iframe.title = 'SpiceOwl 完整仿真工作台';
+    iframe.setAttribute('allow', 'clipboard-write');
+    iframe.addEventListener('load', () => {
+      state.iframeLoaded = true;
+      if (overlayStatus) overlayStatus.hidden = true;
+      if (inlineStatus) inlineStatus.hidden = true;
+    });
+    return iframe;
+  }
+
+  function navigateIframe({ page = state.activePage, tab = '', runId = '', openReport = false } = {}) {
+    if (!state.summary?.running || !state.iframeBaseUrl) return false;
+    state.activePage = SPICEOWL_PAGES.some(p => p.id === page) ? page : 'quickstart';
+    state.activeTab = tab || '';
+    updateTabIndicators();
+
+    const frame = ensureIframe();
+    const parentOrigin = win?.location?.origin && win.location.origin !== 'null' ? win.location.origin : '';
+    const nextUrl = buildSpiceOwlEmbedUrl(state.iframeBaseUrl, {
+      page: state.activePage,
+      parentOrigin,
+      tab: state.activeTab,
+      runId,
+    });
+
+    const activeStatus = state.overlayOpen ? overlayStatus : inlineStatus;
+    if (!frame.src || !state.iframeLoaded || !frame.src.startsWith(state.iframeOrigin)) {
+      if (activeStatus) {
+        activeStatus.hidden = false;
+        activeStatus.textContent = '正在加载本机 SpiceOwl 完整工作台…';
+      }
+      frame.src = nextUrl;
+    } else if (frame.contentWindow && state.iframeOrigin) {
+      frame.contentWindow.postMessage({
+        type: 'circuitgit.spiceowl.navigate',
+        hash: state.activePage,
+        tab: state.activeTab || undefined,
+        run_id: runId || undefined,
+        open_report: Boolean(openReport),
+      }, state.iframeOrigin);
+    }
+    return true;
+  }
+
+  function updateTabIndicators() {
+    for (const map of [overlayTabButtons, inlineTabButtons]) {
+      for (const [id, btn] of map.entries()) {
+        btn.classList.toggle('is-active', id === state.activePage);
+        btn.setAttribute('aria-pressed', String(id === state.activePage));
+      }
+    }
+  }
+
+  function buildWorkspaceBar({ mode, tabMap }) {
+    const bar = el('header', 'cg-so-overlay-bar');
+    const left = el('div', 'cg-so-overlay-left');
+    if (mode === 'overlay') {
+      const closeBtn = el('button', '', '← 收起');
+      closeBtn.type = 'button';
+      closeBtn.dataset.action = 'collapse';
+      closeBtn.onclick = () => collapse();
+      left.append(closeBtn);
+    }
+    const title = el('strong', '', 'SpiceOwl');
+    const agentBadge = el('span', 'cg-so-pill is-ok', 'Agent: ChipDock');
+    left.append(title, agentBadge);
+
+    const tabs = el('nav', 'cg-so-overlay-tabs');
+    tabs.setAttribute('aria-label', 'SpiceOwl 页面');
+    tabMap.clear();
+    for (const page of SPICEOWL_PAGES) {
+      const btn = el('button', 'cg-so-overlay-tab', page.label);
+      btn.type = 'button';
+      btn.dataset.page = page.id;
+      btn.onclick = () => {
+        if (mode === 'overlay') void expand({ page: page.id });
+        else navigateIframe({ page: page.id });
+      };
+      tabMap.set(page.id, btn);
+      tabs.append(btn);
+    }
+
+    const right = el('div', 'cg-so-overlay-right');
+    const syncBtn = el('button', '', '同步当前电路');
+    syncBtn.type = 'button';
+    syncBtn.dataset.action = mode === 'overlay' ? 'overlay-sync' : 'inline-sync';
+    syncBtn.onclick = () => { void syncActiveCircuit({ openAfter: false }); };
+    const extBtn = el('button', 'cg-so-quiet', '独立标签页 ↗');
+    extBtn.type = 'button';
+    extBtn.dataset.action = mode === 'overlay' ? 'overlay-external' : 'inline-external';
+    extBtn.onclick = () => {
+      const target = state.summary?.standalone_url
+        ? `${state.summary.standalone_url.replace(/\/$/, '')}/#${state.activePage}`
+        : '';
+      if (!target) {
+        notify('SpiceOwl 服务尚未就绪。', { kind: 'warning' });
+        return;
+      }
+      if (typeof openExternalUrl === 'function') openExternalUrl(target);
+      else notify('请在浏览器中打开：' + target);
+    };
+    right.append(syncBtn, extBtn);
+    bar.append(left, tabs, right);
+    return bar;
+  }
+
+  function ensureInlineShell() {
+    if (inlineShell) return inlineShell;
+    inlineShell = el('div', 'cg-so-inline-shell');
+    inlineShell.dataset.inlineSpiceowl = 'true';
+    inlineTabButtons = new Map();
+    const bar = buildWorkspaceBar({ mode: 'inline', tabMap: inlineTabButtons });
+    inlineStatus = el('div', 'cg-so-overlay-status', '');
+    inlineStatus.hidden = true;
+    inlineShell.append(bar, inlineStatus);
+    return inlineShell;
+  }
+
+  function ensureOverlay() {
+    if (overlay) return overlay;
+    overlay = el('div', 'cg-so-overlay');
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', 'SpiceOwl 完整仿真工作台');
+    overlay.hidden = true;
+
+    overlayShell = el('div', 'cg-so-overlay-shell');
+    overlayTabButtons = new Map();
+    const bar = buildWorkspaceBar({ mode: 'overlay', tabMap: overlayTabButtons });
+    overlayStatus = el('div', 'cg-so-overlay-status', '');
+    overlayStatus.hidden = true;
+
+    overlayShell.append(bar, overlayStatus);
+    overlay.append(overlayShell);
+    overlay.addEventListener('click', event => {
+      if (event.target === overlay) collapse();
+    });
+    doc.body?.append?.(overlay);
+    return overlay;
   }
 
   async function refresh({ silent = false } = {}) {
@@ -149,6 +310,7 @@ export function mountSpiceOwlPanel(container, {
       state.summary = null;
       state.error = '';
       state.loading = false;
+      state.inlineActive = false;
       clearPoll();
       render();
       return null;
@@ -210,7 +372,7 @@ export function mountSpiceOwlPanel(container, {
       await refresh({ silent: true });
       if (openAfter) {
         await expand({ page: 'direct', tab: 'setup' });
-      } else if (state.overlayOpen && iframe?.contentWindow && state.iframeOrigin) {
+      } else if ((state.overlayOpen || state.inlineActive) && iframe?.contentWindow && state.iframeOrigin) {
         iframe.contentWindow.postMessage({ type: 'circuitgit.spiceowl.navigate', hash: 'direct', tab: 'setup' }, state.iframeOrigin);
       }
       return true;
@@ -245,89 +407,6 @@ export function mountSpiceOwlPanel(container, {
     }
   }
 
-  function updateOverlayTabs() {
-    for (const [id, btn] of overlayTabButtons.entries()) {
-      btn.classList.toggle('is-active', id === state.activePage);
-      btn.setAttribute('aria-pressed', String(id === state.activePage));
-    }
-  }
-
-  function ensureOverlay() {
-    if (overlay) return overlay;
-    overlay = el('div', 'cg-so-overlay');
-    overlay.setAttribute('role', 'dialog');
-    overlay.setAttribute('aria-modal', 'true');
-    overlay.setAttribute('aria-label', 'SpiceOwl 完整仿真工作台');
-    overlay.hidden = true;
-
-    const shell = el('div', 'cg-so-overlay-shell');
-    const bar = el('header', 'cg-so-overlay-bar');
-    const left = el('div', 'cg-so-overlay-left');
-    const closeBtn = el('button', '', '← 收起回原理图');
-    closeBtn.type = 'button';
-    closeBtn.dataset.action = 'collapse';
-    closeBtn.onclick = () => collapse();
-    const title = el('strong', '', '🦉 SpiceOwl');
-    const agentBadge = el('span', 'cg-so-pill is-ok', '统一 Agent: ChipDock');
-    left.append(closeBtn, title, agentBadge);
-
-    const tabs = el('nav', 'cg-so-overlay-tabs');
-    tabs.setAttribute('aria-label', 'SpiceOwl 页面');
-    overlayTabButtons = new Map();
-    for (const page of SPICEOWL_PAGES) {
-      const btn = el('button', 'cg-so-overlay-tab', `${page.icon} ${page.label}`);
-      btn.type = 'button';
-      btn.dataset.page = page.id;
-      btn.onclick = () => {
-        void expand({ page: page.id });
-      };
-      overlayTabButtons.set(page.id, btn);
-      tabs.append(btn);
-    }
-
-    const right = el('div', 'cg-so-overlay-right');
-    const syncBtn = el('button', '', '🔄 同步当前电路');
-    syncBtn.type = 'button';
-    syncBtn.dataset.action = 'overlay-sync';
-    syncBtn.onclick = () => { void syncActiveCircuit({ openAfter: false }); };
-    const extBtn = el('button', 'cg-so-quiet', '↗ 独立标签页');
-    extBtn.type = 'button';
-    extBtn.dataset.action = 'overlay-external';
-    extBtn.onclick = () => {
-      const target = state.summary?.standalone_url
-        ? `${state.summary.standalone_url.replace(/\/$/, '')}/#${state.activePage}`
-        : '';
-      if (!target) {
-        notify('SpiceOwl 服务尚未就绪。', { kind: 'warning' });
-        return;
-      }
-      if (typeof openExternalUrl === 'function') openExternalUrl(target);
-      else notify('请在浏览器中打开：' + target);
-    };
-    right.append(syncBtn, extBtn);
-
-    bar.append(left, tabs, right);
-    overlayStatus = el('div', 'cg-so-overlay-status', '');
-    overlayStatus.hidden = true;
-
-    iframe = doc.createElement('iframe');
-    iframe.className = 'cg-so-overlay-frame';
-    iframe.title = 'SpiceOwl 完整仿真工作台';
-    iframe.setAttribute('allow', 'clipboard-write');
-    iframe.addEventListener('load', () => {
-      state.iframeLoaded = true;
-      if (overlayStatus) overlayStatus.hidden = true;
-    });
-
-    shell.append(bar, overlayStatus, iframe);
-    overlay.append(shell);
-    overlay.addEventListener('click', event => {
-      if (event.target === overlay) collapse();
-    });
-    doc.body?.append?.(overlay);
-    return overlay;
-  }
-
   async function expand({ page = 'quickstart', tab = '', runId = '', openReport = false, syncFirst = false } = {}) {
     if (!state.connected) {
       onRequireConnector?.('展开完整 SpiceOwl 仿真工作台');
@@ -343,36 +422,20 @@ export function mountSpiceOwlPanel(container, {
     if (syncFirst) {
       await syncActiveCircuit({ openAfter: false });
     }
-    state.activePage = SPICEOWL_PAGES.some(p => p.id === page) ? page : 'quickstart';
-    state.activeTab = tab || '';
+    // When the panel itself is already in expanded inline mode, navigate inline instead of spawning a modal overlay.
+    if (state.density === 'expanded' && !state.overlayOpen) {
+      state.inlineActive = true;
+      render();
+      navigateIframe({ page, tab, runId, openReport });
+      syncPoll();
+      return true;
+    }
     state.overlayOpen = true;
     ensureOverlay();
+    const frame = ensureIframe();
+    if (frame.parentNode !== overlayShell) overlayShell.append(frame);
     overlay.hidden = false;
-    updateOverlayTabs();
-
-    const parentOrigin = win?.location?.origin && win.location.origin !== 'null' ? win.location.origin : '';
-    const nextUrl = buildSpiceOwlEmbedUrl(state.iframeBaseUrl, {
-      page: state.activePage,
-      parentOrigin,
-      tab: state.activeTab,
-      runId,
-    });
-
-    if (!iframe.src || !state.iframeLoaded || !iframe.src.startsWith(state.iframeOrigin)) {
-      if (overlayStatus) {
-        overlayStatus.hidden = false;
-        overlayStatus.textContent = '正在加载本机 SpiceOwl 完整工作台…';
-      }
-      iframe.src = nextUrl;
-    } else if (iframe.contentWindow && state.iframeOrigin) {
-      iframe.contentWindow.postMessage({
-        type: 'circuitgit.spiceowl.navigate',
-        hash: state.activePage,
-        tab: state.activeTab || undefined,
-        run_id: runId || undefined,
-        open_report: Boolean(openReport),
-      }, state.iframeOrigin);
-    }
+    navigateIframe({ page, tab, runId, openReport });
     syncPoll();
     return true;
   }
@@ -381,6 +444,10 @@ export function mountSpiceOwlPanel(container, {
     if (!state.overlayOpen) return;
     state.overlayOpen = false;
     if (overlay) overlay.hidden = true;
+    if (state.density === 'expanded' && state.connected && state.summary?.running && inlineShell && iframe) {
+      if (iframe.parentNode !== inlineShell) inlineShell.append(iframe);
+      state.inlineActive = true;
+    }
     syncPoll();
     void refresh({ silent: true });
   }
@@ -450,26 +517,26 @@ export function mountSpiceOwlPanel(container, {
   win?.addEventListener?.('message', onWindowMessage);
   doc?.addEventListener?.('keydown', onKeyDown);
 
-  function renderCircuitCard() {
+  function renderCircuitCard({ compact = true } = {}) {
     const circuit = getActiveCircuit?.();
     const card = el('section', 'cg-so-card cg-so-circuit');
     const head = el('div', 'cg-so-head');
     const left = el('div', 'cg-so-row');
-    left.append(el('strong', '', circuit?.label || '当前原理图'));
+    left.append(el('strong', 'cg-so-circuit-name', circuit?.label || '当前原理图'));
     if (circuit?.badge) left.append(el('span', 'cg-so-pill is-ok', circuit.badge));
     head.append(left);
     if (state.summary?.circuitgit_entry?.label) {
       head.append(el('span', 'cg-so-pill is-active', '已同步'));
     }
     card.append(head);
-    if (circuit?.meta) {
+    if (!compact && circuit?.meta) {
       card.append(el('p', 'cg-so-circuit-meta', circuit.meta));
     }
     const bar = el('div', 'cg-so-toolbar');
     const syncBtn = el(
       'button',
-      'cg-so-primary',
-      state.syncing ? '同步中…' : '同步到 SpiceOwl 仿真 →',
+      state.connected ? 'cg-so-primary' : '',
+      state.syncing ? '同步中…' : '同步到仿真',
     );
     syncBtn.type = 'button';
     syncBtn.dataset.action = 'sync-circuit';
@@ -479,7 +546,8 @@ export function mountSpiceOwlPanel(container, {
 
     const actions = typeof circuitActions === 'function' ? circuitActions() : circuitActions;
     if (Array.isArray(actions)) {
-      for (const item of actions) {
+      const limit = compact ? 2 : actions.length;
+      for (const item of actions.slice(0, limit)) {
         if (!item || !item.label) continue;
         const btn = el('button', 'cg-so-quiet', item.label);
         btn.type = 'button';
@@ -493,22 +561,42 @@ export function mountSpiceOwlPanel(container, {
 
   function render() {
     if (disposed) return;
-    root.replaceChildren();
+    const isExpanded = state.density === 'expanded';
+    const canInlineSpiceOwl = isExpanded && state.connected && Boolean(state.summary?.running && state.iframeBaseUrl) && !state.overlayOpen;
+    state.inlineActive = canInlineSpiceOwl;
+    root.dataset.density = state.density;
+    root.dataset.inlineMode = String(canInlineSpiceOwl);
 
+    // Inline full SpiceOwl interface when Simulation window is enlarged or floated big and connected.
+    if (canInlineSpiceOwl) {
+      const shell = ensureInlineShell();
+      const frame = ensureIframe();
+      if (frame.parentNode !== shell) shell.append(frame);
+      if (root.children.length !== 1 || root.children[0] !== shell) {
+        root.replaceChildren(shell);
+      }
+      navigateIframe({ page: state.activePage || 'quickstart' });
+      syncPoll();
+      return;
+    }
+
+    root.replaceChildren();
     const s = state.summary;
+    const layoutWrap = isExpanded ? el('div', 'cg-so-expanded-grid') : root;
+
     const hero = el('section', 'cg-so-card cg-so-hero');
     const head = el('div', 'cg-so-head');
-    head.append(el('div', 'cg-so-brand', '🦉 SpiceOwl 仿真工作台'));
+    head.append(el('div', 'cg-so-brand', 'SpiceOwl 仿真'));
     const headRight = el('div', 'cg-so-head-actions');
 
     if (!state.connected) {
-      headRight.append(el('span', 'cg-so-pill', '未连接本机'));
+      headRight.append(el('span', 'cg-so-pill', '未连接'));
     } else if (state.loading && !s) {
-      headRight.append(el('span', 'cg-so-pill is-active', '正在唤醒…'));
+      headRight.append(el('span', 'cg-so-pill is-active', '唤醒中…'));
     } else if (s?.running) {
       const pillLabel = (s.active_runs_count || 0) > 0
         ? `运行中 · ${s.active_runs_count}`
-        : `就绪${s.version ? ' · v' + s.version : ''}`;
+        : `就绪${s.version ? ' v' + s.version : ''}`;
       headRight.append(el('span', `cg-so-pill ${(s.active_runs_count || 0) > 0 ? 'is-active' : 'is-ok'}`, pillLabel));
     } else if (state.error) {
       headRight.append(el('span', 'cg-so-pill is-err', '未就绪'));
@@ -517,9 +605,9 @@ export function mountSpiceOwlPanel(container, {
     }
 
     if (state.connected) {
-      const refBtn = el('button', 'cg-so-quiet', '↻');
+      const refBtn = el('button', 'cg-so-quiet cg-so-icon', '↻');
       refBtn.type = 'button';
-      refBtn.title = '刷新 SpiceOwl 摘要（不触发远端 SSH）';
+      refBtn.title = '刷新 SpiceOwl 状态（不触发远端 SSH）';
       refBtn.disabled = state.loading;
       refBtn.onclick = () => { void refresh(); };
       headRight.append(refBtn);
@@ -528,115 +616,82 @@ export function mountSpiceOwlPanel(container, {
     hero.append(head);
 
     if (!state.connected) {
-      hero.append(el('p', 'cg-so-note', '连接一次 ChipDock 本机连接器，即可在同一窗口直接展开完整的最新版 SpiceOwl：'));
-      const list = el('ul', 'cg-so-features');
-      for (const item of [
-        '一键 SSH 连接、跳板机图形向导与实时服务器池 / FlexLM 许可监控',
-        '1-SSH 极速提交、Maestro / Virtuoso OA 网表双向导入导出（保留 RNL 布局）',
-        '可编程夜间值守 (night_watch.py) 与 5 秒沙箱干跑调试',
-        '仿真总览、秒级 / AI 交互式 SVG/HTML 报告与原理图点选波形',
-      ]) {
-        list.append(el('li', '', item));
+      hero.append(el('p', 'cg-so-note',
+        isExpanded
+          ? '连接本机连接器后，本窗口将直接呈现完整的 SpiceOwl 仿真工作台，支持远端 SSH 集群、Virtuoso/Maestro 同步与 AI 诊断报告。'
+          : '连接本机后可管理远端 SSH 仿真、服务器池与夜间值守；放大或弹出本窗口可展开完整 SpiceOwl 界面。'));
+      if (isExpanded) {
+        const list = el('ul', 'cg-so-features');
+        for (const item of [
+          'SSH 连接与跳板机图形向导、服务器池 / FlexLM 许可监控',
+          'Maestro / Virtuoso OA 网表双向导入导出（保留 RNL 坐标布局）',
+          '可编程夜间值守 (night_watch.py) 与自动化异常恢复',
+          '仿真总览、AI 交互式分析报告与原理图点选探针波形',
+        ]) {
+          list.append(el('li', '', item));
+        }
+        hero.append(list);
       }
-      hero.append(list);
-      const connBtn = el('button', 'cg-so-primary cg-so-expand-btn', '连接本机（SSH / SpiceOwl / AI / Git）');
+      const connBtn = el('button', 'cg-so-primary cg-so-expand-btn', '连接本机（SSH / SpiceOwl）');
       connBtn.type = 'button';
       connBtn.dataset.action = 'connect';
       connBtn.onclick = () => { onRequireConnector?.('SpiceOwl 远端 SSH 仿真工作台'); };
       hero.append(connBtn);
-      root.append(hero);
-      root.append(renderCircuitCard());
+      layoutWrap.append(hero);
+      layoutWrap.append(renderCircuitCard({ compact: !isExpanded }));
     } else {
-      const expandBtn = el('button', 'cg-so-primary cg-so-expand-btn', '⤢ 展开完整 SpiceOwl 窗口');
+      const expandBtn = el('button', 'cg-so-primary cg-so-expand-btn', '展开完整 SpiceOwl 界面 ⤢');
       expandBtn.type = 'button';
       expandBtn.dataset.action = 'expand';
       expandBtn.disabled = state.loading && !s;
       expandBtn.onclick = () => { void expand({ page: state.activePage || 'quickstart' }); };
       hero.append(expandBtn);
 
-      const grid = el('div', 'cg-so-shortcuts');
-      for (const page of SPICEOWL_PAGES) {
-        const btn = el('button', 'cg-so-shortcut');
-        btn.type = 'button';
-        btn.dataset.shortcut = page.id;
-        btn.append(el('span', '', `${page.icon} ${page.label}`));
-        if (page.id === 'hosts' && s) {
-          btn.append(el('span', 'cg-so-shortcut-count', `${s.hosts_count || 0} 台`));
-        } else if (page.id === 'overview' && s) {
-          btn.append(el('span', 'cg-so-shortcut-count', `${s.total_runs_count || 0}`));
+      if (s?.running) {
+        const metrics = el('div', 'cg-so-compact-metrics');
+        const hostBtn = el('button', 'cg-so-metric-pill', `服务器 ${s.hosts_count || 0}`);
+        hostBtn.type = 'button';
+        hostBtn.dataset.shortcut = 'hosts';
+        hostBtn.onclick = () => { void expand({ page: 'hosts' }); };
+        const runsBtn = el('button', 'cg-so-metric-pill', `任务 ${s.total_runs_count || 0}`);
+        runsBtn.type = 'button';
+        runsBtn.dataset.shortcut = 'overview';
+        runsBtn.onclick = () => { void expand({ page: 'overview' }); };
+        const watchEnabled = Boolean(s.watch?.enabled);
+        const watchBtn = el('button', `cg-so-metric-pill ${watchEnabled ? 'is-on' : ''}`, `值守: ${watchEnabled ? '开' : '关'}`);
+        watchBtn.type = 'button';
+        watchBtn.dataset.action = 'watch-toggle';
+        watchBtn.disabled = state.togglingWatch;
+        watchBtn.title = '切换夜间值守 (night_watch.py)';
+        watchBtn.onclick = () => { void toggleNightWatch(); };
+        metrics.append(hostBtn, runsBtn, watchBtn);
+        hero.append(metrics);
+      } else {
+        const grid = el('div', 'cg-so-shortcuts');
+        for (const page of SPICEOWL_PAGES) {
+          const btn = el('button', 'cg-so-shortcut', page.label);
+          btn.type = 'button';
+          btn.dataset.shortcut = page.id;
+          btn.onclick = () => { void expand({ page: page.id }); };
+          grid.append(btn);
         }
-        btn.onclick = () => { void expand({ page: page.id }); };
-        grid.append(btn);
+        hero.append(grid);
       }
-      hero.append(grid);
+
       if (s?.note) hero.append(el('p', 'cg-so-warn', s.note));
       if (state.error) hero.append(el('p', 'cg-so-error', state.error));
-      root.append(hero);
+      layoutWrap.append(hero);
+      layoutWrap.append(renderCircuitCard({ compact: !isExpanded }));
 
-      root.append(renderCircuitCard());
-
-      // Hosts + Night Watch compact status card
+      // Concise recent runs preview in compact mode (top 3 runs)
       if (s?.running) {
-        const envCard = el('section', 'cg-so-card');
-        const envHead = el('div', 'cg-so-head');
-        envHead.append(
-          el('strong', '', `SSH 服务器池 (${s.hosts_count || 0})`),
-          (() => {
-            const b = el('button', 'cg-so-quiet', '+ 配置 SSH →');
-            b.type = 'button';
-            b.onclick = () => { void expand({ page: 'quickstart' }); };
-            return b;
-          })(),
-        );
-        envCard.append(envHead);
-
-        if (Array.isArray(s.hosts) && s.hosts.length) {
-          const chips = el('div', 'cg-so-chips');
-          for (const h of s.hosts.slice(0, 6)) {
-            const chip = el('span', 'cg-so-chip');
-            const dot = el('span', `cg-so-chip-dot ${h.status === 'ready' || h.status === 'ok' ? '' : 'is-idle'}`);
-            const metric = typeof h.cpu_pct === 'number' ? ` · CPU ${Math.round(h.cpu_pct)}%` : '';
-            chip.append(dot, doc.createTextNode(`${h.label || h.host_id}${metric}`));
-            chips.append(chip);
-          }
-          envCard.append(chips);
-        } else {
-          envCard.append(el('p', 'cg-so-note',
-            s.ssh_alias_count > 0
-              ? `已发现本机 ~/.ssh/config 中 ${s.ssh_alias_count} 个 SSH 别名，点击「+ 配置 SSH」一键接入。`
-              : '尚未注册远端 EDA 服务器，点击「+ 配置 SSH」打开图形化 SSH 与跳板机向导。'));
-        }
-
-        // Night Watch toggle row
-        const watchRow = el('div', 'cg-so-watch-row');
-        const watchInfo = el('div', 'cg-so-watch-info');
-        const watchEnabled = Boolean(s.watch?.enabled);
-        const unread = s.watch?.unread_events || 0;
-        watchInfo.append(
-          el('strong', '', `🌙 夜间值守 · ${watchEnabled ? '已开启' : '未开启'}`),
-          el('span', '', unread > 0 ? `${unread} 条待处理异常事件 · 可交由 ChipDock AI 诊断` : `night_watch.py (${s.watch?.rules_count || 0} 条规则)`),
-        );
-        const watchActions = el('div', 'cg-so-toolbar');
-        const toggleBtn = el('button', watchEnabled ? 'cg-so-primary' : '', state.togglingWatch ? '保存中…' : watchEnabled ? '关闭' : '开启');
-        toggleBtn.type = 'button';
-        toggleBtn.dataset.action = 'watch-toggle';
-        toggleBtn.disabled = state.togglingWatch;
-        toggleBtn.onclick = () => { void toggleNightWatch(); };
-        const scriptBtn = el('button', 'cg-so-quiet', '脚本 →');
-        scriptBtn.type = 'button';
-        scriptBtn.onclick = () => { void expand({ page: 'direct', tab: 'recovery' }); };
-        watchActions.append(toggleBtn, scriptBtn);
-        watchRow.append(watchInfo, watchActions);
-        envCard.append(watchRow);
-        root.append(envCard);
-
-        // Recent & active simulations card
+        const runs = Array.isArray(s.runs) ? s.runs.slice(0, isExpanded ? 6 : 3) : [];
         const runsCard = el('section', 'cg-so-card');
         const runsHead = el('div', 'cg-so-head');
         runsHead.append(
-          el('strong', '', `最近仿真任务 (${s.total_runs_count || 0})`),
+          el('strong', 'cg-so-subhead', `最近任务 (${s.total_runs_count || 0})`),
           (() => {
-            const b = el('button', 'cg-so-quiet', '全部总览 →');
+            const b = el('button', 'cg-so-quiet', '全部 →');
             b.type = 'button';
             b.onclick = () => { void expand({ page: 'overview' }); };
             return b;
@@ -644,7 +699,6 @@ export function mountSpiceOwlPanel(container, {
         );
         runsCard.append(runsHead);
 
-        const runs = Array.isArray(s.runs) ? s.runs.slice(0, 6) : [];
         if (runs.length) {
           const list = el('div', 'cg-so-runs');
           for (const run of runs) {
@@ -655,22 +709,18 @@ export function mountSpiceOwlPanel(container, {
               el('span', 'cg-so-run-title', run.cell_name || run.run_id || '仿真任务'),
               el('span', `cg-so-pill ${runStatusKind(run.status)}`, RUN_STATUS_LABELS[run.status] || run.status || '未知'),
             );
-            const metaBits = [
-              run.project_name,
-              run.simulator,
-              run.host_id,
-              shortTime(run.updated_at || run.created_at),
-            ].filter(Boolean);
-            item.append(rHead, el('div', 'cg-so-run-meta', metaBits.join(' · ')));
+            const metaBits = [run.simulator, run.host_id, shortTime(run.updated_at || run.created_at)].filter(Boolean);
+            item.append(rHead);
+            if (metaBits.length) item.append(el('div', 'cg-so-run-meta', metaBits.join(' · ')));
 
             const btns = el('div', 'cg-so-run-actions');
-            const repBtn = el('button', run.has_ai_report ? 'cg-so-primary' : '', run.has_ai_report ? '📊 查看报告' : '📊 报告');
+            const repBtn = el('button', run.has_ai_report ? 'cg-so-primary' : '', '报告');
             repBtn.type = 'button';
             repBtn.onclick = () => { void expand({ page: 'overview', runId: run.run_id, openReport: true }); };
             btns.append(repBtn);
 
             if (run.has_waveforms && typeof onOpenRunWaveforms === 'function') {
-              const wfBtn = el('button', '', '📈 波形');
+              const wfBtn = el('button', '', '波形');
               wfBtn.type = 'button';
               wfBtn.onclick = () => {
                 void Promise.resolve(onOpenRunWaveforms(run.run_id, run))
@@ -678,34 +728,45 @@ export function mountSpiceOwlPanel(container, {
               };
               btns.append(wfBtn);
             }
-
-            const openBtn = el('button', 'cg-so-quiet', '详情 →');
-            openBtn.type = 'button';
-            openBtn.onclick = () => { void expand({ page: 'overview', runId: run.run_id }); };
-            btns.append(openBtn);
             item.append(btns);
             list.append(item);
           }
           runsCard.append(list);
         } else {
-          runsCard.append(el('p', 'cg-so-note', '暂无直连仿真任务。点击上方「同步到 SpiceOwl 仿真」或「展开完整 SpiceOwl 窗口」即可提交。'));
+          runsCard.append(el('p', 'cg-so-note', '暂无任务，点击上方同步或展开 SpiceOwl 提交仿真。'));
         }
-        root.append(runsCard);
+        layoutWrap.append(runsCard);
       }
     }
 
+    if (layoutWrap !== root) root.append(layoutWrap);
+
     if (localBackendRoot) {
       const fold = el('details', 'cg-so-fold');
-      fold.append(el('summary', '', '本地开源仿真引擎 (ngspice / Xyce · 免许可)'), localBackendRoot);
+      if (isExpanded) fold.open = true;
+      fold.append(el('summary', '', '本地开源仿真 (ngspice / Xyce)'), localBackendRoot);
       root.append(fold);
     }
 
     if (legacyRoot) {
       const fold = el('details', 'cg-so-fold');
-      fold.append(el('summary', '', '经典分步向导（兼容过渡模式）'), legacyRoot);
+      fold.append(el('summary', '', '经典分步向导'), legacyRoot);
       root.append(fold);
     }
   }
+
+  const densityTarget = container.closest?.('.studio-panel-simulation') || container;
+  const density = observePanelDensity(densityTarget, {
+    target: root,
+    thresholds: 'simulation',
+    onChange: next => {
+      if (state.density !== next) {
+        state.density = next;
+        render();
+      }
+    },
+  });
+  state.density = density.getMode();
 
   const offAdapter = adapter?.subscribe?.(() => {
     const nextConnected = Boolean(adapter?.isConnected?.());
@@ -717,6 +778,7 @@ export function mountSpiceOwlPanel(container, {
         collapse();
         state.summary = null;
         state.error = '';
+        state.inlineActive = false;
         render();
       }
     }
@@ -733,15 +795,22 @@ export function mountSpiceOwlPanel(container, {
     collapse,
     syncActiveCircuit,
     render,
+    setDensityForTest(width, height) {
+      density.setSizeForTest(width, height);
+    },
     getState: () => ({ ...state }),
     destroy() {
       disposed = true;
       clearPoll();
+      density.destroy();
       offAdapter?.();
       win?.removeEventListener?.('message', onWindowMessage);
       doc?.removeEventListener?.('keydown', onKeyDown);
       overlay?.remove?.();
       overlay = null;
+      overlayShell = null;
+      inlineShell?.remove?.();
+      inlineShell = null;
       iframe = null;
       sheet.remove?.();
       root.remove?.();

@@ -1,4 +1,5 @@
 import {createAssistanceQueue} from '../../ai/assistance.js';
+import {observePanelDensity} from '../../../../modules/workspace/panel-density.js';
 // Session selector only. The AI owner mounts one independent panel per explicit server id.
 const idle=()=>({phase:'idle',connected:false,contextStale:false,pendingApprovalCount:0,suspendedApprovalCount:0});
 const mounted=new WeakMap();
@@ -236,8 +237,11 @@ export function mountSessions(host,{createPanel}={}) {
   // Host toolbar and Window commands can toggle the frozen slot directly.
   const visibilityObserver=new MutationObserver(publish);
   for(let parent=slot.element;parent;parent=parent.parentElement)visibilityObserver.observe(parent,{attributes:true,attributeFilter:['hidden','class']});
+  const densityHost=slot.element.closest?.('.studio-panel-ai')||root;
+  const densityObserver=observePanelDensity(densityHost,{target:root,thresholds:'ai'});
   function destroy(){
     if(destroyed)return;destroyed=true;++sequence;
+    densityObserver.destroy();
     visibilityObserver.disconnect();
     closeManager();
     if(editDialog){editDialog.close();editDialog.remove();editDialog=null;}

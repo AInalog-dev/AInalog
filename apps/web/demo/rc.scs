@@ -1,4 +1,4 @@
-// CircuitGit public example: fixed, hand-authored RNL geometry. No PDK required.
+// ChipDock public example: clean, hand-authored RNL RC low-pass schematic. No PDK required.
 // @RNL(type="header") { @VERSION("0.3") }
 simulator lang=spectre
 global 0
@@ -11,23 +11,23 @@ saveOptions options save=selected
 // @RNL {
 // %res = @DEFINE-SYMBOL(box=[-5,-1,5,1]) {
 //   (-5,0) @PIN(terminal=1); (5,0) @PIN(terminal=2);
-//   @LINE {(-5,0) (-3,0) (-2.5,0.8) (-1.5,-0.8) (-0.5,0.8) (0.5,-0.8) (1.5,0.8) (2.5,-0.8) (3,0) (5,0)};
-//   ? @TEXT("${name}",key="name",halign="middle") => @PLACE(0,2.5);
-//   (0,-2) @TEXT("1 kOhm",halign="middle")
+//   @LINE {(-5,0) (-2.7,0) (-2.25,0.68) (-1.35,-0.68) (-0.45,0.68) (0.45,-0.68) (1.35,0.68) (2.25,-0.68) (2.7,0) (5,0)};
+//   ? @TEXT("${name}",key="name",halign="middle") => @PLACE(0,2.1);
+//   (0,-1.9) @TEXT("1 kΩ",halign="middle")
 // };
 // %cap = @DEFINE-SYMBOL(box=[-2,-4,2,4]) {
 //   (0,4) @PIN(terminal=1); (0,-4) @PIN(terminal=2);
-//   @LINE {(0,4) (0,0.5)}; @LINE {(-2,0.5) (2,0.5)};
-//   @LINE {(-2,-0.5) (2,-0.5)}; @LINE {(0,-0.5) (0,-4)};
-//   ? @TEXT("${name}",key="name") => @PLACE(3,1.2);
-//   (3,-1.2) @TEXT("1 pF")
+//   @LINE {(0,4) (0,0.38)}; @LINE {(-1.55,0.38) (1.55,0.38)};
+//   @LINE {(-1.55,-0.38) (1.55,-0.38)}; @LINE {(0,-0.38) (0,-4)};
+//   ? @TEXT("${name}",key="name") => @PLACE(2.4,0.95);
+//   (2.4,-0.95) @TEXT("1 pF")
 // };
 // %voltage = @DEFINE-SYMBOL(box=[-2,-4,2,4]) {
 //   (0,4) @PIN(terminal=1); (0,-4) @PIN(terminal=2);
-//   (0,0) @CIRCLE(radius=2); @LINE {(0,4) (0,2)}; @LINE {(0,-2) (0,-4)};
-//   @LINE {(-0.6,0.8) (0.6,0.8)}; @LINE {(0,0.2) (0,1.4)}; @LINE {(-0.6,-0.8) (0.6,-0.8)};
-//   ? @TEXT("${name}",key="name",halign="end") => @PLACE(-3,1.2);
-//   (-3,-1.2) @TEXT("0 - 1 V",halign="end")
+//   (0,0) @CIRCLE(radius=1.75); @LINE {(0,4) (0,1.75)}; @LINE {(0,-1.75) (0,-4)};
+//   @LINE {(-0.5,0.68) (0.5,0.68)}; @LINE {(0,0.18) (0,1.18)}; @LINE {(-0.5,-0.68) (0.5,-0.68)};
+//   ? @TEXT("${name}",key="name",halign="end") => @PLACE(-2.5,0.95);
+//   (-2.5,-0.95) @TEXT("0–1 V",halign="end")
 // };
 // #"R0" @SET-SYMBOL %res; #"R0" @PLACE(0,4);
 // #"C0" @SET-SYMBOL %cap; #"C0" @PLACE(12,0);
@@ -35,8 +35,8 @@ saveOptions options save=selected
 // %wi = &"in" @WIRE(mode="straight") {#"V0":1 #"R0":1};
 // %wo = &"out" @WIRE(mode="straight") {#"R0":2 #"C0":1};
 // %wg = &"0" @WIRE(mode="straight") {#"V0":2 (0,-4) #"C0":2};
-// @LINE {(0,-4) (0,-4.7)};
-// @LINE {(-1.5,-4.7) (1.5,-4.7)}; @LINE {(-1,-5.3) (1,-5.3)}; @LINE {(-0.5,-5.9) (0.5,-5.9)};
+// @LINE {(0,-4) (0,-4.75)};
+// @LINE {(-1.2,-4.75) (1.2,-4.75)}; @LINE {(-0.75,-5.25) (0.75,-5.25)}; @LINE {(-0.35,-5.75) (0.35,-5.75)};
 // %wi @TEXT("in",halign="middle") => @PLACE(-8.5,5.2);
 // %wo @TEXT("out",halign="middle") => @PLACE(8.5,5.2)
 // }
