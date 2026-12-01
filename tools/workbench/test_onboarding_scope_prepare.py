@@ -3,6 +3,7 @@ import copy
 import contextlib
 import io
 import json
+import os
 import sys
 import types
 import unittest
@@ -114,6 +115,7 @@ class StaleScopeDraftTests(_IntakeFixture):
         self.ssh.assert_not_called();self.doctor.assert_not_called();self.process.assert_not_called()
 
 
+@unittest.skipIf(os.name == 'nt', 'Remote Linux PDK scanner exec fixture requires POSIX paths')
 class ScopePrepareIntegrationTests(_IntakeFixture):
     """Real SDK scan/projection/compilation with mocked remote audit transport."""
     imported=authored_tb.AgentTestbenchTests.imported

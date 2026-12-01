@@ -4,6 +4,7 @@ import copy
 import hashlib
 import io
 import json
+import os
 import sys
 import time
 from types import ModuleType
@@ -22,6 +23,7 @@ OTHER_SECTION='3'*64
 TMI='4'*64
 
 
+@unittest.skipIf(os.name == 'nt', 'Remote Linux PDK scanner exec fixture requires POSIX paths')
 class CachedScopeAdapterTests(_IntakeFixture):
     def setUp(self):
         super().setUp();self.capture['private']['identity']['uid']=1000

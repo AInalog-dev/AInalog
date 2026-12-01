@@ -97,13 +97,20 @@ class LibraryWorkflow:
     REPO_OPERATIONS = frozenset({"create_library", "create_cell", "clone_cell", "create_view", "create_branch", "switch_branch"})
 
     def __init__(self, root, repository, base_branch="main", state_dir=None, ci_registry=None, gh_bin="gh"):
+        raw_root = Path(root).absolute()
         self.root = Path(root).resolve(strict=True)
         require(isinstance(repository, str) and re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository)
                 and all(p not in {".", ".."} for p in repository.split("/")), "Invalid configured GitHub repository")
         self.repository, self.base_branch = repository, branch_name(base_branch)
         self.git_bin = shutil.which("git") or "git"
         self.gh_bin = shutil.which(gh_bin) or gh_bin
-        self.state = Path(state_dir).absolute() if state_dir else self.root / ".local/library-workflow"
+        if state_dir:
+            raw_state = Path(state_dir).absolute()
+            if not raw_state.is_relative_to(self.root / ".local") and raw_state.is_relative_to(raw_root / ".local"):
+                raw_state = self.root / raw_state.relative_to(raw_root)
+            self.state = raw_state
+        else:
+            self.state = self.root / ".local/library-workflow"
         require(self.state.is_relative_to(self.root / ".local"), "Workflow state must remain inside repository .local")
         self._safe_local(self.state)
         self.state.mkdir(parents=True, exist_ok=True, mode=0o700)

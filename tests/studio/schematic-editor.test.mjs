@@ -440,18 +440,55 @@ test('fast local rebuild + spliceLocalLevel updates multi-file subcircuits witho
     read:async p=>snapshot[p]??null,
   };
 
-  // Verify stubNetlistForFastBuild strips body statements while preserving subckt declarations
-  const stub=stubNetlistForFastBuild(BOOTSTRAP_TEXT);
+  // Verify stubNetlistForFastBuild strips body statements while preserving subckt declarations & external symbol
+  const stub=stubNetlistForFastBuild(BOOTSTRAP_TEXT,{keepIncludes:true});
   assert.match(stub,/subckt RS9_L5_9bit_Bootstrap/);
   assert.match(stub,/ends RS9_L5_9bit_Bootstrap/);
+  assert.match(stub,/@DEFINE-SYMBOL/);
+  assert.match(stub,/# @SET-SYMBOL %block_symbol;/);
   assert.doesNotMatch(stub,/\bM9\b/);
-  assert.ok(stub.length<BOOTSTRAP_TEXT.length/10);
+  assert.doesNotMatch(stub,/@WIRE/);
+  assert.ok(stub.length<BOOTSTRAP_TEXT.length/4);
+
+  // Leading `include "..."` must never land on line 1 (SPICE title card swallows line 1)
+  const incStub=stubNetlistForFastBuild('// Generated for: spectre\ninclude "first.scs"\nsimulator lang=spectre\n',{keepIncludes:true});
+  assert.match(incStub.split('\n')[0],/^\/\//,'Line 1 of stub must stay a comment so leading include is parsed');
+  assert.match(incStub,/include "first\.scs"/);
 
   const tFull0=performance.now();
   const fullDoc=core.build({entry:entryPath,files:snapshot,dialect:'spectre'});
   const fullMs=performance.now()-tFull0;
   assert.equal(fullDoc.failed,null);
   assert.ok(fullDoc.levels.length>10);
+
+  // Verify 100% byte-for-byte identical SVG (zero diagonal wires or fallback symbols)
+  // across top-level, mid-level, and leaf levels when using buildFocusedSource!
+  for(const targetTitle of [null,'L3_stage1_flash4_FS2','RS9_L5_9bit_Bootstrap']){
+    const lvlIdx=targetTitle===null?0:fullDoc.levels.findIndex(l=>l.title===targetTitle);
+    assert.ok(lvlIdx>=0,`Level ${targetTitle||'(top)'} must exist`);
+    const lvl=fullDoc.levels[lvlIdx];
+    const fIdx=lvl.lines?lvl.lines[0]:0;
+    const fObj=fullDoc.files[fIdx];
+    const fResolved=resolveDocFilePath(fullDoc,fObj);
+    const patchedId=patchSourceSnapshot(baseSource,{
+      doc:fullDoc,
+      fileIndex:fIdx,
+      targetPath:fResolved,
+      rawPath:fObj.path,
+      nextText:fObj.text,
+    });
+    const focusedId=buildFocusedSource(patchedId.nextSource,{
+      editedPath:fResolved,
+      nextText:fObj.text,
+      updatedKeys:patchedId.updatedKeys,
+    });
+    const localIdDoc=core.build({entry:focusedId.path,files:focusedId.snapshot,dialect:'spectre'});
+    assert.equal(localIdDoc.failed,null);
+    assert.deepEqual(localIdDoc.diagnostics.filter(d=>d.severity==='error'||d.severity==='fatal'),[]);
+    const localIdLv=localIdDoc.levels.find(l=>l.title===lvl.title&&l.kind===lvl.kind);
+    assert.ok(localIdLv);
+    assert.equal(localIdLv.svg,lvl.svg,`Focused local build for ${lvl.title} must match full-project SVG byte-for-byte`);
+  }
 
   // Edit intermediate hierarchical subcircuit L3_stage1_flash4_FS2 (which has child `opens` links!)
   const l3Idx=fullDoc.levels.findIndex(l=>l.title==='L3_stage1_flash4_FS2');
@@ -487,7 +524,7 @@ test('fast local rebuild + spliceLocalLevel updates multi-file subcircuits witho
   assert.equal(patched.nextSource.files.get(entryPath),baseSource.files.get(entryPath));
 
   const focused=buildFocusedSource(patched.nextSource,{
-    entryPath:l3Resolved,
+    editedPath:l3Resolved,
     nextText:added.text,
     updatedKeys:patched.updatedKeys,
   });
@@ -499,6 +536,10 @@ test('fast local rebuild + spliceLocalLevel updates multi-file subcircuits witho
   assert.equal(localDoc.failed,null);
   assert.equal(localDoc.diagnostics.filter(d=>d.severity==='error'||d.severity==='fatal').length,0);
 
+  // Full build of mutated snapshot must also match spliced SVG byte-for-byte!
+  const fullMutatedDoc=core.build({entry:entryPath,files:patched.nextSource.snapshot,dialect:'spectre'});
+  assert.equal(fullMutatedDoc.failed,null);
+
   const spliced=spliceLocalLevel(fullDoc,localDoc,{
     levelIndex:l3Idx,
     fileIndex:l3FileIdx,
@@ -508,6 +549,7 @@ test('fast local rebuild + spliceLocalLevel updates multi-file subcircuits witho
   assert.equal(spliced.levels.length,fullDoc.levels.length,'All project levels remain intact');
   assert.equal(spliced.files[l3FileIdx].text,added.text,'Edited file text updated in place');
   assert.ok(spliced.levels[l3Idx].svg.includes(added.instanceName),'New instance rendered in spliced SVG');
+  assert.equal(spliced.levels[l3Idx].svg,fullMutatedDoc.levels[l3Idx].svg,'Spliced mutated SVG must match full rebuild byte-for-byte');
 
   // Verify remapped hit object indices stay in bounds and descendable child `opens` survive
   for(const h of spliced.levels[l3Idx].hits){

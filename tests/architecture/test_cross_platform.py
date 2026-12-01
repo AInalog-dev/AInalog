@@ -329,6 +329,7 @@ class CrossPlatformCompatTests(unittest.TestCase):
                 platform_compat.atomic_write_text(target, json.dumps({'seq': 99}) + '\n')
             self.assertEqual(replace_calls['n'], 3)
             self.assertEqual(json.loads(platform_compat.read_text_retry(target))['seq'], 99)
+            self.assertEqual(target.read_bytes(), (json.dumps({'seq': 99}) + '\n').encode('utf-8'))
             self.assertEqual(list(Path(tmp).glob('*.tmp')), [])
 
 

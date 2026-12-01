@@ -104,55 +104,192 @@ export function patchSourceSnapshot(baseSource,{
 
 const _stubCache=new Map();
 
+function countBraceDelta(line){
+  let delta=0;
+  let inStr=false;
+  for(let i=0;i<line.length;i++){
+    const ch=line[i];
+    if(inStr){
+      if(ch==='\\'){i++;continue;}
+      if(ch==='"')inStr=false;
+      continue;
+    }
+    if(ch==='"'){inStr=true;continue;}
+    if(ch==='{')delta++;
+    else if(ch==='}')delta--;
+  }
+  return delta;
+}
+
+function stripRnlCommentPrefix(line){
+  const m=line.match(/^\s*(?:\/\/|\*)\s?(.*)$/);
+  return m?m[1]:line.trim();
+}
+
 /**
- * Strip an unedited Spectre/SPICE file down to its simulator directive and subcircuit
- * interface declarations (subckt header + ends) so a local single-file rebuild resolves
- * subcircuit instances without re-parsing hundreds of KiB of unchanged child internals.
+ * Strip an unedited Spectre/SPICE file down to its RNL header, simulator/include
+ * directives, and subcircuit interface declarations (subckt header, external
+ * `# @SET-SYMBOL` + matching `@DEFINE-SYMBOL` block, and ends) so a local
+ * single-file rebuild resolves every subcircuit instance and its exact pin
+ * geometry without re-parsing hundreds of KiB of unchanged child internals.
  */
-export function stubNetlistForFastBuild(text){
+export function stubNetlistForFastBuild(text,{keepIncludes=false}={}){
   if(typeof text!=='string'||!text)return '';
-  const cached=_stubCache.get(text);
+  const cacheKey=(keepIncludes?'1:':'0:')+text;
+  const cached=_stubCache.get(cacheKey);
   if(cached!==undefined)return cached;
   const lines=text.split(/\r?\n/);
   const out=[];
-  let inSubckt=false,cont=false;
+  const fileSymDefs=new Map();
+  let subcktDepth=0;
+  let cont=false;
+  let inHeader=false;
+  let headerDepth=0;
+  let subcktSymDefs=new Map();
+  let subcktSetSymbols=[];
+  let activeSymName=null;
+  let activeSymLines=null;
+  let activeSymDepth=0;
+
+  const startSymbolDef=(trimmed,targetMap)=>{
+    const m=trimmed.match(/^(%[A-Za-z0-9_]+)\s*=\s*@DEFINE-SYMBOL\b/);
+    if(!m)return false;
+    const symName=m[1];
+    const clean=trimmed.replace(/;\s*$/,'');
+    const delta=countBraceDelta(clean);
+    if(delta<=0&&clean.includes('{')&&clean.includes('}')){
+      targetMap.set(symName,[clean]);
+    }else{
+      activeSymName=symName;
+      activeSymLines=[clean];
+      activeSymDepth=delta;
+    }
+    return true;
+  };
+
   for(const line of lines){
     if(cont){
       out.push(line);
       cont=/\\\s*$/.test(line);
       continue;
     }
-    if(/^\s*simulator\s+lang\s*=/i.test(line)){out.push(line);continue;}
+    if(inHeader){
+      out.push(line);
+      headerDepth+=countBraceDelta(stripRnlCommentPrefix(line));
+      if(headerDepth<=0)inHeader=false;
+      continue;
+    }
+    if(/^\s*(?:\/\/|\*)\s*@RNL\s*\(\s*type\s*=\s*"header"\s*\)/i.test(line)){
+      out.push(line);
+      headerDepth=countBraceDelta(stripRnlCommentPrefix(line));
+      if(headerDepth>0)inHeader=true;
+      continue;
+    }
+    if(activeSymName){
+      const content=stripRnlCommentPrefix(line);
+      activeSymLines.push(content);
+      activeSymDepth+=countBraceDelta(content);
+      if(activeSymDepth<=0){
+        const targetMap=subcktDepth>0?subcktSymDefs:fileSymDefs;
+        targetMap.set(activeSymName,activeSymLines);
+        activeSymName=null;
+        activeSymLines=null;
+        activeSymDepth=0;
+      }
+      continue;
+    }
+    if(subcktDepth===0){
+      if(/^\s*(?:simulator\s+lang\s*=|global\s+\S)/i.test(line)){
+        out.push(line);
+        continue;
+      }
+      if(keepIncludes&&/^\s*(?:include|ahdl_include|\.include|\.lib)\s+\S/i.test(line)){
+        out.push(line);
+        cont=/\\\s*$/.test(line);
+        continue;
+      }
+      if(/^\s*(?:\/\/|\*)/.test(line)){
+        const content=stripRnlCommentPrefix(line).trim();
+        startSymbolDef(content,fileSymDefs);
+        continue;
+      }
+    }
     if(/^\s*(?:inline\s+)?subckt\s+\S+/i.test(line)||/^\s*\.subckt\s+\S+/i.test(line)){
-      inSubckt=true;
+      subcktDepth++;
+      if(subcktDepth===1){
+        subcktSymDefs=new Map();
+        subcktSetSymbols=[];
+      }
       out.push(line);
       cont=/\\\s*$/.test(line);
       continue;
     }
-    if(inSubckt&&(/^\s*ends\b/i.test(line)||/^\s*\.ends\b/i.test(line))){
-      out.push(line);
-      inSubckt=false;
-      continue;
+    if(subcktDepth>0){
+      if(/^\s*ends\b/i.test(line)||/^\s*\.ends\b/i.test(line)){
+        if(subcktDepth===1&&subcktSetSymbols.length){
+          const emittedDefs=new Set();
+          const rnlStmts=[];
+          for(const sym of subcktSetSymbols){
+            const defLines=subcktSymDefs.get(sym)||fileSymDefs.get(sym);
+            if(!defLines)continue;
+            if(!emittedDefs.has(sym)){
+              emittedDefs.add(sym);
+              const copy=defLines.slice();
+              const last=copy.length-1;
+              copy[last]=copy[last].replace(/;\s*$/,'')+';';
+              for(const dl of copy)rnlStmts.push('//   '+dl);
+            }
+            rnlStmts.push(`//   # @SET-SYMBOL ${sym};`);
+          }
+          if(rnlStmts.length){
+            out.push('// @RNL(author="stub") {');
+            for(const stmt of rnlStmts)out.push(stmt);
+            out.push('// }');
+          }
+        }
+        out.push(line);
+        subcktDepth--;
+        if(subcktDepth===0){
+          subcktSymDefs=new Map();
+          subcktSetSymbols=[];
+        }
+        continue;
+      }
+      if(/^\s*(?:\/\/|\*)/.test(line)){
+        const content=stripRnlCommentPrefix(line).trim();
+        if(!startSymbolDef(content,subcktSymDefs)){
+          const setM=content.match(/^#\s+@SET-SYMBOL\s+(%[A-Za-z0-9_]+)/);
+          if(setM)subcktSetSymbols.push(setM[1]);
+        }
+      }
     }
+  }
+  // Ensure line 1 of a stubbed deck is never parsed as a SPICE title card
+  // (which would silently swallow a leading `include "..."` statement).
+  if(out.length&&!/^\s*(?:\/\/|\*|simulator\s+lang\s*=)/i.test(out[0])){
+    out.unshift('// RNL stub');
   }
   const stub=out.length?out.join('\n')+'\n':'';
   if(_stubCache.size>256)_stubCache.clear();
-  _stubCache.set(text,stub);
+  _stubCache.set(cacheKey,stub);
   return stub;
 }
 
 /**
- * Construct a minimal single-entry source for fast local canvas updates in large multi-file
- * projects: keeps the edited file and .rnl packages verbatim while replacing all other
- * netlist files with compact subcircuit interface stubs.
+ * Construct a minimal project-rooted source for fast local canvas updates in large multi-file
+ * projects: keeps the edited file (and its alias closure) plus .rnl packages verbatim while
+ * replacing all other netlist files with compact subcircuit/symbol interface stubs that keep
+ * top-level include chains intact so every child block renders with exact pin geometry.
  */
-export function buildFocusedSource(nextSource,{entryPath,nextText,updatedKeys=[]}={}){
-  if(!nextSource||!entryPath||typeof nextText!=='string')return null;
+export function buildFocusedSource(nextSource,{entryPath,editedPath,nextText,updatedKeys=[]}={}){
+  const targetPath=editedPath||entryPath;
+  if(!nextSource||!targetPath||typeof nextText!=='string')return null;
   const snap=nextSource.snapshot;
   if(!snap||typeof snap!=='object')return null;
-  const keepExact=new Set([entryPath,...updatedKeys]);
+  const rootEntry=nextSource.path||targetPath;
+  const keepExact=new Set([targetPath,...updatedKeys]);
   const focusedSnap=Object.create(null);
-  focusedSnap[entryPath]=nextText;
+  focusedSnap[targetPath]=nextText;
   for(const [k,v] of Object.entries(snap)){
     if(typeof v!=='string')continue;
     if(keepExact.has(k)){
@@ -160,17 +297,20 @@ export function buildFocusedSource(nextSource,{entryPath,nextText,updatedKeys=[]
     }else if(k.endsWith('.rnl')){
       focusedSnap[k]=v;
     }else{
-      focusedSnap[k]=stubNetlistForFastBuild(v);
+      focusedSnap[k]=stubNetlistForFastBuild(v,{keepIncludes:true});
     }
   }
+  if(!Object.hasOwn(focusedSnap,rootEntry)){
+    focusedSnap[rootEntry]=keepExact.has(rootEntry)?nextText:'';
+  }
   return {
-    name:entryPath.split('/').pop()||nextSource.name||'circuit.scs',
-    path:entryPath,
+    name:rootEntry.split('/').pop()||nextSource.name||'circuit.scs',
+    path:rootEntry,
     readonly:true,
     snapshot:focusedSnap,
     pool:nextSource.pool,
     external:nextSource.external,
-    open:async()=>({path:entryPath,text:focusedSnap[entryPath]}),
+    open:async()=>({path:rootEntry,text:focusedSnap[rootEntry]}),
     read:async requested=>Object.hasOwn(focusedSnap,requested)?focusedSnap[requested]:null,
   };
 }
@@ -267,7 +407,11 @@ export function spliceLocalLevel(baseDoc,localDoc,{levelIndex=0,fileIndex=0,next
     nextFiles[fileIndex]={...nextFiles[fileIndex],text:nextText};
   }
 
-  const nextSpans=(baseDoc.spans||[]).filter(s=>s?.file!==fileIndex);
+  const oldHostObjectIds=new Set();
+  for(let i=0;i<(baseDoc.objects||[]).length;i++){
+    if(baseDoc.objects[i]?.level===baseHost)oldHostObjectIds.add(i);
+  }
+  const nextSpans=(baseDoc.spans||[]).filter(s=>!(s?.file===fileIndex&&oldHostObjectIds.has(s.object)));
   for(const s of localDoc.spans||[]){
     if(!s||!idMap.has(s.object))continue;
     nextSpans.push({...s,object:idMap.get(s.object),file:fileIndex});

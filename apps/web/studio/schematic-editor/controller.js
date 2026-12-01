@@ -376,7 +376,7 @@ export function mountSchematicEditor({
       );
       if(isMultiFile){
         const focusedSource=buildFocusedSource(nextSource,{
-          entryPath:info.filePath,
+          editedPath:info.filePath,
           nextText,
           updatedKeys:patched.updatedKeys,
         });
@@ -387,7 +387,8 @@ export function mountSchematicEditor({
             localCandidate=null;
           }
           const localFatal=localCandidate?.diagnostics?.filter(d=>d.severity==='error'||d.severity==='fatal')||[];
-          const localFile=localCandidate?.files?.[0];
+          const localFile=localCandidate?.files?.find(f=>resolveDocFilePath(localCandidate,f)===info.filePath)
+            ||localCandidate?.files?.[info.fileIndex];
           if(localCandidate&&!localCandidate.failed&&localFatal.length===0&&localFile?.text===nextText){
             const spliced=spliceLocalLevel(doc,localCandidate,{
               levelIndex:current,

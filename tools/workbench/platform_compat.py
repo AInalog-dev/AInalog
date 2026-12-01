@@ -374,12 +374,12 @@ def read_bounded_pipes(proc, deadline, *, stdout_limit, stderr_limit,
 
 
 def atomic_write_text(path, text, *, encoding='utf-8', mode=0o600, retries=16):
-    """Atomically write UTF-8 text, retrying transient Windows replace PermissionError."""
+    """Atomically write UTF-8 text (preserving LF line endings), retrying transient Windows PermissionError."""
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(f'{target.name}.{uuid.uuid4().hex}.tmp')
     try:
-        tmp.write_text(text, encoding=encoding)
+        tmp.write_bytes(text.encode(encoding))
         chmod_private(tmp, mode)
         for attempt in range(max(1, int(retries))):
             try:

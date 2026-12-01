@@ -9,6 +9,7 @@ import copy
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -146,6 +147,8 @@ class _IntakeFixture(unittest.TestCase):
             'ssh_targets': targets or [HOST]}, origin='test_harness')
 
     def synthetic_discovery(self, requirements):
+        if os.name == 'nt':
+            self.skipTest('Remote Linux PDK scanner exec fixture requires POSIX paths')
         program = build_pdk_discovery_script(required_masters=requirements['required_masters'],
             roots=[str(self.models)], source_sha256=requirements['source_sha256'])
         output = io.StringIO()
@@ -316,6 +319,7 @@ class OnboardingDiscoveryIntegrationTests(_IntakeFixture):
         self.assertNotIn('discovery', current)
 
 
+@unittest.skipIf(os.name == 'nt', 'Remote Linux PDK scanner exec fixture requires POSIX paths')
 @unittest.skipIf(build_pdk_discovery_script is None, 'Requires paired SpiceOwl discovery')
 class OnboardingPreparedIntegrationTests(_IntakeFixture):
     def test_prepare_freezes_only_supplied_source_and_current_discovery(self):
