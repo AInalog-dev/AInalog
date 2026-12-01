@@ -111,7 +111,7 @@ def _open_system_browser(url: str) -> bool:
                 return proc.wait(timeout=3.0) == 0
             except subprocess.TimeoutExpired:
                 return True
-    elif IS_WINDOWS:
+    elif sys.platform == 'win32':
         startfile = getattr(os, 'startfile', None)
         if callable(startfile):
             startfile(target)

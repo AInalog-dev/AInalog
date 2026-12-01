@@ -18,12 +18,30 @@ function fixture({storage=memory(),storeId='store-A',gateway=false,respond,open}
 }
 async function imported(f){await f.bridge.connect({port:18885});await f.bridge.inspectNetlist({file_name:'inverter.scs',text:'subckt INV A Y VDD VSS\nends INV\n'});}
 
-test('RNL virtual-root alias resolves the current file and its editor buffer exactly',()=>{
+test('RNL virtual-root alias and subdirectory entry-relative paths resolve exactly',()=>{
   const doc={path:'/circuit/inv.scs',files:[{path:'unrelated.scs',text:'wrong'},{path:'circuit/inv.scs',text:'saved'}]};
   assert.deepEqual(snapshotOnboardingSource(doc),{file_name:'inv.scs',text:'saved'});
   assert.deepEqual(snapshotOnboardingSource(doc,{hasBuffer:path=>path==='circuit/inv.scs',fileText:()=> 'edited'}),{file_name:'inv.scs',text:'edited'});
   assert.equal(snapshotOnboardingSource({...doc,path:'/elsewhere/inv.scs'}),null);
   assert.equal(snapshotOnboardingSource({...doc,files:[...doc.files,{path:'circuit/inv.scs',text:'ambiguous'}]}),null);
+  // Real RNL builds store SourceFile.path relative to Document.path's directory (e.g. library cells under /lib/.../schematic/cell.scs).
+  const subDoc={
+    path:'/lib/pipetisar-real/RS9_L5_9bit_Bootstrap/schematic/RS9_L5_9bit_Bootstrap.scs',
+    files:[
+      {path:'RS9_L5_9bit_Bootstrap.scs',text:'subckt RS9_L5_9bit_Bootstrap CLK\nends\n'},
+      {path:'../../other/schematic/other.scs',text:'subckt OTHER\nends\n'},
+    ],
+  };
+  assert.deepEqual(snapshotOnboardingSource(subDoc),{
+    file_name:'RS9_L5_9bit_Bootstrap.scs',
+    text:'subckt RS9_L5_9bit_Bootstrap CLK\nends\n',
+  });
+  assert.deepEqual(
+    snapshotOnboardingSource(subDoc,{hasBuffer:p=>p==='RS9_L5_9bit_Bootstrap.scs',fileText:()=>'edited sub'}),
+    {file_name:'RS9_L5_9bit_Bootstrap.scs',text:'edited sub'},
+  );
+  // Duplicate relative matches stay fail-closed.
+  assert.equal(snapshotOnboardingSource({...subDoc,files:[...subDoc.files,{path:'./RS9_L5_9bit_Bootstrap.scs',text:'dup'}]}),null);
 });
 
 async function reviewFixture({mutate=()=>{},open}={}){

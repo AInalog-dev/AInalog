@@ -67,15 +67,39 @@ export function createOnboardingSelectionStore({storage,key='circuitgit.onboardi
   });
 }
 
+function resolveDocEntryPath(docPath,filePath){
+  if(typeof filePath!=='string'||!filePath)return '';
+  const raw=filePath.replaceAll('\\','/');
+  if(/^(?:[A-Za-z]:\/|\/|<)/.test(raw))return raw;
+  const entry=String(docPath||'').replaceAll('\\','/');
+  const dir=entry.includes('/')?entry.slice(0,entry.lastIndexOf('/')+1):'/';
+  const out=[];
+  for(const part of (dir+raw).split('/')){
+    if(part==='.')continue;
+    if(part==='..'&&out.length&&out.at(-1)!=='..')out.pop();
+    else out.push(part);
+  }
+  return out.join('/');
+}
+
 /** Read just the currently displayed entry from memory, including its editor text. */
 export function snapshotOnboardingSource(doc,{hasBuffer=()=>false,fileText=()=>''}={}){
   if(!doc||typeof doc.path!=='string')return null;
-  let file=doc.files?.find(file=>file.path===doc.path);
-  // RNL's virtual root keeps /entry.scs on Document and entry.scs on File.
-  // Resolve only that exact root alias, never the first file or a basename match.
-  if(!file&&doc.path.startsWith('/')&&!doc.path.startsWith('//')){
-    const aliases=doc.files?.filter(file=>file.path===doc.path.slice(1))||[];
-    if(aliases.length===1)file=aliases[0];
+  const files=Array.isArray(doc.files)?doc.files:[];
+  const exact=files.filter(f=>f?.path===doc.path);
+  let file=exact.length===1?exact[0]:null;
+  // RNL's virtual root keeps /entry.scs on Document and either root-stripped path or
+  // entry-directory-relative path on SourceFile (see vendor/rnl-viewer/source-path.js).
+  // Resolve only exact canonical matches, never the first file or an ambiguous duplicate.
+  if(!file&&exact.length===0&&doc.path.startsWith('/')&&!doc.path.startsWith('//')){
+    const stripped=doc.path.slice(1);
+    const rootAliases=files.filter(f=>f?.path===stripped);
+    if(rootAliases.length===1){
+      file=rootAliases[0];
+    }else if(rootAliases.length===0){
+      const resolved=files.filter(f=>resolveDocEntryPath(doc.path,f?.path)===doc.path);
+      if(resolved.length===1)file=resolved[0];
+    }
   }
   const bufferPath=file&&hasBuffer(file.path)?file.path:doc.path;
   const text=hasBuffer(bufferPath)?fileText(bufferPath):file?.text;

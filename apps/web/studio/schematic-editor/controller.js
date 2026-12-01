@@ -1,11 +1,12 @@
 // Clean, zero-clutter Virtuoso-style schematic editor layered over the vendored RNL viewer.
 // Canvas remains unobstructed: all editing shortcuts (W/I/M/R/Q/L/Del/Ctrl+Z) work silently on
 // the canvas and are documented under Help; a single "提交 PR" button lives in the provenance bar.
-import {current,doc,selected} from '../../vendor/rnl-viewer/state.js';
-import {view} from '../../vendor/rnl-viewer/drawing.js';
+import {current,doc,selected,setDoc,setSelected} from '../../vendor/rnl-viewer/state.js';
+import {showLevel,view} from '../../vendor/rnl-viewer/drawing.js';
 import {hitsAt} from '../../vendor/rnl-viewer/hits.js';
 import {adoptSource,currentSource,isLoading,showBuilt} from '../../vendor/rnl-viewer/open.js';
 import {resetBuffers} from '../../vendor/rnl-viewer/edits.js';
+import {select} from '../../vendor/rnl-viewer/selection.js';
 import {shell} from '../../vendor/rnl-viewer/shell.js';
 import {editing as rnlTextEditing} from '../../vendor/rnl-viewer/editor.js';
 import {
@@ -26,7 +27,13 @@ import {
 } from './rnl-codec.js';
 import {buildCustomDeviceSpec,buildInstanceCatalog} from './catalog.js';
 import {openSavePrDialog} from './pr-dialog.js';
-import {patchSourceSnapshot,resolveCanonicalFilePath,resolveDocFilePath} from './source-patch.js';
+import {
+  buildFocusedSource,
+  patchSourceSnapshot,
+  resolveCanonicalFilePath,
+  resolveDocFilePath,
+  spliceLocalLevel,
+} from './source-patch.js';
 
 const SVG_NS='http://www.w3.org/2000/svg';
 
@@ -77,7 +84,8 @@ export function mountSchematicEditor({
   const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
 
   // State
-  let disposed=false,rebuilding=false;
+  let disposed=false,rebuilding=false,internalRedraw=false;
+  let editGeneration=0,fullSyncTimer=null,fullSyncAbort=null,pendingFullSyncSource=null,pendingFullSyncDoc=null;
   let tool='select'; // 'select' | 'wire' | 'place' | 'move' | 'label'
   let placingSpec=null,placingOrient='R0';
   let movingInst=null,movingOrient='R0',movingBox=[-4,-4,4,4];
@@ -274,6 +282,51 @@ export function mountSchematicEditor({
     return pts;
   }
 
+  function cancelPendingFullSync(){
+    if(fullSyncTimer!==null){clearTimeout(fullSyncTimer);fullSyncTimer=null;}
+    if(fullSyncAbort){fullSyncAbort.abort();fullSyncAbort=null;}
+    pendingFullSyncSource=null;
+    pendingFullSyncDoc=null;
+  }
+
+  function scheduleFullSync(nextSource,gen,targetDoc,delayMs=650){
+    cancelPendingFullSync();
+    pendingFullSyncSource=nextSource;
+    pendingFullSyncDoc=targetDoc;
+    const runSync=async()=>{
+      fullSyncTimer=null;
+      if(disposed||gen!==editGeneration||doc!==targetDoc||rebuilding||isLoading())return;
+      const ac=new AbortController();
+      fullSyncAbort=ac;
+      let fullCandidate=null;
+      try{
+        fullCandidate=await shell.build(nextSource,undefined,undefined,undefined,ac.signal);
+        if(disposed||ac.signal.aborted||gen!==editGeneration||doc!==targetDoc||rebuilding||isLoading())return;
+        if(!fullCandidate||fullCandidate.failed)return;
+        pendingFullSyncSource=null;
+        pendingFullSyncDoc=null;
+        internalRedraw=true;
+        try{
+          resetBuffers(fullCandidate);
+          showBuilt(fullCandidate,true);
+          adoptSource(nextSource);
+          document.title='ChipDock';
+        }finally{
+          internalRedraw=false;
+        }
+        cachedPinsKey='';
+        refreshUI();
+      }catch{
+        // Background sync was aborted or superseded; the already-validated local level remains active.
+      }finally{
+        if(fullSyncAbort===ac)fullSyncAbort=null;
+        if(fullCandidate&&fullCandidate!==doc)shell.discardBuild?.(fullCandidate);
+      }
+    };
+    if(delayMs<=0){void runSync();}
+    else{fullSyncTimer=setTimeout(()=>{void runSync();},delayMs);}
+  }
+
   async function applyTextChange(nextText,summary,{recordUndo=true}={}){
     const info=activeFileInfo();
     if(!info||rebuilding||isLoading())return false;
@@ -282,8 +335,11 @@ export function mountSchematicEditor({
     const baseSource=currentSource();
     if(!baseSource)throw Error('当前没有可编辑的原理图源。');
 
+    const gen=++editGeneration;
+    cancelPendingFullSync();
     rebuilding=true;
     let candidate=null;
+    let localCandidate=null;
     try{
       const patched=patchSourceSnapshot(baseSource,{
         doc,
@@ -294,6 +350,95 @@ export function mountSchematicEditor({
         aliases:activeAliases(),
       });
       const nextSource=patched.nextSource;
+      const key=info.canonicalPath;
+      const recordHistory=()=>{
+        if(recordUndo){
+          const stack=undoStacks.get(key)||[];
+          stack.push(prevText);
+          if(stack.length>60)stack.shift();
+          undoStacks.set(key,stack);
+          redoStacks.set(key,[]);
+        }
+        if(summary){
+          const list=summariesByFile.get(key)||[];
+          list.push(summary);
+          if(list.length>30)list.shift();
+          summariesByFile.set(key,list);
+        }
+      };
+
+      // Fast local-level path for multi-file projects: rebuild only the edited file with
+      // lightweight subcircuit stubs and splice into the displayed level in-place, then
+      // reconcile the full multi-file Document via a debounced background Worker build.
+      const isMultiFile=Boolean(
+        doc&&Array.isArray(doc.files)&&doc.files.length>1
+        &&baseSource?.snapshot&&Object.keys(baseSource.snapshot).length>1,
+      );
+      if(isMultiFile){
+        const focusedSource=buildFocusedSource(nextSource,{
+          entryPath:info.filePath,
+          nextText,
+          updatedKeys:patched.updatedKeys,
+        });
+        if(focusedSource){
+          try{
+            localCandidate=await shell.build(focusedSource);
+          }catch{
+            localCandidate=null;
+          }
+          const localFatal=localCandidate?.diagnostics?.filter(d=>d.severity==='error'||d.severity==='fatal')||[];
+          const localFile=localCandidate?.files?.[0];
+          if(localCandidate&&!localCandidate.failed&&localFatal.length===0&&localFile?.text===nextText){
+            const spliced=spliceLocalLevel(doc,localCandidate,{
+              levelIndex:current,
+              fileIndex:info.fileIndex,
+              nextText,
+            });
+            if(spliced){
+              const prevSel=selected!==null&&selected!==undefined?doc.objects?.[selected]:null;
+              const keptView=view?{...view}:null;
+              const prevLevel=current;
+              recordHistory();
+              shell.discardBuild?.(localCandidate);
+              localCandidate=null;
+              internalRedraw=true;
+              try{
+                setSelected(null);
+                setDoc(spliced);
+                resetBuffers(spliced);
+                adoptSource(nextSource);
+                showLevel(prevLevel,keptView);
+                if(prevSel){
+                  const nextSel=spliced.objects.findIndex(o=>o&&o.kind===prevSel.kind&&o.name===prevSel.name&&o.level===prevSel.level);
+                  if(nextSel>=0)select(nextSel,'reload');
+                }
+              }finally{
+                internalRedraw=false;
+              }
+              document.title='ChipDock';
+              cachedPinsKey='';
+              onDocumentUpdated({
+                filePath:info.canonicalPath,
+                text:nextText,
+                baselineText:baselines.get(key)??prevText,
+                dirty:baselines.get(key)!==nextText,
+                source:nextSource,
+                summary,
+              });
+              if(summary)notify(summary);
+              scheduleFullSync(nextSource,gen,spliced,650);
+              return true;
+            }
+          }
+          if(localCandidate){
+            shell.discardBuild?.(localCandidate);
+            localCandidate=null;
+          }
+        }
+      }
+
+      // Single-file project or fallback path when local validation flagged an error:
+      // run the full canonical build so parse errors are reported and rolled back cleanly.
       candidate=await shell.build(nextSource);
       const fatal=candidate?.diagnostics?.filter(d=>d.severity==='error'||d.severity==='fatal')||[];
       if(!candidate||candidate.failed){
@@ -303,23 +448,15 @@ export function mountSchematicEditor({
       if(!rebuiltFile||rebuiltFile.text!==nextText){
         throw Error('修改未能写入编译后的原理图文件，已自动回退。');
       }
-      const key=info.canonicalPath;
-      if(recordUndo){
-        const stack=undoStacks.get(key)||[];
-        stack.push(prevText);
-        if(stack.length>60)stack.shift();
-        undoStacks.set(key,stack);
-        redoStacks.set(key,[]);
+      recordHistory();
+      internalRedraw=true;
+      try{
+        resetBuffers(candidate);
+        showBuilt(candidate,true);
+        adoptSource(nextSource);
+      }finally{
+        internalRedraw=false;
       }
-      if(summary){
-        const list=summariesByFile.get(key)||[];
-        list.push(summary);
-        if(list.length>30)list.shift();
-        summariesByFile.set(key,list);
-      }
-      resetBuffers(candidate);
-      showBuilt(candidate,true);
-      adoptSource(nextSource);
       document.title='ChipDock';
       cachedPinsKey='';
       onDocumentUpdated({
@@ -336,6 +473,7 @@ export function mountSchematicEditor({
       notify(err?.message||String(err),{kind:'error'});
       return false;
     }finally{
+      if(localCandidate&&localCandidate!==doc)shell.discardBuild?.(localCandidate);
       if(candidate&&candidate!==doc)shell.discardBuild?.(candidate);
       rebuilding=false;
       refreshUI();
@@ -1034,6 +1172,7 @@ export function mountSchematicEditor({
   }
 
   function resetBaselines(){
+    cancelPendingFullSync();
     baselines.clear();
     undoStacks.clear();
     redoStacks.clear();
@@ -1044,11 +1183,17 @@ export function mountSchematicEditor({
   }
 
   const onViewerChange=()=>{cachedPinsKey='';refreshUI();renderOverlay();};
+  const onViewerLevelChange=()=>{
+    if(!internalRedraw&&pendingFullSyncSource&&pendingFullSyncDoc===doc){
+      scheduleFullSync(pendingFullSyncSource,editGeneration,pendingFullSyncDoc,0);
+    }
+    onViewerChange();
+  };
   canvas.addEventListener('pointermove',onCanvasPointerMove);
   canvas.addEventListener('pointerdown',onCanvasPointerDown,true);
   document.addEventListener('keydown',onKeyDown,true);
   window.addEventListener('viewer-selection',onViewerChange);
-  window.addEventListener('viewer-level',onViewerChange);
+  window.addEventListener('viewer-level',onViewerLevelChange);
   window.addEventListener('viewer-navigate',onViewerChange);
   window.addEventListener('resize',renderOverlay);
 
@@ -1064,11 +1209,12 @@ export function mountSchematicEditor({
     isDirty:anyDirty,
     destroy(){
       disposed=true;
+      cancelPendingFullSync();
       canvas.removeEventListener('pointermove',onCanvasPointerMove);
       canvas.removeEventListener('pointerdown',onCanvasPointerDown,true);
       document.removeEventListener('keydown',onKeyDown,true);
       window.removeEventListener('viewer-selection',onViewerChange);
-      window.removeEventListener('viewer-level',onViewerChange);
+      window.removeEventListener('viewer-level',onViewerLevelChange);
       window.removeEventListener('viewer-navigate',onViewerChange);
       window.removeEventListener('resize',renderOverlay);
       canvas.classList.remove('cg-ed-crosshair');

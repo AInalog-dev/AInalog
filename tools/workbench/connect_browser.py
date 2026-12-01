@@ -31,7 +31,7 @@ PUBLIC_URL = 'https://circuitgit-dev.github.io/ChipDock/'
 def library_configuration(root, state):
     """Bind browser and agent library operations to the same installed checkout."""
     if not (root / '.git').exists(): return {}
-    result = subprocess.run(['git','-C',str(root),'remote','get-url','origin'], capture_output=True, text=True, timeout=10)
+    result = subprocess.run(['git','-C',str(root),'remote','get-url','origin'], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
     remote = result.stdout.strip() if result.returncode == 0 else ''
     match = re.fullmatch(r'(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?', remote)
     if not match: return {}
@@ -80,11 +80,11 @@ def configuration(state):
             seed.mkdir()
             shutil.copytree(ROOT / 'projects', seed / 'projects')
         if not (seed / '.git').exists():
-            subprocess.run(['git', 'init', '--initial-branch=main', str(seed)], check=True, stdout=subprocess.DEVNULL)
-        has_commit = subprocess.run(['git', '-C', str(seed), 'rev-parse', '--verify', 'HEAD'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+            subprocess.run(['git', 'init', '--initial-branch=main', str(seed)], check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+        has_commit = subprocess.run(['git', '-C', str(seed), 'rev-parse', '--verify', 'HEAD'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
         if not has_commit:
-            subprocess.run(['git', '-C', str(seed), 'add', 'projects'], check=True)
-            subprocess.run(['git', '-C', str(seed), '-c', 'user.name=CircuitGit', '-c', 'user.email=local@example.invalid', 'commit', '-m', 'Initialize bundled public RC example'], check=True, stdout=subprocess.DEVNULL)
+            subprocess.run(['git', '-C', str(seed), 'add', 'projects'], check=True, stdin=subprocess.DEVNULL)
+            subprocess.run(['git', '-C', str(seed), '-c', 'user.name=ChipDock', '-c', 'user.email=local@example.invalid', 'commit', '-m', 'Initialize bundled public RC example'], check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
     site = state / 'site.local.json'
     if not site.exists():
         from local_sim import detect_local_simulator, validate_local_site

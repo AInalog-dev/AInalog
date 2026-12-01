@@ -440,7 +440,7 @@ wc -c < exports/full-results.tar.gz
             argv=['ssh','-o','BatchMode=yes','-o','ConnectTimeout=10',site['ssh_target'],command('cat '+core.q(remote+'/exports/full-results.tar.gz'))]
             inventory=[];logs={}
             try:
-                with part.open('wb') as f:p=subprocess.run(argv,stdout=f,stderr=subprocess.PIPE,timeout=1200)
+                with part.open('wb') as f:p=subprocess.run(argv,stdin=subprocess.DEVNULL,stdout=f,stderr=subprocess.PIPE,timeout=1200)
                 if p.returncode or part.stat().st_size!=size or filehash(part)!=expected:raise ValueError('archive transfer checksum/size mismatch')
                 seen=set()
                 with tarfile.open(part,'r:gz') as tf:

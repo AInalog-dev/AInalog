@@ -157,9 +157,11 @@ class CrossPlatformCompatTests(unittest.TestCase):
 
     def test_mcp_threaded_line_reader_supports_timeout_and_lines(self):
         r_fd, w_fd = os.pipe()
+        os.set_inheritable(r_fd, True)
         reader_stream = os.fdopen(r_fd, 'rb', buffering=0)
         try:
             lines = _Lines(reader_stream, use_threads=True)
+            self.assertFalse(os.get_inheritable(r_fd))
             self.assertIs(lines.readline(timeout=0.05), TIMED_OUT)
 
             def writer():
@@ -175,6 +177,36 @@ class CrossPlatformCompatTests(unittest.TestCase):
             t.join(timeout=2.0)
         finally:
             reader_stream.close()
+
+    def test_library_workflow_isolates_subprocess_stdin_from_mcp_pipe(self):
+        import library_workflow
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(library_workflow.LibraryWorkflow, '_assert_repository'):
+                wf = library_workflow.LibraryWorkflow(
+                    tmp,
+                    'CircuitGit-dev/ChipDock',
+                    state_dir=str(Path(tmp) / '.local' / 'state'),
+                )
+            seen = []
+            def fake_run(cmd, **kwargs):
+                seen.append((cmd, kwargs))
+                if 'config' in cmd and '--get-regexp' in cmd:
+                    return subprocess.CompletedProcess(cmd, 1, b'', b'')
+                return subprocess.CompletedProcess(cmd, 0, b'ok\n', b'')
+            with patch.object(library_workflow.subprocess, 'run', side_effect=fake_run):
+                wf._git('rev-parse', 'HEAD')
+                wf._git('update-index', '--cacheinfo', '100644,' + ('0' * 40) + ',a.scs', data=b'payload')
+                wf._gh('api', 'repos/CircuitGit-dev/ChipDock')
+            # Call 0: rev-parse (data=None) -> must pass stdin=DEVNULL
+            self.assertEqual(seen[0][1].get('stdin'), subprocess.DEVNULL)
+            self.assertNotIn('input', seen[0][1])
+            # Call 1: git config filter probe -> must pass stdin=DEVNULL
+            self.assertEqual(seen[1][1].get('stdin'), subprocess.DEVNULL)
+            # Call 2: update-index with explicit bytes input -> passes input, not stdin
+            self.assertEqual(seen[2][1].get('input'), b'payload')
+            self.assertNotIn('stdin', seen[2][1])
+            # Call 3: gh api -> must pass stdin=DEVNULL
+            self.assertEqual(seen[3][1].get('stdin'), subprocess.DEVNULL)
 
     def test_session_images_windows_fallback_without_dir_fd(self):
         png_bytes = b'\x89PNG\r\n\x1a\n' + b'\x00' * 32

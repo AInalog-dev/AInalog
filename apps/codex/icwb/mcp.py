@@ -47,6 +47,11 @@ class _Lines:
     def __init__(self, stream, *, use_threads=None):
         self.stream, self.buffer, self.eof = stream, b'', False
         self.fd = None if isinstance(stream, io.StringIO) else stream.fileno()
+        if self.fd is not None:
+            try:
+                os.set_inheritable(self.fd, False)
+            except OSError:
+                pass
         self.threaded = (IS_WINDOWS if use_threads is None else bool(use_threads)) and self.fd is not None
         self._queue = None
         if self.threaded:

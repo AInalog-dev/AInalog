@@ -34,7 +34,7 @@ def version_git(root,*args,deadline=None,limit=VERSION_OUTPUT_LIMIT,check=True):
              '-c','protocol.allow=never','-c','submodule.recurse=false',
              '-c','log.showSignature=false','-c','diff.renames=false','-C',str(root),*args]
     if time.monotonic()>=deadline:raise VersionControlError('version_timeout','Local version query timed out')
-    try:p=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,**isolated_popen_kwargs())
+    try:p=subprocess.Popen(command,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,**isolated_popen_kwargs())
     except OSError:raise VersionControlError('version_unavailable','Local version information is unavailable') from None
     try:
         stdout=read_bounded_pipes(
@@ -87,7 +87,8 @@ def project_metadata(project):
     return result
 
 def git(root,*args,input=None,check=True):
-    p=subprocess.run(['git','-c','core.hooksPath='+git_devnull(),'-c','core.fsmonitor=false','-C',str(root),*args],input=input,capture_output=True)
+    stdin_kw={'input':input} if input is not None else {'stdin':subprocess.DEVNULL}
+    p=subprocess.run(['git','-c','core.hooksPath='+git_devnull(),'-c','core.fsmonitor=false','-C',str(root),*args],**stdin_kw,capture_output=True)
     if check and p.returncode:raise ValueError(p.stderr.decode(errors='replace')[-1500:])
     return p
 def validate_text(path,text):
@@ -122,7 +123,7 @@ class Workspace:
         with locked(self.runtime/'workspace.lock'):
             if not self.root.exists():
                 seed=Path(cfg['seed_repo']).resolve()
-                p=subprocess.run(['git','clone','--no-hardlinks','--no-local',str(seed),str(self.root)],capture_output=True)
+                p=subprocess.run(['git','clone','--no-hardlinks','--no-local',str(seed),str(self.root)],stdin=subprocess.DEVNULL,capture_output=True)
                 if p.returncode:raise ValueError('runtime clone failed: '+p.stderr.decode())
                 if self.local_only:git(self.root,'remote','remove','origin')
                 else:git(self.root,'remote','set-url','origin','https://github.com/'+self.repo+'.git')
@@ -505,7 +506,7 @@ class Workspace:
             return result
     def private_repo(self):
         if self.local_only:raise PermissionError('Local intake has no publication destination')
-        gh=self.cfg.get('gh_bin','gh');p=subprocess.run([gh,'api','repos/'+self.repo],capture_output=True)
+        gh=self.cfg.get('gh_bin','gh');p=subprocess.run([gh,'api','repos/'+self.repo],stdin=subprocess.DEVNULL,capture_output=True)
         if p.returncode:raise ValueError('GitHub repository lookup failed')
         if json.loads(p.stdout).get('private') is not True:raise ValueError('refusing non-private repository')
     def push(self):

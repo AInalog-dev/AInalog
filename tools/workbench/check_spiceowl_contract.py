@@ -79,7 +79,7 @@ def git(root, *args):
     import subprocess
     environment = dict(os.environ, GIT_OPTIONAL_LOCKS='0', GIT_NO_REPLACE_OBJECTS='1')
     try:
-        result = subprocess.run(['git', '-C', str(root), *args], capture_output=True,
+        result = subprocess.run(['git', '-C', str(root), *args], stdin=subprocess.DEVNULL, capture_output=True,
                                 timeout=10, env=environment, check=False)
     except (OSError, subprocess.TimeoutExpired):
         raise ContractError('git_unavailable', 'The local Git inspection could not complete.') from None

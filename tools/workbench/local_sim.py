@@ -212,7 +212,7 @@ def doctor(site):
     if _is_executable_file(sim_path):
         ver_flag = '--version' if engine == 'ngspice' else '-v'
         try:
-            proc = subprocess.run([str(sim_path), ver_flag], capture_output=True, text=True, timeout=15)
+            proc = subprocess.run([str(sim_path), ver_flag], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
             exit_code = proc.returncode
             version_text = (proc.stdout or proc.stderr or '').strip()
             if version_text:

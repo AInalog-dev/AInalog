@@ -197,3 +197,9 @@ test('a selected PDK batch must still belong to the latest session observations'
   fixture.saved={...fixture.saved,revision:fixture.saved.revision+1,probes:[{...fixture.saved.probes[0],probe_id:'new-observed-probe'}]};fixture.setConnection({selectedIntakeId:fixture.saved.intake_id});await controller.restoreSelected();
   const before=fixture.calls.length;assert.throws(()=>controller.matchPdk({probe_ids:['synthetic-probe-0']}),/1–2/);assert.equal(fixture.calls.length,before);controller.destroy();
 });
+test('importSource rejects null or non-object sources cleanly without throwing a TypeError',async()=>{
+  const {controller}=await setup();
+  await assert.rejects(()=>controller.importSource(null),/当前画布没有可自动导入的网表/);
+  await assert.rejects(()=>controller.importSource(undefined),/当前画布没有可自动导入的网表/);
+  controller.destroy();
+});

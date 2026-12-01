@@ -137,6 +137,7 @@ class McpConnectorTests(unittest.TestCase):
         fake_proc.wait.return_value = 0
         with (
             mock.patch('mcp_connector.sys.platform', 'darwin'),
+            mock.patch('mcp_connector.shutil.which', return_value='/usr/bin/open'),
             mock.patch('mcp_connector.subprocess.Popen', return_value=fake_proc) as popen_mock,
             mock.patch.dict('os.environ', {'BROWSER': '/hijacked/auth/script %s'}),
         ):

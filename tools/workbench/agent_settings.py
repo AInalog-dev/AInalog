@@ -362,7 +362,7 @@ def _probe_codex(values, cfg, timeout):
     version = None
     try:
         import subprocess
-        out = subprocess.run([str(program), '--version'], capture_output=True, text=True,
+        out = subprocess.run([str(program), '--version'], stdin=subprocess.DEVNULL, capture_output=True, text=True,
                              timeout=min(timeout, 10), encoding='utf-8', errors='replace')
         version = (out.stdout or out.stderr or '').strip().splitlines()[:1]
         version = version[0][:120] if version else None

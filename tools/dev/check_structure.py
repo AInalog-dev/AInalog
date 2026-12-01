@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Check architectural boundaries, cross-platform guards, and all static JS imports without installing packages."""
-import ast,json,re,sys,subprocess
+import ast,builtins,json,re,sys,subprocess,symtable
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(Path(__file__).resolve().parent))
@@ -21,6 +21,63 @@ COMPAT_MODULES = {
     'modules/gateway_client/ic_gateway/platform_compat.py',
     'tools/dev/check_structure.py',
 }
+INTERACTIVE_CLI_SUBPROCESS_ALLOWLIST = {
+    'tools/workbench/bootstrap_python.py',
+    'tools/workbench/launch.py',
+    'tools/workbench/preview_local_pages.py',
+}
+_PY_BUILTINS = frozenset(dir(builtins)) | {
+    '__file__', '__name__', '__doc__', '__package__', '__spec__',
+    '__annotations__', '__builtins__', '__cached__', '__loader__',
+}
+
+def _check_undefined_names(text, rel):
+    table = symtable.symtable(text, rel, 'exec')
+    mod_defs = {
+        s.get_name() for s in table.get_symbols()
+        if s.is_assigned() or s.is_imported() or s.is_parameter() or s.is_namespace()
+    }
+    def walk(tbl, enclosing):
+        local_defs = {
+            s.get_name() for s in tbl.get_symbols()
+            if s.is_assigned() or s.is_imported() or s.is_parameter() or s.is_namespace()
+        }
+        avail = enclosing | local_defs
+        for sym in tbl.get_symbols():
+            name = sym.get_name()
+            if sym.is_referenced() and not (sym.is_assigned() or sym.is_imported() or sym.is_parameter() or sym.is_namespace()):
+                if name not in avail and name not in _PY_BUILTINS:
+                    if tbl.get_type() == 'module' or (not sym.is_free() and sym.is_global()):
+                        raise ValueError(f'Undefined Python name in {rel} ({tbl.get_name()}): {name!r}')
+        next_enclosing = enclosing if tbl.get_type() == 'class' else avail
+        for child in tbl.get_children():
+            walk(child, next_enclosing)
+    walk(table, mod_defs)
+
+def _check_subprocess_stdin(tree, rel):
+    if not (rel.startswith('tools/workbench/') or rel.startswith('apps/')) or rel in INTERACTIVE_CLI_SUBPROCESS_ALLOWLIST:
+        return
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+            continue
+        if node.func.attr not in ('run', 'Popen', 'check_output', 'check_call', 'call'):
+            continue
+        if not (isinstance(node.func.value, ast.Name) and node.func.value.id == 'subprocess'):
+            continue
+        kw_names = {kw.arg for kw in node.keywords if kw.arg is not None}
+        has_unpack = any(kw.arg is None for kw in node.keywords)
+        if 'stdin' in kw_names:
+            continue
+        if 'input' in kw_names:
+            val = next(kw.value for kw in node.keywords if kw.arg == 'input')
+            if not (isinstance(val, ast.Constant) and val.value is None) and not isinstance(val, ast.Name):
+                continue
+        if has_unpack:
+            continue
+        raise ValueError(
+            f'Cross-platform guard ({rel}:{node.lineno}): subprocess.{node.func.attr}() must isolate stdin '
+            '(pass stdin=subprocess.DEVNULL when input is absent/None to prevent Windows MCP stdin pipe deadlocks)'
+        )
 
 def check_cross_platform():
     checked = 0
@@ -37,6 +94,8 @@ def check_cross_platform():
             checked += 1
             text = path.read_text(encoding='utf-8')
             tree = ast.parse(text, filename=rel)
+            _check_undefined_names(text, rel)
+            _check_subprocess_stdin(tree, rel)
             for node in ast.walk(tree):
                 if isinstance(node, ast.Import):
                     for alias in node.names:

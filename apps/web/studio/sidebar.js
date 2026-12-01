@@ -51,7 +51,7 @@ export function mountSchematicSidebar({
   const hideBtn=document.getElementById('hide-sidebar');
   if(!app||!sidebar||!vsplit||!paneFiles||!sideHead||!viewTabs)return {refresh(){},destroy(){}};
 
-  let disposed=false,query='',lastDocRef=null,lastDiagnosticsKey='',lastWidthPreset='normal',savedNormalWidth=SIDEBAR_DEFAULT_WIDTH;
+  let disposed=false,query='',lastDocRef=null,lastDocPath=null,lastDiagnosticsKey='',lastWidthPreset='normal',savedNormalWidth=SIDEBAR_DEFAULT_WIDTH;
   const expandedPaths=new Set(['0']);
 
   const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
@@ -572,9 +572,13 @@ export function mountSchematicSidebar({
     if(disposed)return;
     const state=getProjectState()||{};
     if(doc!==lastDocRef){
+      const sameDocumentPath=Boolean(doc?.path&&doc.path===lastDocPath);
       lastDocRef=doc;
-      expandedPaths.clear();
-      expandedPaths.add('0');
+      lastDocPath=doc?.path||null;
+      if(!sameDocumentPath){
+        expandedPaths.clear();
+        expandedPaths.add('0');
+      }
       syncDiagnosticsFold();
     }
     const summary=buildProjectExplorerSummary({...state,doc});
@@ -627,7 +631,7 @@ export function mountSchematicSidebar({
   syncDiagnosticsFold();
 
   return {
-    refresh(){syncDiagnosticsFold();renderExplorer();},
+    refresh(){syncDiagnosticsFold();scheduleRefresh();},
     setWidth(px,{persist=false}={}){return applyWidth(px,{persist});},
     destroy(){
       disposed=true;

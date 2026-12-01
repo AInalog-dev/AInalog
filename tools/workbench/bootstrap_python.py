@@ -36,6 +36,7 @@ REQUIRED_MODULES = (
     'spiceowl.onboarding.pdk_discovery',
     'spiceowl.onboarding.environment',
     'spiceowl.onboarding.ssh_discovery',
+    'spiceowl.onboarding.ssh_import',
     'spiceowl.onboarding.agent_tb',
     'spiceowl.onboarding.pdk_lut',
     'spiceowl.onboarding.pdk_scope',

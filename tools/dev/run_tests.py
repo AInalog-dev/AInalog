@@ -141,6 +141,8 @@ def build_plan(*, quick=False, include_spiceowl=False, has_node=True):
             ('tests/remote/test_development.py', _py_script('tests/remote/test_development.py')),
             ('tests/remote/test_library.py', _py_script('tests/remote/test_library.py')),
             ('tests/remote/test_organization_migration.py', _py_script('tests/remote/test_organization_migration.py')),
+            ('tests/remote/test_ssh_import.py', _py_script('tests/remote/test_ssh_import.py')),
+            ('tests/remote/test_ssh_setup_bridge.py', _py_script('tests/remote/test_ssh_setup_bridge.py')),
             ('tools/workbench/test_upstream_sources.py', _py_unit('tools/workbench/test_upstream_sources.py')),
         ])
     plan['remote'] = remote_steps
@@ -155,7 +157,9 @@ def build_plan(*, quick=False, include_spiceowl=False, has_node=True):
     ]
     if not quick:
         sim_steps.extend([
+            ('tests/waveforms/test_source_proof.py', _py_script('tests/waveforms/test_source_proof.py')),
             ('tools/workbench/test_projects.py', _py_unit('tools/workbench/test_projects.py')),
+            ('tools/workbench/test_library_projects.py', _py_unit('tools/workbench/test_library_projects.py')),
             ('tools/workbench/test_runner_collection.py', _py_unit('tools/workbench/test_runner_collection.py')),
             ('tools/workbench/test_runner_execution_binding.py', _py_unit('tools/workbench/test_runner_execution_binding.py')),
             ('tools/workbench/test_simulation_derivation.py', _py_unit('tools/workbench/test_simulation_derivation.py')),
@@ -263,10 +267,19 @@ def build_plan(*, quick=False, include_spiceowl=False, has_node=True):
     if include_spiceowl:
         plan['spiceowl'] = [
             ('tests/ai/test_library_testbench.py', _py_script('tests/ai/test_library_testbench.py')),
+            ('tools/workbench/test_check_spiceowl_contract.py', _py_unit('tools/workbench/test_check_spiceowl_contract.py')),
+            ('tools/workbench/test_onboarding_agent_tb.py', _py_unit('tools/workbench/test_onboarding_agent_tb.py')),
+            ('tools/workbench/test_onboarding_analysis.py', _py_unit('tools/workbench/test_onboarding_analysis.py')),
             ('tools/workbench/test_onboarding_discovery_budget.py', _py_unit('tools/workbench/test_onboarding_discovery_budget.py')),
             ('tools/workbench/test_onboarding_foundation.py', _py_unit('tools/workbench/test_onboarding_foundation.py')),
             ('tools/workbench/test_onboarding_http.py', _py_unit('tools/workbench/test_onboarding_http.py')),
+            ('tools/workbench/test_onboarding_integration.py', _py_unit('tools/workbench/test_onboarding_integration.py')),
+            ('tools/workbench/test_onboarding_pdk_scope.py', _py_unit('tools/workbench/test_onboarding_pdk_scope.py')),
+            ('tools/workbench/test_onboarding_recipe.py', _py_unit('tools/workbench/test_onboarding_recipe.py')),
+            ('tools/workbench/test_onboarding_scope_prepare.py', _py_unit('tools/workbench/test_onboarding_scope_prepare.py')),
+            ('tools/workbench/test_onboarding_waveforms.py', _py_unit('tools/workbench/test_onboarding_waveforms.py')),
             ('tools/workbench/test_spiceowl_bridge.py', _py_unit('tools/workbench/test_spiceowl_bridge.py')),
+            ('tools/workbench/test_spiceowl_http.py', _py_unit('tools/workbench/test_spiceowl_http.py')),
             ('tools/workbench/test_spiceowl_pool.py', _py_unit('tools/workbench/test_spiceowl_pool.py')),
             ('tools/workbench/test_spiceowl_readonly.py', _py_unit('tools/workbench/test_spiceowl_readonly.py')),
         ]

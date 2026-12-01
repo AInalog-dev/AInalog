@@ -154,7 +154,11 @@ export function mountEnvironmentWizard(root,{adapter=null,pendingStore=null,getS
     if(s.pending.length){const recovery=el('section',undefined,'ic-sim-card');recovery.dataset.environmentRecovery='';recovery.append(el('h3','原请求待核对'));note(recovery,'保存的原 intake 与提交键仍在。核对只读取原回执；缺少映射也不会重新提交。',true);for(const record of s.pending){note(recovery,`${record.phase==='run'?'提交':'准备'} · ${record.intake_id}`);recovery.append(button('核对原请求',()=>controller.restore(record),!!s.busy||!connected));}root.append(recovery);}
 
     const source=card(root,1,'网表与电路',step1Done?'已核对':s.source?'已读取':'待同步',{done:step1Done,active:currentStep===1,summaryText:s.source?`${s.source.name} · ${s.source.devices.length} 个器件`:s.session?.source?.file_name||''}),toolbar=el('div',undefined,'ic-sim-toolbar'),label=el('label',undefined,'ic-env-file');label.append(el('span','选择本地文件…'));
-    const importSource=value=>{const {mode:_mode,...source}=value;return controller.importSource({...source,...(importMode==='agent-tb'?{mode:'agent-tb',...(Object.keys(supportFiles).length?{support_files:supportFiles}:{})}:{})});};
+    const importSource=value=>{
+      if(!value||typeof value!=='object')throw Error('当前画布没有可自动导入的网表，请先在第 1 步选择本地文件或粘贴网表。');
+      const {mode:_mode,...source}=value;
+      return controller.importSource({...source,...(importMode==='agent-tb'?{mode:'agent-tb',...(Object.keys(supportFiles).length?{support_files:supportFiles}:{})}:{})});
+    };
     const file=el('input');file.type='file';file.accept='.scs,.sp,.spice,.cir,.txt,.va,.vams';file.disabled=locked;file.setAttribute('aria-label','导入独立网表');file.addEventListener('change',call(async()=>{const selected=file.files?.[0];if(!selected)return;if(selected.size>1024*1024)throw Error('独立网表超过 1 MiB 导入上限。');await importSource({file_name:selected.name,text:await selected.text()});}));label.append(file);
     if(getSource){const currentBtn=button('导入当前网表',async()=>importSource(await getSource()),locked);if(!step1Done)currentBtn.classList.add('ic-sim-primary');toolbar.append(currentBtn);}
     toolbar.append(label);source.append(toolbar);

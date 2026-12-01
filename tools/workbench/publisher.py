@@ -13,7 +13,8 @@ class Publisher:
         raw=None
         if upload:argv+=['-H','Content-Type: application/octet-stream','--input',str(upload)]
         elif data is not None:argv+=['--input','-'];raw=json.dumps(data).encode()
-        p=subprocess.run(argv,input=raw,capture_output=True,timeout=1800 if upload else 60)
+        stdin_kw={'input':raw} if raw is not None else {'stdin':subprocess.DEVNULL}
+        p=subprocess.run(argv,**stdin_kw,capture_output=True,timeout=1800 if upload else 60)
         if p.returncode:raise ValueError('GitHub API failed: '+p.stderr.decode(errors='replace')[-1000:])
         return json.loads(p.stdout)
     def stage_index(self,checkout,resultdir,include_receipt=False):
@@ -81,7 +82,7 @@ class Publisher:
             if digest!='sha256:'+expected['sha256']:raise ValueError('asset digest mismatch')
         else:
             path=root/('verify-'+str(asset['id']));argv=[self.gh,'api',f'repos/{self.repo}/releases/assets/{asset["id"]}','-H','Accept: application/octet-stream']
-            with path.open('wb') as f:p=subprocess.run(argv,stdout=f,stderr=subprocess.PIPE,timeout=1800)
+            with path.open('wb') as f:p=subprocess.run(argv,stdin=subprocess.DEVNULL,stdout=f,stderr=subprocess.PIPE,timeout=1800)
             if p.returncode or filehash(path)!=expected['sha256']:raise ValueError('asset download verification failed')
         return {'id':asset['id'],'name':asset['name'],'size':asset['size'],'sha256':expected['sha256'],'digest':digest,'url':asset['browser_download_url'],'verified':True}
     def final_release(self,release_id,tag,expected_assets,root):
@@ -112,7 +113,7 @@ class Publisher:
             if meta.get('private') is not True:raise ValueError('refusing public repository')
             root=self.runner.path(rid)/'publication';checkout=root/'checkout';branch='codex/results/'+rid
             if not checkout.exists():
-                p=subprocess.run(['git','clone','--no-hardlinks',str(self.ws.root),str(checkout)],capture_output=True)
+                p=subprocess.run(['git','clone','--no-hardlinks',str(self.ws.root),str(checkout)],stdin=subprocess.DEVNULL,capture_output=True)
                 if p.returncode:raise ValueError('publication clone failed')
                 git(checkout,'remote','set-url','origin','https://github.com/'+self.repo+'.git')
                 git(checkout,'checkout','-b',branch,r['source_commit'])
@@ -132,7 +133,7 @@ class Publisher:
             r['publication']={'status':'index_pushed','archive_commit':archive_commit,'branch':branch,'source_commit':r['source_commit'],'release_tag':plan['release_tag'],'full_archive_sha256':plan['full_archive_sha256']};self.runner.save(r)
             # Lookup is read-only; create exactly once if server explicitly returns 404.
             endpoint=f'repos/{self.repo}/releases/tags/{quote(plan["release_tag"],safe="")}'
-            get=subprocess.run([self.gh,'api',endpoint],capture_output=True)
+            get=subprocess.run([self.gh,'api',endpoint],stdin=subprocess.DEVNULL,capture_output=True)
             if get.returncode==0:release=json.loads(get.stdout)
             elif '404' in get.stderr.decode():release=self.api('repos/'+self.repo+'/releases','POST',{'tag_name':plan['release_tag'],'target_commitish':archive_commit,'name':'Simulation '+rid,'body':'Full raw simulation archive; source commit '+r['source_commit']+'. Scientific acceptance is recorded separately.','draft':True,'prerelease':True,'make_latest':'false'})
             else:raise ValueError('release lookup failed; outcome unknown')

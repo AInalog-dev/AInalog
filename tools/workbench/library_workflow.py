@@ -147,7 +147,7 @@ class LibraryWorkflow:
             try:
                 filters = subprocess.run([self.git_bin, "-C", str(self.root), "config", "--includes", "--name-only", "--get-regexp",
                                           r"^filter\..*\.(clean|smudge|process|required)$"],
-                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, timeout=10)
+                                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, timeout=10)
             except (OSError, subprocess.TimeoutExpired):
                 raise WorkflowError("git_unavailable", "Git filter settings cannot be safely inspected", 503) from None
             require(filters.returncode in {0, 1} and len(filters.stdout) <= 32768, "Git filter configuration exceeds safe bounds")
@@ -165,7 +165,8 @@ class LibraryWorkflow:
                         "credential.helper=" + git_credential_helper(self.gh_bin)]
         command += ["-C", str(self.root), *args]
         try:
-            result = subprocess.run(command, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, timeout=60 if network else 20)
+            stdin_kwargs = {"input": data} if data is not None else {"stdin": subprocess.DEVNULL}
+            result = subprocess.run(command, **stdin_kwargs, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, timeout=60 if network else 20)
         except (OSError, subprocess.TimeoutExpired):
             raise WorkflowError("git_unavailable", "Git command failed or its outcome is unknown", 503) from None
         require(len(result.stdout) <= MAX_OUTPUT and len(result.stderr) <= 65536, "Git response exceeds the bounded workflow", "output_limit", 413)
@@ -176,7 +177,7 @@ class LibraryWorkflow:
     def _gh(self, *args):
         env = dict(os.environ, GH_PROMPT_DISABLED="1", GH_PAGER="cat", PAGER="cat")
         try:
-            result = subprocess.run([self.gh_bin, *args], cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, timeout=60)
+            result = subprocess.run([self.gh_bin, *args], cwd=self.root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, timeout=60)
         except (OSError, subprocess.TimeoutExpired):
             raise WorkflowError("github_unknown", "GitHub request failed or its outcome is unknown", 503) from None
         require(result.returncode == 0 and len(result.stdout) <= MAX_OUTPUT, "GitHub request did not return a confirmed result", "github_unknown", 503)

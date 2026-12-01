@@ -41,9 +41,10 @@ def ssh(site,script,timeout=30,data=None):
     # Keep the SSH command one line; decode trusted generated shell inside /bin/sh.
     encoded=base64.b64encode(script.encode()).decode()
     wrapper='eval "$(printf %s '+encoded+' | /usr/bin/base64 -d)"'
-    return subprocess.run(['ssh','-o','BatchMode=yes','-o','ConnectTimeout=10',site['ssh_target'],'/bin/sh -c '+q(wrapper)],input=data,capture_output=True,timeout=timeout)
+    stdin_kw={'input':data} if data is not None else {'stdin':subprocess.DEVNULL}
+    return subprocess.run(['ssh','-o','BatchMode=yes','-o','ConnectTimeout=10',site['ssh_target'],'/bin/sh -c '+q(wrapper)],**stdin_kw,capture_output=True,timeout=timeout)
 def git(root,*args):
-    p=subprocess.run(['git','-C',str(root),*args],capture_output=True,text=True)
+    p=subprocess.run(['git','-C',str(root),*args],stdin=subprocess.DEVNULL,capture_output=True,text=True)
     return p.stdout.strip() if p.returncode==0 else None
 def prepare(bundle,site):
     b=json.loads(bundle.read_text());root=(bundle.parent/b['source_root']).resolve()

@@ -17,7 +17,7 @@ import {clearSource} from '../vendor/rnl-viewer/text.js';
 import {renderHierarchy} from '../vendor/rnl-viewer/hierarchy.js';
 import {createLayout} from './layout.js';
 import {mountWorkspaceHub} from './workspace-hub.js';
-import {buildImportedRnlSource} from './project-import.js';
+import {buildImportedRnlSource,createProjectImporter} from './project-import.js';
 import {whenVisible} from './lazy-slot.js';
 import {createCommitMessage} from '../../../modules/workspace/commit-message.js';
 import {createOnboardingBridge,snapshotOnboardingSource} from '../remote/onboarding-bridge.js';
@@ -292,9 +292,34 @@ export async function mountStudio({ui:providedUI}={}){
     onOpenSimulation:()=>{ui.slots.simulation.setVisible(true);},
     onOpenAI:()=>{ui.slots.ai.setVisible(true);},
   });
-  window.addEventListener('pagehide',()=>{libraryManager?.destroy?.();libraryBridge.unbind();workspaceHub.destroy();agentAssistance.destroy();spiceowl.destroy();onboardingSync.destroy();onboarding.disconnect();},{once:true});
+  const projectImporter=createProjectImporter({
+    doc:document,
+    onboarding,
+    getConnected:()=>Boolean(onboarding.getState().connected||state.mode==='live'),
+    subscribe:fn=>onboarding.subscribe(fn),
+    onConnect:async()=>{await onboarding.connect();},
+    onOpenHub:()=>{ui.slots.simulation?.setVisible(true);},
+    onImport:async payload=>{
+      if(!onboarding.getState().connected&&state.mode==='live'){
+        try{await onboarding.connect();}catch{}
+      }
+      await importSpiceOwlRnl({
+        fileName:payload.fileName||payload.entryPath,
+        projectName:payload.projectName,
+        text:payload.text,
+        supportFiles:payload.supportFiles,
+      });
+      schematicEditor?.resetBaselines();
+      schematicSidebar?.refresh();
+      return true;
+    },
+    notify,
+  });
+  window.addEventListener('pagehide',()=>{projectImporter?.destroy?.();libraryManager?.destroy?.();libraryBridge.unbind();workspaceHub.destroy();agentAssistance.destroy();spiceowl.destroy();onboardingSync.destroy();onboarding.disconnect();},{once:true});
   Object.defineProperty(window,'ICRNLStudio',{value:host,writable:false});
   register({id:'project.choose',menu:'project',label:'选择项目…',run:()=>$('studio-project').focus()});
+  register({id:'project.import.local',menu:'project',label:'导入本地网表 / 文件夹…',run:()=>projectImporter.openLocal()});
+  register({id:'project.import.ssh',menu:'project',label:'从 SSH 服务器导入网表…',run:async()=>{if(!onboarding.getState().connected&&state.mode==='live'){try{await onboarding.connect();}catch{}}projectImporter.openSsh();}});
   register({id:'project.source',menu:'project',label:'查看 / 编辑源码…',run:()=>openCanonicalEditor(),enabled:()=>!!state.file});
   register({id:'project.refresh',menu:'project',label:'刷新项目与入口',run:()=>loadProject(),enabled:()=>!state.dirty});
   register({id:'git.source',menu:'git',label:'编辑 / 审阅源码…',run:()=>openCanonicalEditor(),enabled:()=>!!state.file});
@@ -482,6 +507,7 @@ export async function mountStudio({ui:providedUI}={}){
   const schematicSidebar=mountSchematicSidebar({
     getProjectState:()=>({activeLibrary:activeLibrarySelection,importedProject:null,isReference:false}),
     onOpenLibraryManager:()=>libraryManager?.show(),
+    onOpenImport:()=>projectImporter.openLocal(),
     onOpenCell:({library,cell})=>{if(libraryManager&&library?.id&&cell?.id)void libraryManager.openProjectTop(library.id,cell.id);},
     onOpenVerilogA:(model,opts)=>verilogaPanel?.openModel(model,opts),
     onOpenSchematic:()=>{ui.slots.schematic?.setVisible(true);},

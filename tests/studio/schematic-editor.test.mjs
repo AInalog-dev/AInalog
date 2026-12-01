@@ -23,9 +23,12 @@ import {
   extractPdkModelsFromSession,
 } from '../../apps/web/studio/schematic-editor/catalog.js';
 import {
+  buildFocusedSource,
   patchSourceSnapshot,
   resolveCanonicalFilePath,
   resolveDocFilePath,
+  spliceLocalLevel,
+  stubNetlistForFastBuild,
 } from '../../apps/web/studio/schematic-editor/source-patch.js';
 
 const RC_TEXT=readFileSync(new URL('../../apps/web/demo/rc.scs',import.meta.url),'utf8');
@@ -411,4 +414,109 @@ test('multi-file library projects resolve relative doc paths and aliases so edit
   assert.equal(doc3.failed,null);
   const bsLevel3=doc3.levels.find(l=>l.title==='RS9_L5_9bit_Bootstrap');
   assert.ok(bsLevel3.svg.includes(addedSub.instanceName));
+});
+
+test('fast local rebuild + spliceLocalLevel updates multi-file subcircuits without full project reload',async()=>{
+  const wasm=readFileSync(new URL('../../apps/web/vendor/rnl-viewer/core/rnl_runtime_wasm.wasm',import.meta.url));
+  const core=await loadCore(wasm);
+  const lib=JSON.parse(readFileSync(new URL('../../lib/pipetisar-real/library.json',import.meta.url),'utf8'));
+  const cell=lib.cells.find(c=>c.id==='TB_PIPE_RS9_N06');
+  const view=cell.views.find(v=>v.id==='schematic');
+  const snapshot=Object.create(null);
+  for(const rel of view.files){
+    snapshot['/'+rel]=readFileSync(new URL('../../'+rel,import.meta.url),'utf8');
+  }
+  for(const [logical,canonical] of Object.entries(view.aliases||{})){
+    snapshot['/'+logical]=snapshot['/'+canonical];
+  }
+  const entryPath='/'+view.entry;
+  const baseSource={
+    name:view.entry,
+    path:entryPath,
+    aliases:view.aliases,
+    snapshot,
+    files:new Map(Object.entries(snapshot).map(([k,v])=>[k,()=>new Blob([v],{type:'text/plain'})])),
+    open:async()=>({path:entryPath,text:snapshot[entryPath]}),
+    read:async p=>snapshot[p]??null,
+  };
+
+  // Verify stubNetlistForFastBuild strips body statements while preserving subckt declarations
+  const stub=stubNetlistForFastBuild(BOOTSTRAP_TEXT);
+  assert.match(stub,/subckt RS9_L5_9bit_Bootstrap/);
+  assert.match(stub,/ends RS9_L5_9bit_Bootstrap/);
+  assert.doesNotMatch(stub,/\bM9\b/);
+  assert.ok(stub.length<BOOTSTRAP_TEXT.length/10);
+
+  const tFull0=performance.now();
+  const fullDoc=core.build({entry:entryPath,files:snapshot,dialect:'spectre'});
+  const fullMs=performance.now()-tFull0;
+  assert.equal(fullDoc.failed,null);
+  assert.ok(fullDoc.levels.length>10);
+
+  // Edit intermediate hierarchical subcircuit L3_stage1_flash4_FS2 (which has child `opens` links!)
+  const l3Idx=fullDoc.levels.findIndex(l=>l.title==='L3_stage1_flash4_FS2');
+  assert.ok(l3Idx>0);
+  const l3FileIdx=fullDoc.levels[l3Idx].lines[0];
+  const l3File=fullDoc.files[l3FileIdx];
+  const l3Resolved=resolveDocFilePath(fullDoc,l3File);
+  const prevOpens=fullDoc.objects.filter(o=>o.level===fullDoc.levels[l3Idx].host&&o.kind==='instance'&&o.opens!=null);
+  assert.ok(prevOpens.length>0,'L3 subcircuit should have descendable child instances');
+
+  const res=BUILTIN_DEVICES.find(d=>d.id==='resistor');
+  const added=addInstance(l3File.text,{
+    scopeName:'L3_stage1_flash4_FS2',
+    prefix:res.prefix,
+    model:res.model,
+    ports:res.ports,
+    params:res.params,
+    x:100,
+    y:100,
+    orient:'R0',
+    symbolId:res.symbolId,
+    symbolDef:res.symbolDef,
+  });
+
+  const patched=patchSourceSnapshot(baseSource,{
+    doc:fullDoc,
+    fileIndex:l3FileIdx,
+    targetPath:l3Resolved,
+    rawPath:l3File.path,
+    nextText:added.text,
+  });
+  // Unchanged files reuse exact Blob factory references in filesMap
+  assert.equal(patched.nextSource.files.get(entryPath),baseSource.files.get(entryPath));
+
+  const focused=buildFocusedSource(patched.nextSource,{
+    entryPath:l3Resolved,
+    nextText:added.text,
+    updatedKeys:patched.updatedKeys,
+  });
+  assert.ok(focused);
+
+  const tFast0=performance.now();
+  const localDoc=core.build({entry:focused.path,files:focused.snapshot,dialect:'spectre'});
+  const fastMs=performance.now()-tFast0;
+  assert.equal(localDoc.failed,null);
+  assert.equal(localDoc.diagnostics.filter(d=>d.severity==='error'||d.severity==='fatal').length,0);
+
+  const spliced=spliceLocalLevel(fullDoc,localDoc,{
+    levelIndex:l3Idx,
+    fileIndex:l3FileIdx,
+    nextText:added.text,
+  });
+  assert.ok(spliced);
+  assert.equal(spliced.levels.length,fullDoc.levels.length,'All project levels remain intact');
+  assert.equal(spliced.files[l3FileIdx].text,added.text,'Edited file text updated in place');
+  assert.ok(spliced.levels[l3Idx].svg.includes(added.instanceName),'New instance rendered in spliced SVG');
+
+  // Verify remapped hit object indices stay in bounds and descendable child `opens` survive
+  for(const h of spliced.levels[l3Idx].hits){
+    for(const oid of h.objects){
+      assert.ok(oid>=0&&oid<spliced.objects.length,'Remapped hit object index must be valid');
+    }
+  }
+  const sampleChild=prevOpens[0];
+  const splicedChild=spliced.objects.find(o=>o.level===spliced.levels[l3Idx].host&&o.kind==='instance'&&o.name===sampleChild.name);
+  assert.equal(splicedChild?.opens,sampleChild.opens,'Child subcircuit descent target preserved');
+  assert.ok(fastMs<fullMs,'Local focused build must be faster than full-project rebuild');
 });
