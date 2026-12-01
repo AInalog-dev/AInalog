@@ -57,13 +57,12 @@ export function mountWelcomeGuide({
   const isWindows=/win/i.test(String(win.navigator?.userAgentData?.platform||win.navigator?.platform||win.navigator?.userAgent||''));
   const el=(tag,cls,text)=>{const n=doc.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
 
-  // Keep the main workbench crisp and unobstructed on load; onboarding stays 1 click away via toolbar dialog.
-  let destroyed=false,step=1,dismissed=true,expandedDialog=null;
+  let destroyed=false,step=1,dismissed=readWelcomeDismissed(storage),expandedDialog=null;
   let showInstaller=false,installDir=isWindows?'%USERPROFILE%\\ChipDock':'~/ChipDock',installAutostart=true;
   let openingProjectId='',copiedTimer=null,lastConnected=false;
 
   // Top-bar trigger so any user can reopen the guided setup anytime.
-  const trigger=el('button','cg-welcome-trigger','向导');
+  const trigger=el('button','cg-welcome-trigger','新手引导');
   trigger.type='button';
   trigger.id='studio-welcome-button';
   trigger.title='打开分步配置引导（连接 Agent / SSH 与选择项目）';
@@ -72,10 +71,9 @@ export function mountWelcomeGuide({
   if(viewMenu)toolbar.insertBefore(trigger,viewMenu);
   else toolbar.append(trigger);
 
-  // Non-blocking docked strip cleanly placed above Dockview (hidden by default for clean EDA layout).
+  // Non-blocking docked strip cleanly placed above Dockview (never covers #canvas or panels).
   const strip=el('section','cg-welcome-strip');
   strip.id='cg-welcome-guide';
-  strip.hidden=true;
   strip.setAttribute('aria-label','快速开始引导');
 
   function currentProjectLabel(){

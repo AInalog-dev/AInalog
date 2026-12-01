@@ -44,14 +44,14 @@
 
 .cg-so-card {
   border: 1px solid var(--so-line);
-  border-radius: 5px;
+  border-radius: 8px;
   background: var(--cd-surface, #ffffff);
-  padding: 9px 10px;
+  padding: 10px 11px;
   display: grid;
-  gap: 7px;
+  gap: 8px;
 }
 .cg-so-hero {
-  background: var(--cd-surface, #ffffff);
+  background: linear-gradient(155deg, #f5fbf8 0%, #ffffff 72%);
   border-color: var(--so-line);
 }
 .cg-so-head {
@@ -62,13 +62,14 @@
   flex-wrap: wrap;
 }
 .cg-so-brand {
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 12.5px;
+  font-weight: 650;
   color: var(--so-ink);
+  letter-spacing: -0.01em;
 }
 .cg-so-subhead,
 .cg-so-circuit-name {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--so-ink);
 }
@@ -82,27 +83,26 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 1px 6px;
-  border-radius: 3px;
-  border: 1px solid var(--so-line);
-  font-size: 10px;
+  padding: 1.5px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
   font-weight: 600;
-  background: var(--so-wash);
+  background: var(--cd-surface-inset, #eff5f2);
   color: var(--so-muted);
   white-space: nowrap;
 }
-.cg-so-pill.is-ok { background: var(--cd-ok-soft, #eaf6f0); border-color: var(--cd-ok-border, #b2dec7); color: var(--cd-ok-ink, #0f5f41); }
-.cg-so-pill.is-active { background: var(--cd-accent-soft, #edf4fc); border-color: var(--cd-accent-border, #b6d0ee); color: var(--cd-accent-ink, #154a86); }
-.cg-so-pill.is-warn { background: var(--so-warn-bg); border-color: var(--cd-amber-border, #ebd0a0); color: var(--so-warn-ink); }
-.cg-so-pill.is-err { background: var(--so-err-bg); border-color: var(--cd-danger-border, #f0bcbc); color: var(--so-err-ink); }
+.cg-so-pill.is-ok { background: var(--so-brand-soft); color: var(--so-brand-ink); }
+.cg-so-pill.is-active { background: var(--cd-info-soft, #edf4ff); color: #1d4ed8; }
+.cg-so-pill.is-warn { background: var(--so-warn-bg); color: var(--so-warn-ink); }
+.cg-so-pill.is-err { background: var(--so-err-bg); color: var(--so-err-ink); }
 
 .cg-so-panel button, .cg-so-overlay button {
   font: 500 11.5px/1.35 var(--cd-font-sans, system-ui, sans-serif);
-  border-radius: 4px;
-  border: 1px solid var(--cd-border-strong, #c2cbd4);
+  border-radius: 6px;
+  border: 1px solid var(--so-line);
   background: var(--cd-surface, #ffffff);
   color: var(--so-ink-2);
-  padding: 4px 9px;
+  padding: 5px 10px;
   cursor: pointer;
   transition: background .12s ease, border-color .12s ease, color .12s ease;
 }

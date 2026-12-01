@@ -11,15 +11,15 @@
 .cg-remote * { box-sizing: border-box; }
 .cg-remote [hidden] { display: none !important; }
 
-/* Unified compact instrument card (exact visual twin of Simulation section) */
+/* Unified compact welcome card (exact visual twin of Simulation hero card) */
 .cg-node-initial-settings {
-  margin: 8px 9px 0;
-  padding: 9px 10px;
-  border: 1px solid var(--cd-border, #d8dee4);
-  border-radius: 5px;
-  background: var(--cd-surface, #ffffff);
+  margin: 10px 11px 0;
+  padding: 10px 11px;
+  border: 1px solid var(--cd-line, #d8e3dd);
+  border-radius: 8px;
+  background: linear-gradient(155deg, #f5fbf8 0%, #ffffff 72%);
   display: grid;
-  gap: 6px;
+  gap: 7px;
   flex: none;
 }
 .cg-node-initial-head {
@@ -29,47 +29,47 @@
   gap: 8px;
 }
 .cg-node-initial-head strong {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--cd-ink, #1f2328);
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--cd-ink, #162831);
+  letter-spacing: -0.01em;
 }
 .cg-node-pill {
   display: inline-flex;
   align-items: center;
-  padding: 1px 6px;
-  border-radius: 3px;
-  border: 1px solid var(--cd-border, #d8dee4);
-  font-size: 10px;
+  padding: 1.5px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
   font-weight: 600;
-  background: var(--cd-surface-soft, #f6f8fa);
-  color: var(--cd-ink-muted, #656d76);
+  background: var(--cd-surface-inset, #eff5f2);
+  color: var(--cd-muted, #60767e);
   white-space: nowrap;
 }
 .cg-node-initial-hint {
   margin: 0;
-  font-size: 11px;
-  line-height: 1.45;
-  color: var(--cd-ink-muted, #656d76);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--cd-muted, #60767e);
 }
 .cg-remote .cg-node-initial-btn {
   width: 100%;
-  padding: 5px 10px;
-  border: 1px solid var(--cd-accent, #1d5fa7);
-  border-radius: 4px;
-  background: var(--cd-accent, #1d5fa7);
+  padding: 7px 12px;
+  border: 1px solid var(--cd-accent, #178868);
+  border-radius: 6px;
+  background: var(--cd-accent, #178868);
   color: #ffffff;
-  font: 600 11.5px/1.35 var(--cd-font-sans, system-ui, sans-serif);
+  font: 600 12px/1.35 var(--cd-font-sans, system-ui, sans-serif);
   cursor: pointer;
   transition: background .12s ease, border-color .12s ease;
 }
 .cg-remote .cg-node-initial-btn:hover {
-  background: var(--cd-accent-hover, #174d89);
-  border-color: var(--cd-accent-hover, #174d89);
+  background: var(--cd-accent-hover, #126f54);
+  border-color: var(--cd-accent-hover, #126f54);
 }
 .cg-remote .cg-node-initial-btn[aria-expanded="true"] {
-  background: var(--cd-surface-soft, #f6f8fa);
-  border-color: var(--cd-border-strong, #c2cbd4);
-  color: var(--cd-ink, #1f2328);
+  background: var(--cd-surface-subtle, #f5f9f7);
+  border-color: var(--cd-line, #d8e3dd);
+  color: var(--cd-ink-2, #3c545d);
 }
 
 .cg-node-settings-home {
