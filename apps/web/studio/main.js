@@ -18,6 +18,14 @@ import {renderHierarchy} from '../vendor/rnl-viewer/hierarchy.js';
 import {createLayout} from './layout.js';
 import {mountWorkspaceHub} from './workspace-hub.js';
 import {buildImportedRnlSource,createProjectImporter} from './project-import.js';
+import {
+  loadImportedSnapshot,
+  mountImportedLayoutActions,
+  resolveImportedSchematic,
+  saveImportedSnapshot,
+} from './import-actions.js';
+import {autoLayoutNetlist} from './rnl-autolayout/client.js';
+import {detectNetlistDialect} from './rnl-autolayout/prepare.js';
 import {whenVisible} from './lazy-slot.js';
 import {createCommitMessage} from '../../../modules/workspace/commit-message.js';
 import {createOnboardingBridge,snapshotOnboardingSource} from '../remote/onboarding-bridge.js';
@@ -48,6 +56,7 @@ export async function mountStudio({ui:providedUI}={}){
   let text='',contextSelection=null,nativePayload=null,nativeState=null,nativeModel=null,nativeEntry=null,manifest=null;
   let epoch=0,entryEpoch=0,runEpoch=0,editEpoch=0,nativeLoading=false,nativeError='',nativeQueue=Promise.resolve(),sourceDialog=null,plotController=null,lazyPlot=null,addonsReady=Promise.resolve(),plotMode='none',pendingPreview=null;
   let legacyWaveformMount=null,onboardingWaveformMount=null,waveformSwitch=0;
+  let importedProject=null,importedLayoutActions=null;
   const contextOwner=createWorkbenchContext(()=>({state,text,selection:contextSelection,nativeState,nativePayload,nativeFiles:state.nativeFiles,historicalSnapshotVisible:!!nativeState?.stale&&$('studio-history').checked}));
   Object.defineProperty(window,'ICWorkbenchContext',{value:contextOwner.api,writable:false,configurable:false});
   const refreshContext=()=>contextOwner.update();
@@ -79,6 +88,7 @@ export async function mountStudio({ui:providedUI}={}){
   }
   function invalidateProject(id){
     ++epoch;++entryEpoch;++runEpoch;++editEpoch;pendingPreview=null;nativeLoading=false;nativeError='';
+    importedProject=null;importedLayoutActions?.update();
     state.active=state.project?.projects?.find(p=>projectId(p)===id)||null;
     Object.assign(state,{projectLoadState:'loading',file:null,files:[],baseline:'',dirty:false,nativeFiles:[],job:null,jobs:[]});
     text='';contextSelection=null;nativePayload=null;nativeState=null;nativeModel=null;nativeEntry=null;manifest=null;
@@ -255,13 +265,65 @@ export async function mountStudio({ui:providedUI}={}){
     const supportFiles=msg.supportFiles&&typeof msg.supportFiles==='object'
       ? msg.supportFiles
       : (msg.support_files&&typeof msg.support_files==='object'?msg.support_files:{});
-    const rnlSource=buildImportedRnlSource({entryPath:fileName,fileName,text:msg.text,supportFiles});
+    const rnlSource=buildImportedRnlSource({entryPath:msg.entryPath||fileName,fileName,text:msg.text,supportFiles,rnlSnapshot:msg.rnlSnapshot||null});
     await openNativeSource(rnlSource,false);
+    const resolved=await resolveImportedSchematic({
+      payload:{...msg,fileName,supportFiles},
+      doc,
+      rnlSource,
+      openRnlSource:async nextSrc=>{await openNativeSource(nextSrc,false);},
+      setStatus:s=>{$('studio-native-note').textContent=s;},
+      notify,
+    });
+    const activeText=resolved.text??msg.text;
+    const activeSupport=resolved.supportFiles||supportFiles;
+    const activeSource=resolved.rnlSource||rnlSource;
+    importedProject={
+      origin:msg.origin||(msg.sshTarget||msg.ssh_target?'ssh':'local'),
+      name:msg.projectName||msg.project_name||msg.cellName||msg.cell_name||fileName,
+      libName:msg.libName||msg.lib_name||'',
+      cellName:msg.cellName||msg.cell_name||'',
+      fileName,
+      label:(msg.sshTarget||msg.ssh_target)?`SSH · ${msg.sshTarget||msg.ssh_target} / ${fileName}`:`本地 · ${msg.projectName||msg.project_name||fileName}`,
+      sshTarget:msg.sshTarget||msg.ssh_target||null,
+      remotePath:msg.remotePath||msg.remote_path||null,
+      fromSchematic:Boolean(msg.fromSchematic??msg.from_schematic),
+      rnlApplied:Boolean(msg.rnlApplied??msg.rnl_applied),
+      rnlStats:msg.rnlStats||msg.rnl_stats||null,
+      maestroApplied:Boolean(msg.maestroApplied??msg.maestro_applied),
+      autoLayoutApplied:Boolean(resolved.autoLayoutApplied),
+      autoLayoutStats:resolved.autoLayoutStats||null,
+      autoLayoutMode:resolved.layout||'lines',
+      autoLayoutError:resolved.error||'',
+      warnings:Array.isArray(msg.warnings)?msg.warnings:[],
+      supportCount:Object.keys(activeSupport).length,
+      supportFiles:activeSupport,
+      rnlSnapshot:activeSource.snapshot,
+      text:activeText,
+    };
+    saveImportedSnapshot(importedProject);
     fit();
     ui.slots.schematic?.setVisible(true);
     ui.setNativeState({loading:false,hidden:false});
-    $('studio-native-note').textContent=`已从 SpiceOwl 导入原理图 · ${fileName}`;
-    notify(`已在原理图画布打开 SpiceOwl 导出的 ${fileName}`);
+    const rnlNote=importedProject.rnlApplied&&importedProject.rnlStats
+      ? ` · 已保留 Virtuoso 原图坐标（${importedProject.rnlStats.cells||1} 级 / ${importedProject.rnlStats.placed||0} 器件 / ${importedProject.rnlStats.wires||0} 连线，免 Agent）`
+      : resolved.autoLayoutApplied&&resolved.autoLayoutStats
+        ? ` · RNL Solver 已自动绘图（${resolved.autoLayoutStats.placedInstances}/${resolved.autoLayoutStats.instances} 器件，${resolved.durationMs}ms）`
+        : resolved.error
+          ? ' · 自动布局未完成（可点击「✨ Agent 优化绘图」）'
+          : '';
+    $('studio-native-note').textContent=`已导入原理图 · ${fileName}${rnlNote}`;
+    importedLayoutActions?.update();
+    notify(`已在原理图画布打开 ${fileName}${rnlNote}`);
+    if(resolved.error)notify(`RNL Solver 未完成自动布局（${resolved.error}），可点击画布上方「✨ Agent 优化绘图」。`,{kind:'warning'});
+    if(onboarding.getState().connected){
+      void onboarding.inspectNetlist({
+        file_name:fileName,
+        text:activeText,
+        mode:'agent-tb',
+        ...(importedProject.supportCount?{support_files:activeSupport}:{}),
+      }).catch(()=>{});
+    }
     return true;
   }
   const libraryBridge=createLibraryBridge();
@@ -292,6 +354,73 @@ export async function mountStudio({ui:providedUI}={}){
     onOpenSimulation:()=>{ui.slots.simulation.setVisible(true);},
     onOpenAI:()=>{ui.slots.ai.setVisible(true);},
   });
+  importedLayoutActions=mountImportedLayoutActions({
+    getImported:()=>importedProject,
+    getCurrentText:()=>getOnboardingSource()?.text||importedProject?.text||'',
+    libraryBridge,
+    getLibraries:()=>libraryManager?.getLibraries?.()||[],
+    notify,
+    onRelayout:async({layout})=>{
+      if(!importedProject)return;
+      const curText=getOnboardingSource()?.text||importedProject.text||'';
+      $('studio-native-note').textContent=`正在使用 RNL Solver (${layout}) 重新自动布局与布线…`;
+      const solved=await autoLayoutNetlist({
+        entryPath:importedProject.fileName,
+        fileName:importedProject.fileName,
+        text:curText,
+        supportFiles:importedProject.supportFiles||{},
+        rnlSnapshot:importedProject.rnlSnapshot||null,
+        dialect:detectNetlistDialect(importedProject.fileName,curText),
+        layout,
+        seconds:6,
+        timeall:10,
+      });
+      if(!solved.ok)throw Error(solved.error||'RNL Solver 未能完成自动布局');
+      const nextSrc=buildImportedRnlSource({
+        entryPath:importedProject.fileName,
+        fileName:importedProject.fileName,
+        text:solved.text,
+        supportFiles:importedProject.supportFiles||{},
+        rnlSnapshot:solved.rnlSnapshot,
+      });
+      await openNativeSource(nextSrc,false);
+      importedProject={
+        ...importedProject,
+        text:solved.text,
+        rnlSnapshot:nextSrc.snapshot,
+        rnlApplied:false,
+        autoLayoutApplied:true,
+        autoLayoutStats:solved.stats,
+        autoLayoutMode:layout,
+        autoLayoutError:'',
+      };
+      saveImportedSnapshot(importedProject);
+      schematicEditor?.resetBaselines();
+      schematicSidebar?.refresh();
+      importedLayoutActions?.update();
+      fit();
+      $('studio-native-note').textContent=`${importedProject.label} · RNL Solver (${layout}) 已自动绘图（${solved.stats.placedInstances}/${solved.stats.instances} 器件，${solved.durationMs}ms）`;
+      notify(`RNL Solver (${layout}) 已完成自动布局与布线（${solved.stats.placedInstances}/${solved.stats.instances} 器件，${solved.durationMs}ms）。`);
+    },
+    onAskAgent:async({prompt,imported})=>{
+      ui.slots.ai.setVisible(true);
+      await host.requestAgentAssistance({
+        kind:'schematic_layout',
+        prompt,
+        context:{
+          action:'schematic_layout',
+          title:`优化原理图布局：${imported.fileName}`,
+          file_name:imported.fileName,
+          origin:imported.origin,
+          auto_layout_stats:imported.autoLayoutStats||null,
+        },
+      });
+    },
+    onSavedToLibrary:async({libraryId,cellId})=>{
+      await libraryManager?.ensureLoaded?.({force:true}).catch(()=>{});
+      if(libraryManager?.openProjectTop)await libraryManager.openProjectTop(libraryId,cellId);
+    },
+  });
   const projectImporter=createProjectImporter({
     doc:document,
     onboarding,
@@ -299,23 +428,19 @@ export async function mountStudio({ui:providedUI}={}){
     subscribe:fn=>onboarding.subscribe(fn),
     onConnect:async()=>{await onboarding.connect();},
     onOpenHub:()=>{ui.slots.simulation?.setVisible(true);},
+    getSavedSnapshot:loadImportedSnapshot,
     onImport:async payload=>{
       if(!onboarding.getState().connected&&state.mode==='live'){
         try{await onboarding.connect();}catch{}
       }
-      await importSpiceOwlRnl({
-        fileName:payload.fileName||payload.entryPath,
-        projectName:payload.projectName,
-        text:payload.text,
-        supportFiles:payload.supportFiles,
-      });
+      await importSpiceOwlRnl(payload);
       schematicEditor?.resetBaselines();
       schematicSidebar?.refresh();
       return true;
     },
     notify,
   });
-  window.addEventListener('pagehide',()=>{projectImporter?.destroy?.();libraryManager?.destroy?.();libraryBridge.unbind();workspaceHub.destroy();agentAssistance.destroy();spiceowl.destroy();onboardingSync.destroy();onboarding.disconnect();},{once:true});
+  window.addEventListener('pagehide',()=>{importedLayoutActions?.destroy?.();projectImporter?.destroy?.();libraryManager?.destroy?.();libraryBridge.unbind();workspaceHub.destroy();agentAssistance.destroy();spiceowl.destroy();onboardingSync.destroy();onboarding.disconnect();},{once:true});
   Object.defineProperty(window,'ICRNLStudio',{value:host,writable:false});
   register({id:'project.choose',menu:'project',label:'选择项目…',run:()=>$('studio-project').focus()});
   register({id:'project.import.local',menu:'project',label:'导入本地网表 / 文件夹…',run:()=>projectImporter.openLocal()});
@@ -505,7 +630,7 @@ export async function mountStudio({ui:providedUI}={}){
     register({id:'window.veriloga',menu:'window',label:'Verilog-A 行为模型代码',run:()=>{ui.slots.veriloga.setVisible(true);syncStudioVerilogA();}});
   }
   const schematicSidebar=mountSchematicSidebar({
-    getProjectState:()=>({activeLibrary:activeLibrarySelection,importedProject:null,isReference:false}),
+    getProjectState:()=>({activeLibrary:activeLibrarySelection,importedProject,isReference:false}),
     onOpenLibraryManager:()=>libraryManager?.show(),
     onOpenImport:()=>projectImporter.openLocal(),
     onOpenCell:({library,cell})=>{if(libraryManager&&library?.id&&cell?.id)void libraryManager.openProjectTop(library.id,cell.id);},
@@ -519,7 +644,7 @@ export async function mountStudio({ui:providedUI}={}){
     }),
   });
   const schematicEditor=mountSchematicEditor({
-    getProjectContext:()=>({activeLibrary:activeLibrarySelection,importedProject:null,isReference:false}),
+    getProjectContext:()=>({activeLibrary:activeLibrarySelection,importedProject,isReference:false}),
     getLibraries:()=>libraryManager?.getLibraries?.()||[],
     getVerilogAModels:()=>{
       const libs=libraryManager?.getLibraries?.()||[];
@@ -530,7 +655,14 @@ export async function mountStudio({ui:providedUI}={}){
     onOpenPdkSetup:()=>{ui.slots.simulation.setVisible(true);try{command('simulation.environment');}catch{}},
     isProbeActive:()=>plotMode!=='none',
     bridge:libraryBridge,
-    onDocumentUpdated:()=>schematicSidebar?.refresh(),
+    onDocumentUpdated:({text:updatedText,source:nextSource})=>{
+      if(importedProject&&typeof updatedText==='string'){
+        importedProject={...importedProject,text:updatedText,rnlSnapshot:nextSource?.snapshot||importedProject.rnlSnapshot};
+        saveImportedSnapshot(importedProject);
+        importedLayoutActions?.update();
+      }
+      schematicSidebar?.refresh();
+    },
     notify,
   });
   register({id:'project.save_pr',menu:'project',label:'提交 Pull Request (Ctrl+S)…',run:()=>schematicEditor?.openSavePr()});
@@ -558,6 +690,7 @@ export async function mountStudio({ui:providedUI}={}){
         },{reveal:true});
       },
       onOpen:async value=>{
+        importedProject=null;importedLayoutActions?.update();
         activeLibrarySelection=value;emitLibrarySelection();
         if(value.cell.project_id&&state.project?.projects?.some(p=>projectId(p)===value.cell.project_id)){
           await loadProject(value.cell.project_id);
@@ -574,6 +707,7 @@ export async function mountStudio({ui:providedUI}={}){
         return true;
       },
       onReference:async()=>{
+        importedProject=null;importedLayoutActions?.update();
         activeLibrarySelection=null;emitLibrarySelection();schematicSidebar?.refresh();schematicEditor?.resetBaselines();
         if(state.project?.projects?.length)await loadProject(projectId(state.project.projects[0]));
       },

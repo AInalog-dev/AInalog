@@ -170,6 +170,23 @@ body.ic-studio .sidebar [role=treeitem],body.ic-studio .sidebar .tree-row{overfl
 .cg-import-tag{flex:none;padding:2px 6px;border-radius:4px;font-size:10.5px;font-weight:600;background:#eef3f1;color:#2c4d40;border:1px solid #d1dfd8;}
 .cg-import-tag.is-sch{background:#dff3ea;color:#175a41;border-color:#a9d7c2;}
 .cg-import-tag.is-maestro{background:#ede9fe;color:#5b21b6;border-color:#c4b5fd;}
+.cg-import-actions{display:inline-flex;align-items:center;gap:5px;flex:none;flex-wrap:nowrap;}
+.cg-import-actions[hidden]{display:none!important;}
+.cg-import-origin-badge{flex:none;padding:1px 7px;border-radius:999px;font:600 10px/1.45 system-ui,sans-serif;white-space:nowrap;border:1px solid #c6dcd1;background:#eef7f2;color:#145c40;}
+.cg-import-origin-badge[data-kind="virtuoso"]{background:#dff5ea;border-color:#88c7a9;color:#0f5132;}
+.cg-import-origin-badge[data-kind="solved"]{background:#e7f2ff;border-color:#a9c9f5;color:#1a4f8b;}
+.cg-import-origin-badge[data-kind="warn"]{background:#fff5e0;border-color:#e8c47a;color:#8a5200;}
+.cg-import-layout-select{padding:1px 5px;border:1px solid #cadad3;border-radius:4px;background:#fff;color:#1d392e;font:10.5px/1.35 system-ui,sans-serif;}
+.cg-import-act-btn{padding:2px 7px;border:1px solid #c5d9cf;border-radius:4px;background:#fff;color:#194e39;font:500 10.5px/1.35 system-ui,sans-serif;cursor:pointer;white-space:nowrap;}
+.cg-import-act-btn:hover:not(:disabled){background:#eaf6f0;border-color:#8ec2aa;}
+.cg-import-act-btn.is-primary{background:#177753;border-color:#177753;color:#fff;}
+.cg-import-act-btn.is-primary:hover:not(:disabled){background:#125e42;border-color:#125e42;}
+.cg-import-act-btn:disabled{opacity:.5;cursor:default;}
+.cg-save-lib-dialog{width:min(480px,92vw);}
+.cg-import-actions-row{display:flex;justify-content:flex-end;gap:8px;padding-top:6px;}
+.cg-import-actions-row button{padding:6px 12px;border:1px solid #c5d9cf;border-radius:5px;background:#fff;color:#1d392e;font-size:12px;cursor:pointer;}
+.cg-import-actions-row button.is-primary{background:#177753;border-color:#177753;color:#fff;}
+.cg-import-check{display:flex;align-items:flex-start;gap:7px;font-size:12px;color:#355246;line-height:1.45;}
 
 /* Verilog-A behavioral model code panel & schematic jump affordances */
 .cg-va-panel{display:flex;flex-direction:column;height:100%;min-height:0;min-width:0;background:#fff;color:#1f332b;font:12px/1.5 system-ui,sans-serif;}

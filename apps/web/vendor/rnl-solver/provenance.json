@@ -1,0 +1,46 @@
+{
+  "upstream": "https://github.com/rich-netlist/rnl",
+  "release_tag": "core-v0.5.7",
+  "commit": "2d13e133e0005a7069ac6013ac5e87b7d255d83f",
+  "package": "@rich-netlist/runtime",
+  "version": "0.5.7",
+  "rnl_spec_version": "0.3",
+  "tarball_sha256": "4846737d045b8884f3c46ffd67d676fd2f4a1834992b159cc800a567fc6f8159",
+  "licenses": [
+    "MIT",
+    "CC0-1.0",
+    "OFL-1.1"
+  ],
+  "files": [
+    {
+      "path": "LICENSE",
+      "bytes": 1070,
+      "sha256": "5a925c4a80bbecd05e5dc8636b04ec818563711e77bc9046e0349ebbd6859d80"
+    },
+    {
+      "path": "LICENSES/CC0-1.0.txt",
+      "bytes": 7048,
+      "sha256": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499"
+    },
+    {
+      "path": "LICENSES/OFL-1.1.txt",
+      "bytes": 4016,
+      "sha256": "8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd"
+    },
+    {
+      "path": "solver.js",
+      "bytes": 8435,
+      "sha256": "c0ff59a278ae1faab66d917ee92838c46045f617bfd9929dc8c19e94db53b758"
+    },
+    {
+      "path": "solver.d.ts",
+      "bytes": 5924,
+      "sha256": "7544dd6bc510658a5b4e15376ba10a63369b6de5da421464ad36ddd4ceb374aa"
+    },
+    {
+      "path": "rnl_solver_wasm.wasm",
+      "bytes": 7543941,
+      "sha256": "291d2d9950a752923bf8651239df8bda72ed06e4f5a255162f96445018b76b36"
+    }
+  ]
+}

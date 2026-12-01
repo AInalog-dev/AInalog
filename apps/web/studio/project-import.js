@@ -281,6 +281,7 @@ export function createProjectImporter({
   onConnect=null,
   onOpenHub=null,
   onImport=null,
+  getSavedSnapshot=null,
   notify=()=>{},
 }={}){
   const el=(tag,cls,text)=>{const n=doc.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
@@ -447,6 +448,7 @@ export function createProjectImporter({
         rnlApplied:Boolean(res.rnl_applied),
         rnlStats:res.rnl_stats||null,
         oaTool:res.oa_tool||null,
+        warnings:Array.isArray(res.warnings)?res.warnings:[],
         skipped:[],
       });
     }catch(error){
@@ -585,8 +587,33 @@ export function createProjectImporter({
   }
 
   function renderLocalPane(body){
-    const desc=el('p','cg-import-desc','导入你电脑上的 Spectre / SPICE / Verilog-A / RNL 网表。导入单个文件会立即渲染原理图；导入整个文件夹会自动保留子目录与 include 依赖，并同步给 Agent 协作与远端仿真。');
+    const desc=el('p','cg-import-desc','导入你电脑上的 Spectre / SPICE / Verilog-A / RNL 网表。若网表不含坐标，将自动调用内置 RNL WASM 求解器完成器件摆放与正交布线（也支持一键请 Agent 优化绘图）；导入文件夹会自动保留子目录与 include 依赖。');
     body.append(desc);
+
+    const savedSnap=typeof getSavedSnapshot==='function'?getSavedSnapshot():null;
+    if(savedSnap&&savedSnap.text){
+      const restoreBar=el('div','cg-import-cds-bar');
+      const originTag=savedSnap.rnlApplied
+        ? 'Virtuoso 原图坐标'
+        : savedSnap.autoLayoutApplied
+          ? 'RNL Solver 自动布局'
+          : '已缓存源码';
+      const headRow=el('div','cg-import-virtuoso-head');
+      const info=el('div');
+      info.append(
+        el('strong','',`🗂 上次导入：${savedSnap.fileName}（${originTag}）`),
+        el('small','cg-import-hint',savedSnap.remotePath?`来源：${savedSnap.sshTarget||''} ${savedSnap.remotePath}`:'已保存在浏览器本地缓存，刷新后可一键恢复（也可存入电路库持久化）。'),
+      );
+      const restoreBtn=el('button','cg-welcome-btn','恢复上次导入');
+      restoreBtn.type='button';restoreBtn.disabled=localBusy;
+      restoreBtn.onclick=async()=>{
+        if(dialog?.open)dialog.close();
+        await onImport?.({...savedSnap,restoredFromSnapshot:true});
+      };
+      headRow.append(info,restoreBtn);
+      restoreBar.append(headRow);
+      body.append(restoreBar);
+    }
 
     const fileInput=el('input');
     fileInput.type='file';fileInput.multiple=true;fileInput.hidden=true;
@@ -779,7 +806,7 @@ export function createProjectImporter({
       const rnlLabel=el('label','cg-welcome-check');
       const rnlChk=el('input');rnlChk.type='checkbox';rnlChk.checked=sshPreserveRnl;rnlChk.disabled=sshBusy;
       rnlChk.onchange=()=>{sshPreserveRnl=rnlChk.checked;};
-      rnlLabel.append(rnlChk,doc.createTextNode('自动转为 RNL 保留原图元件坐标、方向、符号、连线与层次关系（通用 SKILL 只读导出，兼容各版本 Virtuoso）'));
+      rnlLabel.append(rnlChk,doc.createTextNode('自动保留 Virtuoso 原图坐标、方向、符号、连线与层次关系（纯只读 SKILL 确定性提取，无需 Agent；导入后支持一键存入电路库或导出 .scs）'));
       rnlBox.append(rnlLabel);
       vcard.append(rnlBox);
 

@@ -4,6 +4,14 @@ import {mount as mountAgentConnections} from '../studio/agent-connections/index.
 import {mountWorkspaceHub} from '../studio/workspace-hub.js';
 import {mountWelcomeGuide} from '../studio/welcome-guide.js';
 import {buildImportedRnlSource,createProjectImporter} from '../studio/project-import.js';
+import {
+  loadImportedSnapshot,
+  mountImportedLayoutActions,
+  resolveImportedSchematic,
+  saveImportedSnapshot,
+} from '../studio/import-actions.js';
+import {autoLayoutNetlist} from '../studio/rnl-autolayout/client.js';
+import {detectNetlistDialect} from '../studio/rnl-autolayout/prepare.js';
 import {whenVisible} from '../studio/lazy-slot.js';
 import {mountWorkflowLink} from '../studio/workflow-link.js';
 import {openSource,showBuilt,adoptSource,isLoading} from '../vendor/rnl-viewer/open.js';
@@ -301,7 +309,8 @@ export async function mountStudio({ui:providedUI}={}) {
       );
       const metaBits=[
         importedProject.origin==='ssh'?(importedProject.remotePath||importedProject.fileName):importedProject.name,
-        importedProject.rnlApplied&&importedProject.rnlStats?`RNL 原图几何（${importedProject.rnlStats.cells||1} 级 · ${importedProject.rnlStats.placed||0} 器件 · ${importedProject.rnlStats.wires||0} 连线）`:'',
+        importedProject.rnlApplied&&importedProject.rnlStats?`Virtuoso 原图坐标（${importedProject.rnlStats.cells||1} 级 · ${importedProject.rnlStats.placed||0} 器件 · ${importedProject.rnlStats.wires||0} 连线）`:'',
+        importedProject.autoLayoutApplied&&importedProject.autoLayoutStats?`RNL Solver 自动布局（${importedProject.autoLayoutStats.placedInstances}/${importedProject.autoLayoutStats.instances} 器件）`:'',
         importedProject.maestroApplied?'已合并 Maestro 仿真配置':'',
         importedProject.supportCount?`含 ${importedProject.supportCount} 个依赖`:'',
       ].filter(Boolean);
@@ -421,7 +430,7 @@ export async function mountStudio({ui:providedUI}={}) {
   function showRuns(){simulationPage='runs';renderSimulationPage();ui.slots.simulation.setVisible(true);void environmentLoader.ensure().then(renderRunsTab).catch(()=>{});}
   spiceowlTab.onclick=()=>showSpiceOwl();
   environmentTab.onclick=()=>void showEnvironment().catch(error=>ui.notify(error.message,{kind:'error'}));runsTab.onclick=showRuns;renderSimulationPage();
-  window.addEventListener('pagehide',()=>{offOnboardingSync?.();offOnboardingState?.();spiceowlPanel?.destroy();host.spiceowl?.destroy();verilogaJump?.destroy();verilogaPanel?.destroy();projectImporter?.destroy();welcomeGuide?.destroy();workspaceHub?.destroy();agentAssistance.destroy();aiLoader.dispose();environmentLoader.dispose();unregisterEnvironment?.();environmentMount?.destroy();host.onboardingSync.destroy();host.onboarding.disconnect();},{once:true});
+  window.addEventListener('pagehide',()=>{offOnboardingSync?.();offOnboardingState?.();spiceowlPanel?.destroy();host.spiceowl?.destroy();verilogaJump?.destroy();verilogaPanel?.destroy();importedLayoutActions?.destroy();projectImporter?.destroy();welcomeGuide?.destroy();workspaceHub?.destroy();agentAssistance.destroy();aiLoader.dispose();environmentLoader.dispose();unregisterEnvironment?.();environmentMount?.destroy();host.onboardingSync.destroy();host.onboarding.disconnect();},{once:true});
   let waveModule=null,waveMountTask=null;
   async function mountReferenceWaves(){
     if(waveformMount||!referenceActive()||onboardingWaves)return;
@@ -492,7 +501,7 @@ export async function mountStudio({ui:providedUI}={}) {
   function showGuide(){const e=document.createElement('div');e.className='demo-section';e.innerHTML=`<p><strong>ChipDock 网页工作台</strong>提供完整的原理图（RNL）、电路库、波形探针、远端 SSH 仿真（SpiceOwl）、AI 助手（Codex / ACP / MCP）与 Git 版本管理交互。</p><p><strong>免安装功能</strong>：直接浏览电路库、查看与编辑原理图、点选参考波形并体验游标测量。</p><p><strong>本机 SSH / AI / Git 连接</strong>：点击顶栏「连接本机 (SSH / AI)」即可通过 <code>circuitgit://</code> 协议一键唤起本机连接器；首次使用仅需下载项目并双击一次启动器（Windows: <code>Start ChipDock.bat</code>，macOS: <code>Start ChipDock.command</code>），之后所有日常操作均在本网页内完成。</p><p><a href="${REPO}/blob/main/docs/remote-node.md" target="_blank" rel="noopener">本机连接器与后台自启说明 ↗</a></p>`;dialog('ChipDock 使用说明',e);}
   $('studio-source-button').disabled=false;
   $('studio-source-button').onclick=showSource;
-  let libraryManager=null,verilogaPanel=null,verilogaJump=null,schematicSidebar=null,schematicEditor=null;
+  let libraryManager=null,verilogaPanel=null,verilogaJump=null,schematicSidebar=null,schematicEditor=null,importedLayoutActions=null;
   verilogaPanel=mountVerilogAPanel({
     slot:ui.slots.veriloga,
     loadLibraryFile:async(path,entry)=>{
@@ -604,6 +613,8 @@ export async function mountStudio({ui:providedUI}={}) {
         activeLibrary={...activeLibrary,bundle:{...activeLibrary.bundle,source:nextSource,...(activeLibrary.bundle.source?.path===filePath?{text}:{})}};
       }else if(importedProject){
         importedProject={...importedProject,...(context.file?.path===filePath?{text}:{}),rnlSnapshot:nextSource?.snapshot||importedProject.rnlSnapshot};
+        saveImportedSnapshot(importedProject);
+        importedLayoutActions?.update();
       }
       context={...context,file:{...context.file,dirty:Boolean(dirty)}};emit();
       schematicSidebar?.refresh();
@@ -685,11 +696,30 @@ export async function mountStudio({ui:providedUI}={}) {
     try{
       const opened=await openSource(rnlSource,false,undefined,false,null,null,true);
       if(!opened||!doc||doc.failed)throw Error('导入的网表未能完成 RNL 解析；请检查 Problems 诊断。');
+
+      // Automatically solve & draw plain netlists via official RNL 0.5.7 WASM Solver.
+      // Virtuoso OA exports with `rnlApplied === true` ALWAYS keep exact OA coordinates verbatim.
+      const resolved=await resolveImportedSchematic({
+        payload,
+        doc,
+        rnlSource,
+        openRnlSource:async nextSrc=>{
+          const ok=await openSource(nextSrc,false,undefined,false,null,null,true);
+          if(!ok||!doc||doc.failed)throw Error('RNL Solver 输出未能完成解析');
+        },
+        setStatus:msg=>{$('studio-native-note').textContent=msg;},
+        notify:ui.notify,
+      });
+      const activeText=resolved.text??payload.text;
+      const activeSupport=resolved.supportFiles||supportFiles;
+      const activeSource=resolved.rnlSource||rnlSource;
       const errors=doc.diagnostics.filter(d=>d.severity==='error');
-      const textHash=await sha256(payload.text);
+      const textHash=await sha256(activeText);
       importedProject={
         origin:payload.origin||'local',
         name:payload.projectName||payload.fileName,
+        libName:payload.libName||'',
+        cellName:payload.cellName||'',
         fileName:payload.fileName,
         label:displayLabel,
         sshTarget:payload.sshTarget||null,
@@ -698,41 +728,55 @@ export async function mountStudio({ui:providedUI}={}) {
         maestroApplied:Boolean(payload.maestroApplied),
         rnlApplied:Boolean(payload.rnlApplied),
         rnlStats:payload.rnlStats||null,
-        supportCount,
-        supportFiles,
-        rnlSnapshot:rnlSource.snapshot,
-        text:payload.text,
+        autoLayoutApplied:Boolean(resolved.autoLayoutApplied),
+        autoLayoutStats:resolved.autoLayoutStats||null,
+        autoLayoutMode:resolved.layout||'lines',
+        autoLayoutError:resolved.error||'',
+        warnings:Array.isArray(payload.warnings)?payload.warnings:[],
+        supportCount:Object.keys(activeSupport).length,
+        supportFiles:activeSupport,
+        rnlSnapshot:activeSource.snapshot,
+        text:activeText,
       };
+      saveImportedSnapshot(importedProject);
       syncAvailableVerilogA();
       verilogaJump?.clear();
       schematicSidebar?.refresh();
       schematicEditor?.resetBaselines();
+      importedLayoutActions?.update();
       context={...context,loading:false,loadState:errors.length?'error':'ready',file:{...context.file,currentTextSha256:textHash}};emit();
       fit();ui.slots.schematic?.setVisible(true);
-      const depNote=supportCount?`（含 ${supportCount} 个依赖文件）`:'';
-      const rnlNote=payload.rnlApplied&&payload.rnlStats?` · 已保留 RNL 原图几何（${payload.rnlStats.placed||0} 器件 / ${payload.rnlStats.wires||0} 连线）`:'';
-      $('studio-native-note').textContent=`${displayLabel}${depNote}${rnlNote} · ${errors.length?errors.length+' 项 RNL 诊断':'可直接与 AI 协作或同步到 SpiceOwl 运行仿真'}`;
+      const depNote=importedProject.supportCount?`（含 ${importedProject.supportCount} 个依赖文件）`:'';
+      const rnlNote=payload.rnlApplied&&payload.rnlStats
+        ? ` · 已保留 Virtuoso 原图坐标（${payload.rnlStats.cells||1} 级 / ${payload.rnlStats.placed||0} 器件 / ${payload.rnlStats.wires||0} 连线，免 Agent）`
+        : resolved.autoLayoutApplied&&resolved.autoLayoutStats
+          ? ` · RNL Solver 已自动绘图（${resolved.autoLayoutStats.placedInstances}/${resolved.autoLayoutStats.instances} 器件，${resolved.durationMs}ms）`
+          : resolved.error
+            ? ` · 自动布局未完成（可点击「✨ Agent 优化绘图」）`
+            : '';
+      $('studio-native-note').textContent=`${displayLabel}${depNote}${rnlNote} · ${errors.length?errors.length+' 项 RNL 诊断':'可直接编辑、保存坐标或运行仿真'}`;
       simulationPage='spiceowl';renderSimulationPage();
       welcomeGuide?.setStep?.(3);
       if(host.onboarding.getState().connected){
         try{
-          const netArgs=supportCount
-            ? {file_name:payload.fileName,text:payload.text,mode:'agent-tb',support_files:supportFiles}
-            : {file_name:payload.fileName,text:payload.text,mode:'agent-tb'};
+          const netArgs=importedProject.supportCount
+            ? {file_name:payload.fileName,text:activeText,mode:'agent-tb',support_files:activeSupport}
+            : {file_name:payload.fileName,text:activeText,mode:'agent-tb'};
           try{await host.onboarding.inspectNetlist(netArgs);}
           catch(firstErr){
-            if(supportCount)throw firstErr;
-            await host.onboarding.inspectNetlist({file_name:payload.fileName,text:payload.text});
+            if(importedProject.supportCount)throw firstErr;
+            await host.onboarding.inspectNetlist({file_name:payload.fileName,text:activeText});
           }
           await host.onboardingSync.refresh().catch(()=>{});
           const aiSynced=await remoteAI?.syncOnboardingProject?.().catch(()=>false);
-          ui.notify(`已导入「${payload.fileName}」${depNote}${rnlNote}，已同步到${aiSynced?' AI 对话与':''}远端仿真会话。`);
+          ui.notify(`已导入「${payload.fileName}」${depNote}${rnlNote}，已同步到${aiSynced?' AI 对话与':''}本机工作会话。`);
         }catch(syncErr){
           ui.notify(`原理图已打开「${payload.fileName}」${rnlNote}，同步仿真会话提示：${syncErr?.message||syncErr}`,{kind:'warning'});
         }
       }else{
-        ui.notify(`已在画布打开「${payload.fileName}」${depNote}${rnlNote}；连接本机后即可与 Agent 协作并运行远端 SSH 仿真。`);
+        ui.notify(`已在画布打开「${payload.fileName}」${depNote}${rnlNote}；可随时导出带坐标 .scs，连接本机后可存入电路库或请 Agent 优化。`);
       }
+      if(resolved.error)ui.notify(`RNL Solver 未完成自动布局（${resolved.error}），可点击画布上方「✨ Agent 优化绘图」让 Agent 协助绘制。`,{kind:'warning'});
       if(errors.length)ui.notify('原理图存在 '+errors.length+' 项 RNL 诊断；请查看左侧「问题」。',{kind:'warning'});
       welcomeGuide?.update();
       return true;
@@ -763,7 +807,7 @@ export async function mountStudio({ui:providedUI}={}) {
       fit();ui.slots.schematic?.setVisible(true);
       if(value.view?.virtualSymbol){setSidebar(true);setPane('symbol');}
       else if(!doc.levels?.length&&value.view?.entry?.endsWith('.rnl')){setSidebar(true);setPane('netlist');}
-      syncAvailableVerilogA();verilogaJump?.clear();schematicSidebar?.refresh();schematicEditor?.resetBaselines();
+      syncAvailableVerilogA();verilogaJump?.clear();schematicSidebar?.refresh();schematicEditor?.resetBaselines();importedLayoutActions?.update();
       if(!libraryManager.getLibraries().length)void libraryManager.ensureLoaded().then(syncAvailableVerilogA).catch(()=>{});
       $('studio-native-note').textContent=[formatLibraryName(value.library),value.cell.name,viewLabel].join(' / ')+(value.origin==='working'?' · 本机快照 · ':' · 公开文件 · ')+(errors.length?errors.length+' 项 RNL 诊断':'未关联仿真');
       if(errors.length)ui.notify('原理图已打开，存在 '+errors.length+' 项 RNL 诊断；请查看 Problems。',{kind:'warning'});
@@ -785,7 +829,7 @@ export async function mountStudio({ui:providedUI}={}) {
       if(!opened||!doc||doc.failed||doc.diagnostics.some(d=>d.severity==='error'))throw Error('RC schematic failed to compile');
       activeLibrary=null;importedProject=null;context={project:{id:'rc-demo',sourceCommit:null},run:{runId:RUN},selection:null,loading:false,loadState:'ready',file:{path:PATH,currentTextSha256:hash,dirty:false},geometry:{bundleCommit:null,manifestSha256:hash,sourceMatch:true,state:'ready'}};
       $('studio-project').replaceChildren(new Option('RC · 入门电路','rc-demo'));$('studio-entry').replaceChildren(new Option('RNL 原理图','rc'));$('studio-run').replaceChildren(new Option('未关联仿真运行',''));
-      $('studio-native-note').textContent='内置 RC 入门电路 · RNL 布局 · 连接本机后可跑真实远端 Spectre 仿真';switching=false;simulationPage='spiceowl';renderSimulationPage();emit();if(ui.slots.waveforms.isVisible())await mountReferenceWaves();showReferenceTraces();fit();ui.slots.schematic?.setVisible(true);syncAvailableVerilogA();verilogaJump?.clear();schematicSidebar?.refresh();schematicEditor?.resetBaselines();return true;
+      $('studio-native-note').textContent='内置 RC 入门电路 · RNL 布局 · 连接本机后可跑真实远端 Spectre 仿真';switching=false;simulationPage='spiceowl';renderSimulationPage();emit();if(ui.slots.waveforms.isVisible())await mountReferenceWaves();showReferenceTraces();fit();ui.slots.schematic?.setVisible(true);syncAvailableVerilogA();verilogaJump?.clear();schematicSidebar?.refresh();schematicEditor?.resetBaselines();importedLayoutActions?.update();return true;
     }catch(error){context={...context,run:null,selection:null,loading:false,loadState:'error'};emit();$('studio-native-note').textContent='RC 参考加载失败 · 无关联波形';throw error;}
     finally{switching=false;ui.setNativeState({loading:false,hidden:false});}
   }
@@ -934,6 +978,87 @@ export async function mountStudio({ui:providedUI}={}) {
     onOpenAI:()=>{ui.slots.ai.setVisible(true);void aiLoader.ensure();},
     onOpenSimulation:()=>{showSpiceOwl();},
   });
+  importedLayoutActions=mountImportedLayoutActions({
+    getImported:()=>importedProject,
+    getCurrentText:()=>host.getOnboardingSource()?.text||importedProject?.text||'',
+    libraryBridge:host.libraryBridge,
+    getLibraries:()=>libraryManager?.getLibraries?.()||[],
+    notify:ui.notify,
+    onRelayout:async({layout})=>{
+      if(!importedProject)return;
+      const curText=host.getOnboardingSource()?.text||importedProject.text||'';
+      $('studio-native-note').textContent=`正在使用 RNL Solver (${layout}) 重新自动布局与布线…`;
+      const solved=await autoLayoutNetlist({
+        entryPath:importedProject.fileName,
+        fileName:importedProject.fileName,
+        text:curText,
+        supportFiles:importedProject.supportFiles||{},
+        rnlSnapshot:importedProject.rnlSnapshot||null,
+        dialect:detectNetlistDialect(importedProject.fileName,curText),
+        layout,
+        seconds:6,
+        timeall:10,
+      });
+      if(!solved.ok)throw Error(solved.error||'RNL Solver 未能完成自动布局');
+      const nextSrc=buildImportedRnlSource({
+        entryPath:importedProject.fileName,
+        fileName:importedProject.fileName,
+        text:solved.text,
+        supportFiles:importedProject.supportFiles||{},
+        rnlSnapshot:solved.rnlSnapshot,
+      });
+      const opened=await openSource(nextSrc,false,undefined,false,null,null,true);
+      if(!opened||!doc||doc.failed)throw Error('自动布局后的 RNL 未能通过渲染解析');
+      importedProject={
+        ...importedProject,
+        text:solved.text,
+        rnlSnapshot:nextSrc.snapshot,
+        rnlApplied:false,
+        autoLayoutApplied:true,
+        autoLayoutStats:solved.stats,
+        autoLayoutMode:layout,
+        autoLayoutError:'',
+      };
+      saveImportedSnapshot(importedProject);
+      schematicEditor?.resetBaselines();
+      schematicSidebar?.refresh();
+      importedLayoutActions?.update();
+      fit();
+      $('studio-native-note').textContent=`${importedProject.label} · RNL Solver (${layout}) 已自动绘图（${solved.stats.placedInstances}/${solved.stats.instances} 器件，${solved.durationMs}ms）`;
+      ui.notify(`RNL Solver (${layout}) 已完成自动布局与布线（${solved.stats.placedInstances}/${solved.stats.instances} 器件，${solved.durationMs}ms）。`);
+      if(host.onboarding.getState().connected){
+        void host.onboarding.inspectNetlist({
+          file_name:importedProject.fileName,
+          text:solved.text,
+          mode:'agent-tb',
+          ...(importedProject.supportCount?{support_files:importedProject.supportFiles}:{}),
+        }).catch(()=>{});
+      }
+    },
+    onAskAgent:async({prompt,imported})=>{
+      if(!activeNodeClient()){
+        workspaceHub?.requireConnector('调用本机 AI Agent 优化当前原理图 RNL 布局');
+        return;
+      }
+      ui.slots.ai.setVisible(true);
+      await aiLoader.ensure();
+      await host.requestAgentAssistance({
+        kind:'schematic_layout',
+        prompt,
+        context:{
+          action:'schematic_layout',
+          title:`优化原理图布局：${imported.fileName}`,
+          file_name:imported.fileName,
+          origin:imported.origin,
+          auto_layout_stats:imported.autoLayoutStats||null,
+        },
+      });
+    },
+    onSavedToLibrary:async({libraryId,cellId})=>{
+      await libraryManager?.ensureLoaded?.({force:true}).catch(()=>{});
+      if(libraryManager?.openProjectTop)await libraryManager.openProjectTop(libraryId,cellId);
+    },
+  });
   projectImporter=createProjectImporter({
     doc:document,
     onboarding:host.onboarding,
@@ -942,6 +1067,7 @@ export async function mountStudio({ui:providedUI}={}) {
     onConnect:connectDirect,
     onOpenHub:()=>workspaceHub?.open({feature:'从 SSH 服务器浏览并导入网表'}),
     onImport:importNetlistProject,
+    getSavedSnapshot:loadImportedSnapshot,
     notify:ui.notify,
   });
   host.openProjectImport=(tab='local')=>projectImporter.open(tab);
