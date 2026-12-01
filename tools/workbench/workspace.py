@@ -478,9 +478,9 @@ class Workspace:
         for c in changes:
             path=c['path'];text=c['content'];f=self.file_path(path)
             if path in seen or any(path in p.get('read_paths',[]) for p in self.projects.values()):raise ValueError('duplicate/read-only change')
-            seen.add(path);validate_text(path,text);before=f.read_text()
-            if c.get('sha256') and c['sha256']!=core.sha(before.encode()):raise Conflict('file hash changed')
-            diff.extend(difflib.unified_diff(before.splitlines(True),text.splitlines(True),fromfile='a/'+path,tofile='b/'+path));normalized.append({'path':path,'content':text,'before_sha256':core.sha(before.encode())})
+            seen.add(path);validate_text(path,text);before_raw=f.read_bytes();before=before_raw.decode('utf-8')
+            if c.get('sha256') and c['sha256']!=core.sha(before_raw):raise Conflict('file hash changed')
+            diff.extend(difflib.unified_diff(before.splitlines(True),text.splitlines(True),fromfile='a/'+path,tofile='b/'+path));normalized.append({'path':path,'content':text,'before_sha256':core.sha(before_raw)})
         if not diff:raise ValueError('no changes')
         # Materialize all configurations in memory to validate JSON and override closure before commit.
         overrides={c['path']:c['content'].encode() for c in normalized}

@@ -240,5 +240,16 @@ class LibraryProjectTests(unittest.TestCase):
         self.project.pop('geometry_manifest')
         with self.assertRaises(FileNotFoundError): g.registration('library-filter')
 
+    def test_preview_matches_raw_file_hash_with_crlf_line_endings(self):
+        path = self.ws.root / AUX
+        path.write_bytes(self.files[AUX].replace('\n', '\r\n').encode('utf-8'))
+        source = self.ws.file(AUX)
+        preview = self.ws.preview(
+            self.ws.head(),
+            [{'path': AUX, 'sha256': source['sha256'], 'content': source['content'].replace('1k', '2k')}],
+        )
+        self.assertTrue(preview['review_id'])
+        self.assertIn('a/' + AUX, preview['diff'])
+
 
 if __name__ == '__main__': unittest.main(verbosity=2)
