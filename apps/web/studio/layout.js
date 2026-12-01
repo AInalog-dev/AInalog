@@ -20,7 +20,7 @@ async function buildLayout(){
 function createChrome(){
   document.body.classList.add('ic-studio');document.title='ChipDock';
   const toolbar=node('header','studio-toolbar');toolbar.id='studio-toolbar';
-  toolbar.innerHTML='<strong class="studio-brand">ChipDock</strong><label>项目 <select id="studio-project" aria-label="项目" disabled></select></label><label class="studio-entry-label">视图入口 <select id="studio-entry" aria-label="视图入口" disabled></select></label><label>运行 <select id="studio-run" aria-label="已保存运行" disabled><option value="">未选择运行</option></select></label><span id="studio-identity"></span><button id="studio-simulation-toggle" type="button">仿真</button><button id="studio-ai-toggle" type="button">AI</button>';
+  toolbar.innerHTML='<strong class="studio-brand"><span>ChipDock</span></strong><label class="studio-project-label"><span class="studio-field-lbl">项目</span><select id="studio-project" aria-label="项目" disabled></select></label><label class="studio-entry-label"><span class="studio-field-lbl">视图入口</span><select id="studio-entry" aria-label="视图入口" disabled></select></label><label class="studio-run-label"><span class="studio-field-lbl">运行</span><select id="studio-run" aria-label="已保存运行" disabled><option value="">未选择运行</option></select></label><span id="studio-identity"></span><button id="studio-simulation-toggle" type="button">仿真</button><button id="studio-ai-toggle" type="button">AI</button>';
   const brand=toolbar.querySelector('.studio-brand'),logo=document.createElement('img');
   logo.src=new URL('../branding/chipdock.svg',import.meta.url);logo.alt='';brand.prepend(logo);
   if(!document.querySelector('link[rel="icon"]')){const fav=document.createElement('link');fav.rel='icon';fav.type='image/svg+xml';fav.href=new URL('../branding/chipdock-small.svg',import.meta.url);document.head.append(fav);}
@@ -44,7 +44,7 @@ function createChrome(){
 export function attachSchematicChrome(){
   const drawing=document.querySelector('main.drawing');if(!drawing||document.getElementById('studio-provenance'))return;
   const provenance=node('div','studio-provenance');provenance.id='studio-provenance';
-  provenance.innerHTML='<button id="studio-sidebar-toggle" type="button" title="展开或收起网表与层级侧边栏">☰ 侧边栏</button><span id="studio-native-note">正在读取电路…</span><label id="studio-history-label" hidden><input id="studio-history" type="checkbox"> 显示历史几何</label><button id="studio-source-button" type="button" disabled>查看 / 编辑源码…</button>';
+  provenance.innerHTML='<button id="studio-sidebar-toggle" type="button" title="展开或收起网表与层级侧边栏" aria-label="展开或收起侧边栏">☰ 侧栏</button><span id="studio-native-note">正在读取电路…</span><label id="studio-history-label" hidden><input id="studio-history" type="checkbox"> 显示历史几何</label><button id="studio-source-button" type="button" title="查看 / 编辑源码…" disabled>源码…</button>';
   provenance.querySelector('#studio-sidebar-toggle').onclick=()=>{try{window.viewer?.command?.('toggle-netlist');}catch{}};
   drawing.insertBefore(provenance,document.getElementById('canvas'));
 }

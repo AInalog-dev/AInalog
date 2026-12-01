@@ -45,7 +45,7 @@ export function mountLibraryManager({
   const preview=el('section',undefined,'cg-library-preview');preview.hidden=true;const previewTitle=el('h3'),previewText=el('pre'),previewFiles=el('label','视图文件'),previewFile=el('select');previewFile.setAttribute('aria-label','视图文件');previewFiles.style.cssText='display:grid;gap:5px';previewFile.style.cssText='width:100%;font:inherit;padding:5px';previewFiles.append(previewFile);preview.append(previewFiles,previewTitle,previewText);
   const footer=el('footer'),basis=el('span','按项目统一管理；打开顶层原理图后可双击下钻任意子模块'),footerActions=el('div',undefined,'cg-library-footer-actions'),openTop=button('打开项目顶层',()=>void openProjectTop()),open=button('打开视图',()=>void openSelected());footerActions.append(openTop,open);footer.append(basis,footerActions);
   dialog.append(head,tools,crudBar,crudDrawer,status,columns,description,preview,footer);document.body.append(dialog);
-  const launcher=button('项目 / 电路库',()=>show());launcher.id='studio-library-button';launcher.title='按项目与顶层层级浏览并切换电路';toolbar.append(launcher);
+  const launcher=button('电路库',()=>show());launcher.id='studio-library-button';launcher.title='按项目与顶层层级浏览并切换电路';toolbar.append(launcher);
   const entry=el('section',undefined,'cg-library-entry');entry.append(el('strong','项目与电路库'),el('p','Project → 顶层原理图 → 双击下钻子模块'),button('打开 Library Manager',()=>show()));libraryPane?.prepend(entry);
   let data=[],errors=[],loaded=false,busy=false,loading=false,request=null,disposed=false;
   let previewValue=null,previewRequest=null;

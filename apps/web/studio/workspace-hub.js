@@ -99,17 +99,17 @@ export function mountWorkspaceHub({
     const anyConnected = Boolean(s.ai || s.simulation || s.library);
     pill.dataset.state = mode === 'live' ? 'live' : anyConnected ? 'connected' : s.connecting ? 'connecting' : 'disconnected';
     if (mode === 'live') {
-      pillText.textContent = s.ai ? '本机工作台 · AI 就绪' : '本机工作台 · 仿真就绪';
+      pillText.textContent = s.ai ? '本机 · AI' : '本机就绪';
       pill.title = '查看本机工作台、AI / MCP 与远端仿真连接状态';
     } else if (s.connecting) {
-      pillText.textContent = '正在连接本机…';
+      pillText.textContent = '连接中…';
       pill.title = '正在与本机连接器配对';
     } else if (anyConnected) {
       const active = [s.simulation && 'SpiceOwl 仿真', s.ai && 'AI', s.library && 'Git'].filter(Boolean);
-      pillText.textContent = '已连接 · ' + (active.join(' / ') || '本机');
-      pill.title = '已连接本机连接器（统一承载 SpiceOwl 仿真、Codex AI 与 Git）；点击查看状态或断开';
+      pillText.textContent = '已连接';
+      pill.title = '已连接本机连接器（' + (active.join(' / ') || '本机') + '）；点击查看状态或断开';
     } else {
-      pillText.textContent = '连接本机 (SpiceOwl / AI)';
+      pillText.textContent = '连接本机';
       pill.title = '一次连接本机即可同时启用最新版 SpiceOwl SSH 仿真工作台、AI 助手与本地 Git 分支';
     }
   }

@@ -62,7 +62,7 @@ export function mountWelcomeGuide({
   let openingProjectId='',copiedTimer=null,lastConnected=false;
 
   // Top-bar trigger so any user can reopen the guided setup anytime.
-  const trigger=el('button','cg-welcome-trigger','新手引导');
+  const trigger=el('button','cg-welcome-trigger','引导');
   trigger.type='button';
   trigger.id='studio-welcome-button';
   trigger.title='打开分步配置引导（连接 Agent / SSH 与选择项目）';

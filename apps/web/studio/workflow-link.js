@@ -6,8 +6,8 @@ export function mountWorkflowLink(host) {
   link.target = '_blank';
   link.rel = 'noopener';
   link.className = 'studio-workflow-link';
-  link.textContent = '流程指南 ↗';
-  link.title = '真实电路全流程、操作步骤与能力边界';
+  link.textContent = '指南 ↗';
+  link.title = '流程指南：真实电路全流程、操作步骤与能力边界';
   document.getElementById('studio-toolbar')?.append(link);
   const unregister = host.registerCommand({
     id: 'help.workflow', menu: 'help', label: '全流程实战与能力边界…',
