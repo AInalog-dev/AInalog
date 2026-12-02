@@ -36,6 +36,13 @@ export function mountSpiceOwlAiPanel(container, {
 } = {}) {
   const doc = container.ownerDocument;
   const win = doc.defaultView || globalThis.window;
+  if (doc?.head && !doc.head.querySelector?.('link[data-chipdock-style="remote-ai"]')) {
+    const css = doc.createElement('link');
+    css.rel = 'stylesheet';
+    css.href = new URL('./style.css', import.meta.url).href;
+    css.dataset.chipdockStyle = 'remote-ai';
+    doc.head.append(css);
+  }
   const persistStore = storage || (() => { try { return win?.localStorage || null; } catch { return null; } })();
 
   const el = (tag, cls, text) => {
@@ -205,6 +212,8 @@ export function mountSpiceOwlAiPanel(container, {
   let patchSyncQueued = false;
   let stream = null;
   let reconnectTimer = null;
+  let reconnectDelayMs = 2500;
+  let modelsLoading = false;
 
   /** @type {Array<{id: string, title: string, createdAt: number, updatedAt: number, items: Array<object>}>} */
   let threads = [];
@@ -1139,6 +1148,7 @@ export function mountSpiceOwlAiPanel(container, {
     try {
       stream = new win.EventSource(c.sseUrl(`/api/codex/events?after=${cursor}`));
       stream.addEventListener('bridge', (ev) => {
+        reconnectDelayMs = 2500;
         try {
           handleEvent(JSON.parse(ev.data));
         } catch {}
@@ -1146,9 +1156,11 @@ export function mountSpiceOwlAiPanel(container, {
       stream.onerror = () => {
         closeStream();
         if (!destroyed && client()) {
+          const delay = reconnectDelayMs;
+          reconnectDelayMs = Math.min(10000, Math.round(reconnectDelayMs * 1.6));
           reconnectTimer = setTimeout(() => {
             if (!destroyed && client()) openStream();
-          }, 2500);
+          }, delay);
         }
       };
     } catch {}
@@ -1156,8 +1168,8 @@ export function mountSpiceOwlAiPanel(container, {
 
   async function loadModelsAndAuth({ force = false } = {}) {
     const c = client();
-    if (!c || destroyed || (!force && modelsLoaded)) return;
-    modelsLoaded = true;
+    if (!c || destroyed || modelsLoading || (!force && modelsLoaded)) return;
+    modelsLoading = true;
     try {
       const [mRes, aRes] = await Promise.all([
         c.request('/api/codex/models', { timeout: 10000 }).catch(() => null),
@@ -1167,12 +1179,15 @@ export function mountSpiceOwlAiPanel(container, {
       if (mRes && Array.isArray(mRes.models)) {
         models = mRes.models;
         defaultModel = mRes.default_model || '';
+        modelsLoaded = true;
       }
       if (aRes && aRes.account) {
         authAccount = aRes.account;
       }
       renderAll();
-    } catch {}
+    } catch {} finally {
+      modelsLoading = false;
+    }
   }
 
   async function refreshStatus() {
@@ -1586,7 +1601,12 @@ export function mountSpiceOwlAiPanel(container, {
 
   return {
     queueDraft(request) {
-      const prompt = typeof request?.prompt === 'string' ? request.prompt.trim() : '';
+      const raw = typeof request === 'string'
+        ? request
+        : (typeof request?.prompt === 'string' && request.prompt.trim()
+          ? request.prompt
+          : (typeof request?.text === 'string' ? request.text : ''));
+      const prompt = raw.trim();
       if (prompt) {
         if (connectMode !== 'acp') setConnectMode('acp');
         input.value = input.value.trim() ? `${input.value.trim()}\n\n${prompt}` : prompt;

@@ -1,34 +1,42 @@
 import { mountSpiceOwlAiPanel } from './spiceowl-ai.js';
 import { SPICEOWL_GUIDE_URL, SPICEOWL_ZIP_URL } from './spiceowl-connector.js';
-import { observePanelDensity } from '../../../modules/workspace/panel-density.js';
+
+function ensureRemoteStyle(doc) {
+  if (!doc?.head) return;
+  if (doc.head.querySelector?.('link[data-chipdock-style="remote-ai"]')) return;
+  const link = doc.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = new URL('./style.css', import.meta.url).href;
+  link.dataset.chipdockStyle = 'remote-ai';
+  doc.head.append(link);
+}
 
 /**
  * Direct AI panel slot controller backed solely by the local SpiceOwl Connector.
- * Shows a clean connect CTA while offline and mounts SpiceOwl AI (Codex / ACP / MCP)
- * immediately once connected, preserving any pending assistance drafts across pairing.
+ * Shows a clean connect card while offline and mounts SpiceOwl AI (Codex / ACP / MCP)
+ * once connected, preserving pending drafts across pairing and keeping a stable layout.
  */
 export function mountAiSlot(host) {
   const slot = host.slots.ai;
   const root = slot.element;
   const doc = root.ownerDocument;
+  ensureRemoteStyle(doc);
   root.replaceChildren();
   root.classList.add('cg-ai-slot-root');
 
-  const density = observePanelDensity(root, { target: root, thresholds: 'ai' });
   const offlineBox = doc.createElement('section');
   offlineBox.className = 'cg-ai-offline';
   offlineBox.setAttribute('aria-label', '连接本机 AI 助手');
-  offlineBox.style.cssText = 'padding:18px 16px;display:flex;flex-direction:column;gap:12px;font-size:13px;line-height:1.5;color:#1f2937;';
 
   const title = doc.createElement('strong');
-  title.style.fontSize = '14px';
+  title.className = 'cg-ai-offline-title';
   title.textContent = '连接本机 SpiceOwl Connector 以启用 AI 助手';
   const desc = doc.createElement('p');
-  desc.style.cssText = 'margin:0;color:#4b5563;';
+  desc.className = 'cg-ai-offline-desc';
   desc.textContent = '复用同一个本机 SpiceOwl Connector（127.0.0.1:8765），即可在 ChipDock 内直接调用 Codex / Claude / Gemini / OpenCode 与 MCP 工具协同编辑原理图、运行仿真并回放波形。';
 
   const actions = doc.createElement('div');
-  actions.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;';
+  actions.className = 'cg-ai-offline-actions';
   const connectBtn = doc.createElement('button');
   connectBtn.type = 'button';
   connectBtn.className = 'cg-welcome-primary';
@@ -51,27 +59,33 @@ export function mountAiSlot(host) {
 
   actions.append(connectBtn, installLink, guideLink);
   const pendingNote = doc.createElement('p');
-  pendingNote.style.cssText = 'margin:0;font-size:12px;color:#0f766e;';
+  pendingNote.className = 'cg-ai-offline-pending';
   pendingNote.hidden = true;
   offlineBox.append(title, desc, actions, pendingNote);
 
   const aiHost = doc.createElement('div');
   aiHost.className = 'cg-so-ai-host';
-  aiHost.style.cssText = 'flex:1;min-height:0;display:flex;flex-direction:column;';
   aiHost.hidden = true;
   root.append(offlineBox, aiHost);
 
   let aiPanel = null;
+  let mountedBaseUrl = '';
   let destroyed = false;
   const pendingDrafts = [];
 
   function formatDraft(request) {
-    if (typeof request === 'string') return { text: request };
+    if (typeof request === 'string') {
+      const text = request.trim();
+      return text ? { prompt: text, text } : null;
+    }
     if (request && typeof request === 'object') {
-      if (typeof request.text === 'string' && request.text.trim()) return request;
-      const prompt = String(request.prompt || '').trim();
+      const rawPrompt = typeof request.prompt === 'string' && request.prompt.trim()
+        ? request.prompt.trim()
+        : (typeof request.text === 'string' ? request.text.trim() : '');
+      if (!rawPrompt) return null;
       const ctx = request.context ? `\n\n\`\`\`json\n${JSON.stringify(request.context, null, 2)}\n\`\`\`` : '';
-      return { text: prompt + ctx };
+      const full = rawPrompt + ctx;
+      return { ...request, prompt: full, text: full };
     }
     return null;
   }
@@ -90,11 +104,18 @@ export function mountAiSlot(host) {
     if (destroyed) return;
     const state = host.spiceowlConnector?.getState?.() || {};
     const connected = Boolean(state.connected);
+    const baseUrl = String(state.baseUrl || '');
     connectBtn.disabled = Boolean(state.connecting);
     connectBtn.textContent = state.connecting ? '正在授权连接…' : '一键授权连接本机';
 
     if (connected) {
+      if (aiPanel && mountedBaseUrl && baseUrl && mountedBaseUrl !== baseUrl) {
+        aiPanel.destroy();
+        aiPanel = null;
+        mountedBaseUrl = '';
+      }
       if (!aiPanel) {
+        mountedBaseUrl = baseUrl;
         aiPanel = mountSpiceOwlAiPanel(aiHost, {
           connector: host.spiceowlConnector,
           getActiveCircuit: () => host.getSpiceOwlCircuit?.() || null,
@@ -115,6 +136,7 @@ export function mountAiSlot(host) {
       if (aiPanel) {
         aiPanel.destroy();
         aiPanel = null;
+        mountedBaseUrl = '';
       }
       aiHost.hidden = true;
       offlineBox.hidden = false;
@@ -136,7 +158,7 @@ export function mountAiSlot(host) {
   return {
     queueDraft(request) {
       const draft = formatDraft(request);
-      if (!draft?.text) return { status: 'ignored' };
+      if (!draft?.prompt) return { status: 'ignored' };
       if (aiPanel) {
         aiPanel.queueDraft(draft);
         return { status: 'prepared', message: '已加入 AI 对话草稿，请检查后发送。' };
@@ -152,7 +174,8 @@ export function mountAiSlot(host) {
       offCmd?.();
       aiPanel?.destroy();
       aiPanel = null;
-      density.destroy();
+      mountedBaseUrl = '';
+      root.classList.remove('cg-ai-slot-root');
       root.replaceChildren();
     },
   };

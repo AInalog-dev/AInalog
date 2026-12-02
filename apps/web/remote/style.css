@@ -1,332 +1,57 @@
-/* ChipDock Ceramic Precision — unified Remote AI Panel (matches SpiceOwl / Simulation card grammar). */
-.cg-remote {
+/* ChipDock AI Slot & Direct SpiceOwl Connector AI Workstation panel */
+.cg-ai-slot-root {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
   height: 100%;
-  display: flex;
-  flex-direction: column;
   min-height: 0;
-  color: var(--cd-ink, #162831);
-  background: var(--cd-surface, #ffffff);
-  font: 12px/1.5 var(--cd-font-sans, -apple-system, BlinkMacSystemFont, 'PingFang SC', system-ui, sans-serif);
-}
-.cg-remote * { box-sizing: border-box; }
-.cg-remote [hidden] { display: none !important; }
-
-/* Unified compact welcome card (exact visual twin of Simulation hero card) */
-.cg-node-initial-settings {
-  margin: 10px 11px 0;
-  padding: 10px 11px;
-  border: 1px solid var(--cd-line, #d8e3dd);
-  border-radius: 8px;
-  background: linear-gradient(155deg, #f5fbf8 0%, #ffffff 72%);
-  display: grid;
-  gap: 7px;
-  flex: none;
-}
-.cg-node-initial-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.cg-node-initial-head strong {
-  font-size: 12.5px;
-  font-weight: 650;
-  color: var(--cd-ink, #162831);
-  letter-spacing: -0.01em;
-}
-.cg-node-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 1.5px 7px;
-  border-radius: 999px;
-  font-size: 10.5px;
-  font-weight: 600;
-  background: var(--cd-surface-inset, #eff5f2);
-  color: var(--cd-muted, #60767e);
-  white-space: nowrap;
-}
-.cg-node-initial-hint {
-  margin: 0;
-  font-size: 11.5px;
-  line-height: 1.5;
-  color: var(--cd-muted, #60767e);
-}
-.cg-remote .cg-node-initial-btn {
-  width: 100%;
-  padding: 7px 12px;
-  border: 1px solid var(--cd-accent, #178868);
-  border-radius: 6px;
-  background: var(--cd-accent, #178868);
-  color: #ffffff;
-  font: 600 12px/1.35 var(--cd-font-sans, system-ui, sans-serif);
-  cursor: pointer;
-  transition: background .12s ease, border-color .12s ease;
-}
-.cg-remote .cg-node-initial-btn:hover {
-  background: var(--cd-accent-hover, #126f54);
-  border-color: var(--cd-accent-hover, #126f54);
-}
-.cg-remote .cg-node-initial-btn[aria-expanded="true"] {
-  background: var(--cd-surface-subtle, #f5f9f7);
-  border-color: var(--cd-line, #d8e3dd);
-  color: var(--cd-ink-2, #3c545d);
-}
-
-.cg-node-settings-home {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: auto;
-  padding: 8px 11px 12px;
-}
-.cg-node-settings-home:not([hidden]) + .cg-node-chat:empty { display: none; }
-
-.cg-node-connection-settings {
-  grid-column: 1 / -1;
-  min-width: 0;
-  width: 100%;
-  font: 12px/1.5 var(--cd-font-sans, system-ui, sans-serif);
-}
-.cg-node-connection-settings > summary {
-  cursor: pointer;
-  color: var(--cd-ink-2, #3c545d);
-  font-size: 11.5px;
-  font-weight: 600;
-  padding: 4px 0;
-}
-.cg-node-settings-home > .cg-node-connection-settings > summary { display: none; }
-
-.cg-node-welcome {
-  padding: 10px 11px;
-  border: 1px solid var(--cd-line, #d8e3dd);
-  border-radius: 8px;
-  background: var(--cd-surface, #ffffff);
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-}
-.cg-node-welcome > strong {
-  font-size: 13px;
-  font-weight: 650;
-  color: var(--cd-ink, #162831);
-}
-.cg-node-welcome p {
-  margin: 0;
-  font-size: 11.5px;
-  line-height: 1.55;
-  color: var(--cd-muted, #60767e);
-}
-.cg-node-welcome small {
-  display: block;
-  font-size: 10.5px;
-  line-height: 1.5;
-  color: var(--cd-subtle, #83979f);
-}
-.cg-remote button:not(.cg-node-initial-btn):not(.cg-so-ai-btn):not(.cg-so-ai-icon-btn):not(.cg-so-ai-collapse-btn):not(.cg-so-ai-proto-btn):not(.cg-so-ai-seg-btn):not(.cg-so-ai-thread-btn):not(.cg-so-ai-thread-del):not(.cg-so-ai-link-btn):not(.cg-so-ai-meta-chip):not(.cg-so-ai-send) {
-  border: 1px solid var(--cd-line, #d8e3dd);
-  border-radius: 6px;
-  padding: 5px 10px;
-  background: var(--cd-surface, #ffffff);
-  color: var(--cd-ink-2, #3c545d);
-  font: 500 11.5px/1.35 var(--cd-font-sans, system-ui, sans-serif);
-  cursor: pointer;
-  transition: background .12s ease, border-color .12s ease, color .12s ease;
-}
-.cg-remote button:not(.cg-node-initial-btn):not(.cg-so-ai-btn):not(.cg-so-ai-icon-btn):not(.cg-so-ai-collapse-btn):not(.cg-so-ai-proto-btn):not(.cg-so-ai-seg-btn):not(.cg-so-ai-thread-btn):not(.cg-so-ai-thread-del):not(.cg-so-ai-link-btn):not(.cg-so-ai-meta-chip):not(.cg-so-ai-send):hover:not(:disabled) {
-  background: var(--cd-surface-hover, #e8f3ee);
-  border-color: var(--cd-accent-line, #afd8c7);
-  color: var(--cd-accent-ink, #115e48);
-}
-.cg-remote button:disabled { opacity: .5; cursor: default; }
-.cg-remote .cg-primary,
-.cg-node-connect > button[type=submit] {
-  background: var(--cd-accent, #178868);
-  border-color: var(--cd-accent, #178868);
-  color: #ffffff;
-  font-weight: 600;
-  padding: 7px 12px;
-}
-.cg-remote .cg-primary:hover:not(:disabled),
-.cg-node-connect > button[type=submit]:hover:not(:disabled) {
-  background: var(--cd-accent-hover, #126f54);
-  border-color: var(--cd-accent-hover, #126f54);
-  color: #ffffff;
-}
-.cg-remote a { color: var(--cd-accent-ink, #115e48); font-weight: 500; text-decoration: none; }
-.cg-remote a:hover { text-decoration: underline; }
-
-.cg-node-welcome details {
-  border-top: 1px solid var(--cd-line-soft, #e6efea);
-  padding-top: 8px;
-}
-.cg-node-welcome summary {
-  cursor: pointer;
-  color: var(--cd-ink-2, #3c545d);
-  font-size: 11.5px;
-  font-weight: 500;
-}
-.cg-node-welcome details p,
-.cg-node-welcome details a,
-.cg-node-welcome details small { margin-top: 7px; display: block; }
-.cg-node-install-cmd {
-  margin: 7px 0;
-  padding: 7px 9px;
-  border-radius: 6px;
-  background: #162831;
-  color: #ecf7f2;
-  font: 11px/1.45 var(--cd-font-mono, ui-monospace, monospace);
-  overflow-x: auto;
-  white-space: pre-wrap;
-  word-break: break-all;
-  user-select: all;
-}
-
-.cg-node-connect {
-  overflow: auto;
-  padding: 10px 0 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.cg-node-connect label {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 11px;
-  color: var(--cd-muted, #60767e);
-}
-.cg-node-connect input:not([type=checkbox]) {
-  width: 100%;
-  border: 1px solid var(--cd-line, #d8e3dd);
-  border-radius: 6px;
-  padding: 6px 8px;
-  background: var(--cd-surface, #ffffff);
-  color: var(--cd-ink, #162831);
-  font: 12px var(--cd-font-sans, system-ui, sans-serif);
-}
-.cg-node-connect .cg-consent {
-  display: flex;
-  flex-direction: row;
-  align-items: flex-start;
-  gap: 6px;
-  font-size: 11px;
-  line-height: 1.5;
-  color: var(--cd-ink-2, #3c545d);
-}
-.cg-node-connect .cg-consent input { flex: none; margin-top: 3px; }
-
-.cg-node-connected {
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--cd-line-soft, #e6efea);
-  flex: none;
-}
-.cg-node-connection-settings .cg-node-connected { padding: 8px 0; border: 0; }
-.cg-node-connection-settings .cg-node-welcome { padding: 8px; }
-.cg-node-identity,
-.cg-node-project {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 6px;
-}
-.cg-node-identity strong {
-  flex: 1;
-  min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
-}
-.cg-node-project select {
-  min-width: 0;
-  flex: 1;
-  border: 1px solid var(--cd-line, #d8e3dd);
-  border-radius: 6px;
-  padding: 5px 7px;
   background: var(--cd-surface, #ffffff);
   color: var(--cd-ink, #162831);
+  font: 12px/1.45 var(--cd-font-sans, -apple-system, BlinkMacSystemFont, 'PingFang SC', system-ui, sans-serif);
 }
-.cg-remote .cg-node-project button { white-space: nowrap; }
-.cg-node-account {
+.cg-ai-slot-root [hidden],
+.cg-ai-offline[hidden],
+.cg-so-ai-host[hidden],
+.cg-so-ai [hidden] {
+  display: none !important;
+}
+
+.cg-ai-offline {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px 18px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--cd-ink, #162831);
+  background: var(--cd-surface, #ffffff);
+  overflow: auto;
+}
+.cg-ai-offline-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--cd-ink, #162831);
+}
+.cg-ai-offline-desc {
+  margin: 0;
+  color: var(--cd-muted, #4b5563);
+}
+.cg-ai-offline-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 8px;
   align-items: center;
-  font-size: 11px;
-  margin-bottom: 7px;
 }
-.cg-node-account span { flex: 1; min-width: 0; font-size: 10.5px; color: var(--cd-muted, #60767e); line-height: 1.5; }
-.cg-node-account button { font-size: 11px; padding: 3px 7px; }
-.cg-context-label { font-size: 10.5px; color: var(--cd-muted, #60767e); line-height: 1.5; margin: 0; overflow-wrap: anywhere; }
-
-.cg-node-status {
-  flex: none;
+.cg-ai-offline-pending {
   margin: 0;
-  padding: 5px 10px;
-  font-size: 11px;
-  line-height: 1.5;
-  color: var(--cd-accent-ink, #115e48);
-}
-.cg-node-status:empty { display: none; }
-.cg-node-status[data-error=true] { color: var(--cd-err-ink, #8f281c); background: var(--cd-err-soft, #fef2f0); border-radius: 6px; }
-.cg-node-connection-settings .cg-node-status { padding: 5px 0; }
-
-.cg-ai-project-bar {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border-bottom: 1px solid var(--cd-line-soft, #e6efea);
-  background: var(--cd-surface-subtle, #f5f9f7);
-  font-size: 11px;
-  color: var(--cd-muted, #60767e);
-}
-.cg-ai-project-label { flex: none; font-weight: 600; color: var(--cd-accent-ink, #115e48); white-space: nowrap; }
-.cg-ai-project-select {
-  flex: 1;
-  min-width: 0;
-  max-width: 100%;
-  border: 1px solid var(--cd-line, #d8e3dd);
+  padding: 8px 10px;
   border-radius: 6px;
-  padding: 3px 7px;
-  background: var(--cd-surface, #ffffff);
-  color: var(--cd-ink, #162831);
-  font: 11.5px/1.35 var(--cd-font-sans, system-ui, sans-serif);
+  background: var(--cd-accent-soft, #e7f6f0);
+  color: var(--cd-accent-ink, #115e48);
+  font-size: 12px;
 }
-.cg-ai-project-bar button { flex: none; padding: 3px 8px; font-size: 11px; border-radius: 6px; white-space: nowrap; }
-
-.cg-node-chat { flex: 1; min-height: 0; overflow: hidden; }
-.cg-node-chat > .ic-ai-sessions { height: 100%; }
-.cg-node-chat .ic-ai-session-panels { min-height: 0; }
-.cg-node-chat .ic-ai-settings { max-height: min(70vh, 520px); overflow: auto; }
-.cg-node-chat .ic-ai-settings .cg-node-connected button { height: auto; min-height: 28px; white-space: normal; }
-
-/* Expanded AI onboarding workspace (centered roomy card when floated or maximized) */
-.cg-remote[data-density="expanded"] .cg-node-initial-settings {
-  max-width: 720px;
-  width: calc(100% - 32px);
-  margin: 18px auto 0;
-  padding: 12px 16px;
-}
-.cg-remote[data-density="expanded"] .cg-node-settings-home {
-  max-width: 744px;
-  width: 100%;
-  margin: 0 auto;
-  padding: 12px 16px 20px;
-}
-.cg-remote[data-density="expanded"] .cg-node-welcome {
-  padding: 16px 18px;
-  gap: 12px;
-}
-.cg-remote[data-density="expanded"] .cg-node-welcome > strong {
-  font-size: 15px;
-}
-
-/* Direct SpiceOwl Connector AI Workstation panel */
-.cg-node-settings-home[hidden],
-.cg-node-initial-settings[hidden],
-.cg-so-ai-host[hidden],
-.cg-so-ai [hidden] { display: none !important; }
 
 .cg-so-ai-host {
   display: flex;
