@@ -3,11 +3,16 @@
 export const SVG_NS = 'http://www.w3.org/2000/svg';
 
 export const SPICEOWL_PAGES = [
-  { id: 'quickstart', label: '首页与 SSH', short: '连接' },
-  { id: 'hosts', label: '服务器池', short: '服务器' },
-  { id: 'direct', label: 'Agent 仿真', short: '仿真' },
-  { id: 'overview', label: '总览与报告', short: '总览' },
+  { id: 'hosts', label: '连接与服务器', short: '服务器' },
+  { id: 'overview', label: '仿真总览', short: '总览' },
 ];
+
+export function normalizeSpiceOwlPage(page) {
+  if (page === 'overview') return 'overview';
+  if (page === 'hosts' || page === 'quickstart') return 'hosts';
+  if (page === 'direct') return 'overview';
+  return 'hosts';
+}
 
 export const RUN_STATUS_LABELS = {
   prepared: '已就绪',
@@ -53,18 +58,12 @@ export function makeNavIcon(doc, pageId) {
     for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
     svg.append(n);
   };
-  if (pageId === 'quickstart') {
-    add('path', { d: 'M7.5 3v4.5M12.5 3v4.5M5.5 7.5h9v2.3a4.5 4.5 0 0 1-9 0V7.5ZM10 14.3V17' });
-  } else if (pageId === 'hosts') {
+  if (pageId === 'hosts') {
     add('rect', { x: 3, y: 3.5, width: 14, height: 5, rx: 1.4 });
     add('rect', { x: 3, y: 11.5, width: 14, height: 5, rx: 1.4 });
     add('circle', { cx: 6.2, cy: 6, r: 0.9, fill: 'currentColor', stroke: 'none' });
     add('circle', { cx: 6.2, cy: 14, r: 0.9, fill: 'currentColor', stroke: 'none' });
     add('path', { d: 'M9.5 6h4.5M9.5 14h4.5' });
-  } else if (pageId === 'direct') {
-    add('rect', { x: 5.5, y: 5.5, width: 9, height: 9, rx: 1.6 });
-    add('rect', { x: 8.2, y: 8.2, width: 3.6, height: 3.6, rx: 0.6 });
-    add('path', { d: 'M8 2.6v2.9M12 2.6v2.9M8 14.5v2.9M12 14.5v2.9M2.6 8h2.9M2.6 12h2.9M14.5 8h2.9M14.5 12h2.9' });
   } else {
     add('rect', { x: 2.8, y: 3.5, width: 14.4, height: 13, rx: 2 });
     add('path', { d: 'M5.2 11h2.1l1.6-4.2 2.2 6.2 1.6-3h2.1' });
@@ -83,7 +82,7 @@ export function shortTime(iso) {
   }
 }
 
-export function buildSpiceOwlEmbedUrl(baseUrl, { page = 'quickstart', parentOrigin = '', tab = '', runId = '' } = {}) {
+export function buildSpiceOwlEmbedUrl(baseUrl, { page = 'hosts', parentOrigin = '', tab = '', runId = '' } = {}) {
   if (!baseUrl) return '';
   let parsed;
   try {
@@ -98,7 +97,7 @@ export function buildSpiceOwlEmbedUrl(baseUrl, { page = 'quickstart', parentOrig
   else parsed.searchParams.delete('tab');
   if (runId) parsed.searchParams.set('run_id', runId);
   else parsed.searchParams.delete('run_id');
-  const cleanPage = SPICEOWL_PAGES.some(p => p.id === page) ? page : 'quickstart';
+  const cleanPage = page === 'direct' ? 'direct' : normalizeSpiceOwlPage(page);
   parsed.hash = '#' + cleanPage;
   return parsed.href;
 }

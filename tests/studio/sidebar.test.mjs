@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   SIDEBAR_DEFAULT_WIDTH,
   SIDEBAR_MIN_WIDTH,
@@ -9,6 +12,8 @@ import {
   computeWideSidebarWidth,
   filterHierarchyTree,
 } from '../../apps/web/studio/sidebar-model.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 test('sidebar width clamping stays draggable and protects schematic canvas room', () => {
   assert.equal(clampSidebarWidth(120, 1000), SIDEBAR_MIN_WIDTH);
@@ -153,4 +158,14 @@ test('buildProjectExplorerSummary formats library, imported, and RC reference pr
   });
   assert.equal(otaSummary.kind, 'reference');
   assert.match(otaSummary.title, /5T-OTA/);
+});
+
+test('sidebar stays focused on Local/Remote Library Manager and hierarchy without design variables or RNL tabs', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'apps/web/studio/sidebar.js'), 'utf8');
+  const css = fs.readFileSync(path.join(ROOT, 'apps/web/studio/style.css'), 'utf8');
+  assert.doesNotMatch(src, /设计变量|cd-vars|renderDesignVariablesSection/, 'design variables section must stay removed');
+  assert.doesNotMatch(src, /SECONDARY_TABS|cg-side-more|cg-pool-drawer/, 'unused RNL netlist/symbol/pool drawers must stay removed');
+  assert.match(src, /本地电路库/);
+  assert.match(src, /远端服务器库/);
+  assert.match(css, /\.sidebar\.cg-sidebar-clean\s+\.view-tabs\s*\{[^}]*display:\s*none\s*!important/);
 });

@@ -1,6 +1,5 @@
-// Host-level enhancement for the RNL schematic sidebar without modifying vendored RNL files.
-// Provides smooth dragging/width presets, decluttered single-row tabs, cleaner netlist header,
-// auto-folded empty diagnostics, and an integrated Project & Circuit Hierarchy explorer in Library.
+// Host-level schematic sidebar focused solely on Library Manager (Local & Remote)
+// and Circuit Hierarchy / Submodules — without modifying vendored RNL files.
 import {current,doc,path} from '../vendor/rnl-viewer/state.js';
 import {uncalledRoots} from '../vendor/rnl-viewer/roots.js';
 import {navigate} from '../vendor/rnl-viewer/navigation.js';
@@ -9,7 +8,6 @@ import {pathRow} from '../vendor/rnl-viewer/subcircuits.js';
 import {setPane,setProblems,setSidebarWidth,upright} from '../vendor/rnl-viewer/panels.js';
 import {load,save} from '../vendor/rnl-viewer/util.js';
 import {indexLibraryVerilogAFiles,indexSnapshotVerilogAFiles} from '../library/veriloga.js';
-import {parseDesignVariables} from '../../../modules/workspace/live-sync.js';
 import {
   SIDEBAR_DEFAULT_WIDTH,
   buildCircuitHierarchyTree,
@@ -19,30 +17,18 @@ import {
   filterHierarchyTree,
 } from './sidebar-model.js';
 
-const SECONDARY_TABS=[
-  {id:'hierarchy',label:'子电路索引与检索',shortcut:'3'},
-  {id:'usages',label:'网络 / 器件用例',shortcut:'5'},
-  {id:'unplaced',label:'未绘制元素',shortcut:'6'},
-  {id:'solve',label:'布局求解报告',shortcut:'7'},
-];
-
-const SECONDARY_LABELS={
-  hierarchy:'索引',
-  usages:'用例',
-  unplaced:'未绘制',
-  solve:'求解',
-};
-
 export function mountSchematicSidebar({
   getProjectState=()=>({}),
   onOpenLibraryManager=null,
+  onOpenLocalLibrary=null,
+  onOpenRemoteLibrary=null,
+  isRemoteLibraryConnected=()=>false,
   onOpenImport=null,
   onOpenCell=null,
   onOpenQuickProject=null,
   onOpenVerilogA=null,
   onOpenSchematic=null,
   resolveVerilogA=null,
-  onEditDesignVariable=null,
 }={}){
   const app=document.getElementById('app');
   const sidebar=document.getElementById('sidebar');
@@ -53,7 +39,7 @@ export function mountSchematicSidebar({
   const hideBtn=document.getElementById('hide-sidebar');
   if(!app||!sidebar||!vsplit||!paneFiles||!sideHead||!viewTabs)return {refresh(){},destroy(){}};
 
-  let disposed=false,query='',lastDocRef=null,lastDocPath=null,lastDiagnosticsKey='',lastWidthPreset='normal',savedNormalWidth=SIDEBAR_DEFAULT_WIDTH;
+  let disposed=false,query='',lastDocRef=null,lastDocPath=null,lastDiagnosticsKey='',savedNormalWidth=SIDEBAR_DEFAULT_WIDTH;
   const expandedPaths=new Set(['0']);
 
   const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
@@ -94,11 +80,9 @@ export function mountSchematicSidebar({
     const wide=computeWideSidebarWidth(app.clientWidth);
     const wideThreshold=Math.max(360,Math.round((app.clientWidth||900)*0.36));
     if(now>=wideThreshold){
-      lastWidthPreset='normal';
       applyWidth(Math.min(savedNormalWidth,320),{persist:true});
     }else{
       savedNormalWidth=Math.max(240,Math.min(now,320));
-      lastWidthPreset='wide';
       applyWidth(wide,{persist:true});
     }
     window.dispatchEvent(new Event('resize'));
@@ -151,94 +135,18 @@ export function mountSchematicSidebar({
   const storedWidth=load('sidebar-width',null);
   applyWidth(storedWidth&&Number(storedWidth)>=200?Number(storedWidth):SIDEBAR_DEFAULT_WIDTH,{persist:false});
 
-  // --- 2. Decluttered single-row tabs with "更多 (···)" menu for specialist panes ---
-  for(const item of SECONDARY_TABS){
-    document.getElementById(`tab-${item.id}`)?.classList.add('cg-secondary-tab');
-  }
-  const moreWrap=el('div',undefined,'cg-side-more');
-  const moreBtn=el('button','···','cg-side-icon-btn cg-side-more-btn');
-  moreBtn.type='button';
-  moreBtn.setAttribute('aria-haspopup','menu');
-  moreBtn.setAttribute('aria-expanded','false');
-  moreBtn.title='更多视图（子电路索引、用例、未绘制元素）';
-  const moreMenu=el('div',undefined,'cg-side-more-menu');
-  moreMenu.setAttribute('role','menu');
-  moreMenu.hidden=true;
-  moreWrap.append(moreBtn,moreMenu);
+  // --- 2. Clean single-purpose header: Library Manager + width/hide controls (hide unused RNL tabs) ---
+  sidebar.classList.add('cg-sidebar-clean');
+  const sideTitle=el('span','Library Manager','cg-side-title');
+  sideHead.insertBefore(sideTitle,viewTabs);
 
   const headActions=el('div',undefined,'cg-side-head-actions');
-  headActions.append(moreWrap,widthToggle);
+  headActions.append(widthToggle);
   if(hideBtn)sideHead.insertBefore(headActions,hideBtn);
   else sideHead.append(headActions);
 
-  function closeMoreMenu(){
-    moreMenu.hidden=true;
-    moreBtn.setAttribute('aria-expanded','false');
-  }
-
-  function renderMoreMenu(){
-    moreMenu.replaceChildren();
-    let activeSecondary=null;
-    for(const item of SECONDARY_TABS){
-      const tab=document.getElementById(`tab-${item.id}`);
-      if(!tab||tab.hidden)continue;
-      const isSelected=tab.getAttribute('aria-selected')==='true';
-      if(isSelected)activeSecondary=item.id;
-      const btn=el('button',undefined,'cg-side-more-item'+(isSelected?' is-active':''));
-      btn.type='button';
-      btn.setAttribute('role','menuitem');
-      const countText=item.id==='unplaced'?(document.getElementById('unplaced-tab-count')?.textContent?.trim()||''):'';
-      btn.append(el('span',item.label+(countText?` (${countText})`:'')),el('kbd',item.shortcut));
-      btn.addEventListener('click',()=>{
-        closeMoreMenu();
-        setPane(item.id);
-        syncMoreButton();
-      });
-      moreMenu.append(btn);
-    }
-    moreBtn.classList.toggle('is-active',Boolean(activeSecondary));
-    moreBtn.textContent=activeSecondary?SECONDARY_LABELS[activeSecondary]+' ▾':'···';
-  }
-
-  function syncMoreButton(){
-    let activeSecondary=null;
-    for(const item of SECONDARY_TABS){
-      const tab=document.getElementById(`tab-${item.id}`);
-      if(tab&&!tab.hidden&&tab.getAttribute('aria-selected')==='true'){activeSecondary=item.id;break;}
-    }
-    moreBtn.classList.toggle('is-active',Boolean(activeSecondary));
-    moreBtn.textContent=activeSecondary?SECONDARY_LABELS[activeSecondary]+' ▾':'···';
-  }
-
-  moreBtn.addEventListener('click',event=>{
-    event.stopPropagation();
-    if(moreMenu.hidden){
-      renderMoreMenu();
-      moreMenu.hidden=false;
-      moreBtn.setAttribute('aria-expanded','true');
-    }else{
-      closeMoreMenu();
-    }
-  });
-
-  const onDocumentPointerDown=event=>{
-    if(!moreMenu.hidden&&!moreWrap.contains(event.target))closeMoreMenu();
-  };
-  document.addEventListener('pointerdown',onDocumentPointerDown);
-
-  const tabObserver=new MutationObserver(syncMoreButton);
-  for(const item of SECONDARY_TABS){
-    const tab=document.getElementById(`tab-${item.id}`);
-    if(tab)tabObserver.observe(tab,{attributes:true,attributeFilter:['aria-selected','hidden']});
-  }
-  syncMoreButton();
-
-  // --- 3. Cleaner Netlist bar (enable built-in Options collapse on desktop + auto-fold empty problems) ---
-  const netlistOptionsBtn=document.getElementById('netlist-options-button');
-  if(netlistOptionsBtn){
-    netlistOptionsBtn.textContent='筛选 ▾';
-    netlistOptionsBtn.title='展开或收起网表筛选选项（自动引入、仅 RNL、失效语句）';
-  }
+  // Keep the files/explorer pane active; source netlist remains available via the top "源码…" button.
+  setPane('files');
 
   function syncDiagnosticsFold(){
     if(!doc)return;
@@ -246,51 +154,65 @@ export function mountSchematicSidebar({
     const key=`${doc.path||''}:${issues.length}`;
     if(key===lastDiagnosticsKey)return;
     lastDiagnosticsKey=key;
-    // Collapse the empty "Problems: None" tray by default so netlist code gets full vertical space;
-    // automatically expand when real errors or warnings exist.
     setProblems(issues.length>0,false);
   }
 
-  // --- 4. Project & Circuit Hierarchy Explorer inside `#pane-files` ---
-  // Move RNL's raw file-pool controls into a neat collapsed footer drawer without breaking any IDs.
-  const existingPoolNodes=[...paneFiles.children].filter(node=>!node.classList.contains('cg-library-entry')&&!node.classList.contains('cg-project-explorer')&&!node.classList.contains('cg-pool-drawer'));
+  // --- 3. Library Manager (Local & Remote) + Circuit Hierarchy Explorer inside `#pane-files` ---
+  // Keep vendored RNL's raw file-pool controls mounted in a hidden container so internal IDs stay intact.
+  const existingPoolNodes=[...paneFiles.children].filter(node=>!node.classList.contains('cg-library-entry')&&!node.classList.contains('cg-project-explorer')&&!node.classList.contains('cg-pool-hidden'));
   const oldEntry=paneFiles.querySelector('.cg-library-entry');
   if(oldEntry)oldEntry.hidden=true;
 
   const explorer=el('section',undefined,'cg-project-explorer');
-  explorer.setAttribute('aria-label','当前项目与电路层级');
+  explorer.setAttribute('aria-label','电路库与层级');
 
-  const poolDrawer=el('details',undefined,'cg-pool-drawer');
-  const poolSummary=el('summary','高级：RNL 本地文件池与内置符号库');
-  const poolBody=el('div',undefined,'cg-pool-drawer-body');
-  for(const node of existingPoolNodes)poolBody.append(node);
-  poolDrawer.append(poolSummary,poolBody);
+  const hiddenPool=el('div',undefined,'cg-pool-hidden');
+  hiddenPool.hidden=true;
+  for(const node of existingPoolNodes)hiddenPool.append(node);
 
   paneFiles.prepend(explorer);
-  paneFiles.append(poolDrawer);
+  paneFiles.append(hiddenPool);
 
-  // Build persistent header + search + scrollable tree body inside explorer
+  // Build persistent header + search + scrollable hierarchy body inside explorer
   const header=el('div',undefined,'cg-exp-header');
   const titleRow=el('div',undefined,'cg-exp-title-row');
   const titleText=el('strong','','cg-exp-title');
   const badgeText=el('span','','cg-exp-badge');
   titleRow.append(titleText,badgeText);
   const subtitleText=el('div','','cg-exp-subtitle');
-  const actionRow=el('div',undefined,'cg-exp-actions');
-  const managerBtn=el('button','Library Manager','cg-exp-btn cg-exp-btn-primary');
-  managerBtn.type='button';
-  managerBtn.title='打开 Library Manager 浏览或切换项目、单元与视图';
-  managerBtn.addEventListener('click',()=>onOpenLibraryManager?.());
-  actionRow.append(managerBtn);
-  let importBtn=null;
-  if(typeof onOpenImport==='function'){
-    importBtn=el('button','导入网表','cg-exp-btn');
-    importBtn.type='button';
-    importBtn.title='从本地或 SSH 服务器导入电路网表';
-    importBtn.addEventListener('click',()=>onOpenImport());
-    actionRow.append(importBtn);
+
+  const libRow=el('div',undefined,'cg-exp-actions');
+  const localLibBtn=el('button','本地电路库','cg-exp-btn cg-exp-btn-primary');
+  localLibBtn.type='button';
+  localLibBtn.dataset.action='open-local-library';
+  localLibBtn.title='打开 Library Manager 浏览本地电路库与公开参考项目';
+  localLibBtn.addEventListener('click',()=>{
+    if(typeof onOpenLocalLibrary==='function')onOpenLocalLibrary();
+    else onOpenLibraryManager?.();
+  });
+  libRow.append(localLibBtn);
+
+  let remoteLibBtn=null,remoteDot=null;
+  if(typeof onOpenRemoteLibrary==='function'){
+    remoteLibBtn=el('button',undefined,'cg-exp-btn cg-exp-btn-remote');
+    remoteLibBtn.type='button';
+    remoteLibBtn.dataset.action='open-remote-library';
+    remoteLibBtn.title='浏览已连接远端 EDA 服务器上的电路库、cds.lib 与 Virtuoso schematic';
+    remoteDot=el('span',undefined,'cg-exp-remote-dot');
+    remoteLibBtn.append(remoteDot,document.createTextNode('远端服务器库'));
+    remoteLibBtn.addEventListener('click',()=>onOpenRemoteLibrary());
+    libRow.append(remoteLibBtn);
   }
-  header.append(titleRow,subtitleText,actionRow);
+
+  header.append(titleRow,subtitleText,libRow);
+  if(typeof onOpenImport==='function'){
+    const importBtn=el('button','+ 导入本地网表','cg-exp-btn cg-exp-btn-subtle');
+    importBtn.type='button';
+    importBtn.dataset.action='open-local-import';
+    importBtn.title='从本机导入 Spectre / SPICE / RNL 网表或项目文件夹';
+    importBtn.addEventListener('click',()=>onOpenImport());
+    header.append(importBtn);
+  }
 
   const searchWrap=el('div',undefined,'cg-exp-search');
   const searchInput=document.createElement('input');
@@ -570,54 +492,17 @@ export function mountSchematicSidebar({
     return frag;
   }
 
-  function renderDesignVariablesSection(){
-    const src=currentSource?.();
-    const text=typeof src==='string'?src:(typeof src?.text==='string'?src.text:'');
-    const vars=parseDesignVariables(text);
-    if(!vars.length)return null;
-    const section=el('section',undefined,'cd-vars-sec');
-    const head=el('div',undefined,'cg-exp-sec-head');
-    head.append(el('span','设计变量','cg-exp-sec-title'),el('span',String(vars.length),'cg-exp-sec-count'));
-    section.append(head);
-
-    const table=el('div',undefined,'cd-vars-grid');
-    const thRow=el('div',undefined,'cd-vars-head');
-    thRow.append(el('span','名称'),el('span','值'),el('span','物理量'));
-    table.append(thRow);
-
-    for(const item of vars.slice(0,24)){
-      const row=el('div',undefined,'cd-vars-row');
-      const nameCell=el('span',item.name,'cd-vars-name');
-      nameCell.title=item.name;
-      const valInput=document.createElement('input');
-      valInput.type='text';
-      valInput.className='cd-vars-input';
-      valInput.value=item.value;
-      valInput.setAttribute('aria-label',`设计变量 ${item.name}`);
-      valInput.readOnly=typeof onEditDesignVariable!=='function';
-      if(typeof onEditDesignVariable==='function'){
-        const commit=()=>{
-          const next=valInput.value.trim();
-          if(!next||next===item.value)return;
-          void Promise.resolve(onEditDesignVariable(item,next)).catch(()=>{valInput.value=item.value;});
-        };
-        valInput.addEventListener('keydown',e=>{
-          if(e.key==='Enter'){e.preventDefault();valInput.blur();}
-          else if(e.key==='Escape'){valInput.value=item.value;valInput.blur();}
-        });
-        valInput.addEventListener('blur',commit);
-      }
-      const fmtCell=el('span',item.formatted,'cd-vars-fmt');
-      row.append(nameCell,valInput,fmtCell);
-      table.append(row);
-    }
-    section.append(table);
-    return section;
-  }
-
   function renderExplorer(){
     if(disposed)return;
     const state=getProjectState()||{};
+    if(remoteLibBtn&&remoteDot){
+      const online=Boolean(isRemoteLibraryConnected?.());
+      remoteDot.classList.toggle('is-online',online);
+      remoteLibBtn.classList.toggle('is-online',online);
+      remoteLibBtn.title=online
+        ? '已连接本机连接器 · 点击浏览远端服务器电路库'
+        : '未连接本机连接器 · 点击连接并浏览远端服务器电路库';
+    }
     if(doc!==lastDocRef){
       const sameDocumentPath=Boolean(doc?.path&&doc.path===lastDocPath);
       lastDocRef=doc;
@@ -648,8 +533,6 @@ export function mountSchematicSidebar({
 
     scrollBody.replaceChildren();
     const isFiltering=Boolean(query.trim());
-    const varsNode=renderDesignVariablesSection();
-    if(varsNode)scrollBody.append(varsNode);
     scrollBody.append(renderTreeSection(treeModel,activePath,isFiltering));
     if(summary.kind==='library'||vaModels.length){
       scrollBody.append(renderLibraryProjectSections(summary,vaModels,isFiltering));
@@ -686,19 +569,19 @@ export function mountSchematicSidebar({
       disposed=true;
       if(refreshFrame)cancelAnimationFrame(refreshFrame);
       appResizeObserver.disconnect();
-      tabObserver.disconnect();
       pathObserver?.disconnect();
       hierarchyPane?.removeEventListener('click',onHierarchyClick);
       window.removeEventListener('viewer-navigate',onViewerEvent);
       window.removeEventListener('library-shown',onViewerEvent);
-      document.removeEventListener('pointerdown',onDocumentPointerDown);
       vsplit.removeEventListener('dblclick',onSplitterDoubleClick);
       vsplit.removeEventListener('pointerup',onSplitterPointerUp);
       vsplit.removeEventListener('pointercancel',onSplitterPointerUp);
+      sidebar.classList.remove('cg-sidebar-clean');
+      sideTitle.remove();
       headActions.remove();
       explorer.remove();
-      for(const node of [...poolBody.children])paneFiles.append(node);
-      poolDrawer.remove();
+      for(const node of [...hiddenPool.children])paneFiles.append(node);
+      hiddenPool.remove();
       if(oldEntry)oldEntry.hidden=false;
     },
   };

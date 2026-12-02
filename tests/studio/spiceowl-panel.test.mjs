@@ -218,15 +218,15 @@ test('mountSpiceOwlPanel expands real SpiceOwl iframe and routes verified postMe
   await new Promise(r => setTimeout(r, 0));
   assert.deepEqual(calls.watched, [true]);
 
-  // Sync circuit and expand to #direct
+  // Sync circuit and expand to #overview
   await panel.syncActiveCircuit({ openAfter: true });
   assert.equal(calls.synced.length, 1);
   assert.equal(panel.getState().overlayOpen, true);
-  assert.equal(panel.getState().activePage, 'direct');
+  assert.equal(panel.getState().activePage, 'overview');
 
   const iframe = doc.body.queryAll(n => n.tagName === 'IFRAME')[0];
   assert.ok(iframe);
-  assert.match(iframe.src, /^http:\/\/127\.0\.0\.1:49999\/\?.*embed=1.*#direct$/);
+  assert.match(iframe.src, /^http:\/\/127\.0\.0\.1:49999\/\?.*embed=1.*#overview$/);
 
   // Mark iframe loaded, navigate via postMessage instead of reloading
   iframe.dispatch('load');
@@ -284,14 +284,13 @@ test('mountSpiceOwlPanel expands real SpiceOwl iframe and routes verified postMe
   panel.destroy();
 });
 
-test('compact 4-tab SpiceOwl panel performs all core actions in place without opening the full overlay', async () => {
+test('compact 2-tab SpiceOwl panel merges connection+servers and omits simulation config form', async () => {
   const { win, container } = createFakeDom();
   const calls = {
     connected: [],
     disconnected: [],
     probed: [],
     scanned: [],
-    submitted: [],
     synced: [],
     runActions: [],
     inspected: [],
@@ -374,10 +373,6 @@ test('compact 4-tab SpiceOwl panel performs all core actions in place without op
       calls.scanned.push(hostIds || 'all');
       return { ok: true };
     },
-    submitRun: async payload => {
-      calls.submitted.push(payload);
-      return { run: { run_id: 'sim-new' } };
-    },
     runAction: async (runId, op) => {
       calls.runActions.push({ runId, op });
       return { ok: true };
@@ -408,7 +403,29 @@ test('compact 4-tab SpiceOwl panel performs all core actions in place without op
   await panel.refresh();
   const flush = () => new Promise(r => setTimeout(r, 0));
 
-  // Tab 1 (连接): quick-connect unconnected alias & disconnect connected alias in place
+  // Only 2 compact tabs: 服务器 (hosts) + 总览 (overview); no simulation config tab
+  const navTabs = container.queryAll(n => n.classList?.contains('cg-so-mini-tab'));
+  assert.deepEqual(navTabs.map(n => n.dataset.page), ['hosts', 'overview']);
+  assert.equal(panel.getState().activePage, 'hosts');
+  assert.equal(container.queryAll(n => n.dataset?.action === 'submit-sim').length, 0);
+
+  // Unified Tab 1 (服务器): scan pool, expand connected host -> probe & disconnect, quick-connect unconnected alias
+  container.queryAll(n => n.dataset?.action === 'scan-hosts')[0].click();
+  await flush();
+  assert.deepEqual(calls.scanned, ['all']);
+
+  container.queryAll(n => n.dataset?.action === 'host-expand')[0].click();
+  container.queryAll(n => n.dataset?.action === 'host-probe')[0].click();
+  await flush();
+  assert.deepEqual(calls.probed, ['thu-qing']);
+
+  const disconnectBtn = container.queryAll(n => n.dataset?.action === 'host-toggle' && n.dataset.alias === 'thu-qing')[0];
+  assert.ok(disconnectBtn);
+  disconnectBtn.click();
+  await flush();
+  assert.deepEqual(calls.disconnected, ['thu-qing']);
+  assert.equal(panel.getState().overlayOpen, false);
+
   const unconnectedChip = container.queryAll(n => n.dataset?.action === 'host-toggle' && n.dataset.alias === 'thu-ming')[0];
   assert.ok(unconnectedChip);
   unconnectedChip.click();
@@ -416,14 +433,7 @@ test('compact 4-tab SpiceOwl panel performs all core actions in place without op
   assert.deepEqual(calls.connected, ['thu-ming']);
   assert.equal(panel.getState().overlayOpen, false);
 
-  const connectedChip = container.queryAll(n => n.dataset?.action === 'host-toggle' && n.dataset.alias === 'thu-qing')[0];
-  assert.ok(connectedChip);
-  connectedChip.click();
-  await flush();
-  assert.deepEqual(calls.disconnected, ['thu-qing']);
-  assert.equal(panel.getState().overlayOpen, false);
-
-  // Tab 1: + 添加 SSH ↗ opens dedicated popup (never full overlay)
+  // + 添加 SSH ↗ opens dedicated popup (never full overlay)
   const addSshBtn = container.queryAll(n => n.dataset?.action === 'ssh-wizard')[0];
   addSshBtn.click();
   assert.equal(calls.external.length, 1);
@@ -432,38 +442,20 @@ test('compact 4-tab SpiceOwl panel performs all core actions in place without op
   assert.equal(calls.external[0].opts?.allowOpener, true);
   assert.equal(panel.getState().overlayOpen, false);
 
-  // Tab 1: Sync circuit button syncs in place without opening overlay
+  // Slim circuit sync strip syncs in place without opening overlay
   const syncBtn = container.queryAll(n => n.dataset?.action === 'sync-circuit')[0];
   syncBtn.click();
   await flush();
   assert.equal(calls.synced.length, 1);
   assert.equal(panel.getState().overlayOpen, false);
 
-  // Tab 2 (服务器): scan all, expand host, probe host, then jump straight to Tab 3 with host selected
-  panel.setPage('hosts');
-  container.queryAll(n => n.dataset?.action === 'scan-hosts')[0].click();
-  await flush();
-  assert.deepEqual(calls.scanned, ['all']);
-  container.queryAll(n => n.dataset?.action === 'host-expand')[0].click();
-  container.queryAll(n => n.dataset?.action === 'host-probe')[0].click();
-  await flush();
-  assert.deepEqual(calls.probed, ['thu-qing']);
-  container.queryAll(n => n.dataset?.action === 'host-use-sim')[0].click();
-  assert.equal(panel.getState().activePage, 'direct');
-  assert.equal(panel.getState().overlayOpen, false);
-
-  // Tab 3 (仿真): submit remote simulation directly in place -> transitions to Tab 4 (overview)
-  container.queryAll(n => n.dataset?.action === 'submit-sim')[0].click();
-  await flush();
-  assert.equal(calls.submitted.length, 1);
-  assert.match(calls.submitted[0].run_key, /^cd-five_t_ota-/);
-  assert.equal(calls.submitted[0].host_id, 'thu-qing');
-  assert.equal(calls.submitted[0].output_format, 'psfbin');
-  assert.equal(calls.submitted[0].cell_name, 'five_t_ota');
+  // Legacy aliases normalize cleanly: quickstart -> hosts, direct -> overview
+  panel.setPage('quickstart');
+  assert.equal(panel.getState().activePage, 'hosts');
+  panel.setPage('direct');
   assert.equal(panel.getState().activePage, 'overview');
-  assert.equal(panel.getState().overlayOpen, false);
 
-  // Tab 4 (总览): inspect run inline, open standalone AI report directly, open waveforms directly, cancel active run
+  // Tab 2 (总览): inspect run inline, open standalone AI report directly, open waveforms directly, cancel active run
   const readyToggle = container.queryAll(n => n.dataset?.action === 'run-toggle' && n.dataset.runId === 'sim-ready')[0];
   readyToggle.click();
   await flush();

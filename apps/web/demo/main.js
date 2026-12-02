@@ -290,6 +290,7 @@ export async function mountStudio({ui:providedUI}={}) {
     const connected=host.spiceowlConnector.getState().connected;
     $('studio-identity').textContent=connected?'本机已连接':'网页模式';
     spiceowlPanel.render();
+    schematicSidebar?.refresh();
     workspaceHub?.update();welcomeGuide?.update();
   });
   function showSpiceOwl(opts={}){
@@ -298,7 +299,7 @@ export async function mountStudio({ui:providedUI}={}) {
     ui.slots.simulation.setVisible(true);
     if(opts.expand)void spiceowlPanel.expand(opts);
   }
-  function showEnvironment(){showSpiceOwl({page:'direct'});}
+  function showEnvironment(){showSpiceOwl({page:'hosts'});}
   function showRuns(){showSpiceOwl({page:'overview'});}
   renderSimulationPage();
   let libraryManager=null,verilogaPanel=null,verilogaJump=null,schematicSidebar=null,schematicEditor=null,importedLayoutActions=null,aiLoader=null,versionLoader=null;
@@ -635,7 +636,7 @@ export async function mountStudio({ui:providedUI}={}) {
   register({id:'window.reset',menu:'window',label:'恢复默认布局',run:()=>ui.resetLayout()});
   register({id:'project.versions',menu:'project',label:'电路版本历史',run:async()=>{ui.slots.versions.setVisible(true);const versions=await versionLoader.ensure();await versions.activate();}});
   register({id:'project.source',menu:'project',label:'查看 / 下载当前网表',run:()=>showSource()});
-  register({id:'simulation.spiceowl',menu:'simulation',label:'展开完整 SpiceOwl 仿真窗口',run:()=>showSpiceOwl({expand:true,page:'quickstart'})});
+  register({id:'simulation.spiceowl',menu:'simulation',label:'展开完整 SpiceOwl 仿真窗口',run:()=>showSpiceOwl({expand:true,page:'hosts'})});
   register({id:'simulation.local',menu:'simulation',label:'如何连接本地仿真',run:()=>showGuide()});
   register({id:'simulation.environment',menu:'simulation',label:'连接服务器与匹配 PDK',run:showEnvironment});
   register({id:'simulation.runs',menu:'simulation',label:'运行记录与波形',run:showRuns});
@@ -780,6 +781,9 @@ export async function mountStudio({ui:providedUI}={}) {
   schematicSidebar=mountSchematicSidebar({
     getProjectState:()=>({activeLibrary,importedProject,isReference:referenceActive()}),
     onOpenLibraryManager:()=>libraryManager.show(),
+    onOpenLocalLibrary:()=>libraryManager.openLocal(),
+    onOpenRemoteLibrary:()=>libraryManager.openRemote(),
+    isRemoteLibraryConnected:()=>Boolean(host.spiceowlConnector.getState().connected),
     onOpenImport:()=>projectImporter?.openLocal(),
     onOpenCell:({library,cell})=>{
       if(library?.id&&cell?.id)void libraryManager.openProjectTop(library.id,cell.id);
@@ -787,30 +791,6 @@ export async function mountStudio({ui:providedUI}={}) {
     onOpenQuickProject:()=>{void host.openProjectCanvas({libraryId:'pipetisar-real'});},
     onOpenVerilogA:(model,opts)=>verilogaPanel.openModel(model,opts),
     onOpenSchematic:()=>{ui.slots.schematic?.setVisible(true);},
-    onEditDesignVariable:async(variable,nextValue)=>{
-      const currentText=referenceActive()?source:(importedProject?.text||activeLibrary?.bundle?.text||'');
-      if(!currentText)throw Error('当前电路不支持直接编辑设计变量');
-      const updated=applyDesignVariableEdit(currentText,variable,nextValue);
-      if(referenceActive()){
-        source=updated;
-        hash=await sha256(source);
-        await openSource(referenceSource(source),false,undefined,false,null,null,true);
-        context={...context,file:{...context.file,currentTextSha256:hash,dirty:true}};emit();
-        schematicSidebar?.refresh();
-        liveSync.pushStep({
-          actor:'human',
-          kind:'schematic_edit',
-          title:`修改设计变量 ${variable.name}: ${variable.value} → ${nextValue}`,
-          project_id:'five-t-ota',
-          file_path:PATH,
-          source_sha256:hash,
-          changes:[{target:variable.name,kind:'param',action:'modified',param:variable.name,before:variable.value,after:nextValue}],
-        });
-        ui.notify(`已更新 ${variable.name} = ${nextValue}（已保留全部原理图坐标；连接本机后可复跑仿真验证）。`);
-      }else{
-        ui.notify(`参数 ${variable.name} 已预检（连接本机电路库后可直接保存提交）。`);
-      }
-    },
     resolveVerilogA:masterName=>resolveVerilogAModel({
       masterName,
       importedProject,
@@ -829,7 +809,7 @@ export async function mountStudio({ui:providedUI}={}) {
       return libs.length?indexLibraryVerilogAFiles(libs,preferred).list:[];
     },
     getPdkSession:()=>null,
-    onOpenPdkSetup:()=>{showSpiceOwl({page:'direct'});},
+    onOpenPdkSetup:()=>{showSpiceOwl({page:'hosts'});},
     isProbeActive:()=>mode!=='none',
     bridge:null,
     onRequireConnector:feature=>workspaceHub?.requireConnector(feature),

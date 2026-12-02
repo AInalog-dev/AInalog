@@ -876,17 +876,7 @@ body.ic-dockview .wf-minimal .wf-run-actions { display: flex; justify-content: f
 }
 
 
-/* --- Scoped styles for Design Variables, Schematic Co-Design HUD, and Live Activity Strip (matched to 0622a0b theme) --- */
-.cd-vars-sec { padding: 6px 8px 8px; border-bottom: 1px solid var(--cd-line-soft, #e6efea); background: var(--cd-surface, #ffffff); }
-.cd-vars-grid { display: grid; gap: 3px; margin-top: 5px; }
-.cd-vars-head, .cd-vars-row { display: grid; grid-template-columns: minmax(52px, 0.9fr) minmax(56px, 1fr) minmax(48px, 0.8fr); align-items: center; gap: 4px; }
-.cd-vars-head { font: 600 10px/1.3 var(--cd-font-sans, system-ui, sans-serif); color: var(--cd-muted, #60767e); padding: 0 2px 3px; border-bottom: 1px solid var(--cd-line-soft, #e6efea); }
-.cd-vars-name { font: 600 11px/1.3 var(--cd-font-mono, ui-monospace, monospace); color: var(--cd-ink, #162831); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cd-vars-input { width: 100%; min-width: 0; height: 22px; padding: 1px 5px; border: 1px solid var(--cd-line, #d8e3dd); border-radius: 4px; background: var(--cd-surface, #ffffff); color: var(--cd-ink, #162831); font: 500 11px/1.2 var(--cd-font-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; box-sizing: border-box; }
-.cd-vars-input:focus { outline: none; border-color: var(--cd-accent, #178868); box-shadow: 0 0 0 2px rgba(23, 136, 104, 0.14); }
-.cd-vars-input[readonly] { background: var(--cd-surface-subtle, #f5f9f7); color: var(--cd-ink-2, #3c545d); }
-.cd-vars-fmt { font: 500 10.5px/1.2 var(--cd-font-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; color: var(--cd-accent-ink, #115e48); text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
+/* --- Scoped styles for Schematic Co-Design HUD and Live Activity Strip --- */
 .cd-schem-hud { position: absolute; inset: 8px 10px 8px 10px; z-index: 22; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
 .cd-schem-diff-ribbon[hidden], .cd-schem-op-ribbon[hidden] { display: none !important; }
 .cd-schem-diff-ribbon, .cd-schem-op-ribbon { pointer-events: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 3px 5px; padding: 3px 7px; border: 1px solid var(--cd-line, #d8e3dd); border-radius: 6px; background: rgba(255, 255, 255, 0.93); backdrop-filter: blur(4px); font: 10px/1.3 var(--cd-font-sans, system-ui, sans-serif); color: var(--cd-ink, #162831); max-width: calc(100% - 20px); }
