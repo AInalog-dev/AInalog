@@ -1,4 +1,4 @@
-import {buildInstallCommand,sanitizeInstallDir} from './workspace-hub.js';
+import {SPICEOWL_GUIDE_URL,SPICEOWL_ZIP_URL} from '../remote/spiceowl-connector.js';
 
 export const WELCOME_DISMISSED_KEY='circuitgit.welcome.dismissed.v1';
 
@@ -120,35 +120,16 @@ export function mountWelcomeGuide({
   }
 
   function buildInstallerBox(){
+    const installerName=isWindows?'Install SpiceOwl Connector.bat':'Install SpiceOwl Connector.command';
     const box=el('div','cg-welcome-installer');
-    box.append(el('p','cg-welcome-installer-note','首次在这台电脑使用需运行一次安装命令（Codex AI、远端 SSH 仿真与本地 Git 共用同一个本机连接器）：'));
+    box.append(el('p','cg-welcome-installer-note',`ChipDock 直接复用同一个 SpiceOwl Connector（127.0.0.1:8765 / spiceowl://start），无需安装第二套连接器。下载解压后双击 ${installerName} 一次即可：`));
     const row=el('div','cg-welcome-installer-row');
-    const input=el('input');
-    input.type='text';input.value=installDir;input.placeholder=isWindows?'%USERPROFILE%\\ChipDock':'~/ChipDock';
-    input.setAttribute('aria-label','连接器安装路径');
-    const autoLabel=el('label','cg-welcome-check');
-    const auto=el('input');auto.type='checkbox';auto.checked=installAutostart;
-    autoLabel.append(auto,doc.createTextNode('开机后台自启'));
-    row.append(input,autoLabel);
-    const cmd=el('pre','cg-welcome-cmd',buildInstallCommand({isWindows,dir:installDir,autostart:installAutostart}));
-    const sync=()=>{
-      installDir=input.value;installAutostart=auto.checked;
-      cmd.textContent=buildInstallCommand({isWindows,dir:installDir,autostart:installAutostart});
-    };
-    input.addEventListener('input',sync);
-    auto.addEventListener('change',sync);
-    const copy=el('button','cg-welcome-btn','一键复制安装命令');
-    copy.type='button';
-    copy.onclick=async()=>{
-      const text=buildInstallCommand({isWindows,dir:installDir,autostart:installAutostart});
-      let ok=false;
-      try{if(win.navigator?.clipboard?.writeText){await win.navigator.clipboard.writeText(text);ok=true;}}catch{}
-      if(!ok){try{const ta=el('textarea');ta.value=text;ta.style.position='fixed';ta.style.opacity='0';doc.body.append(ta);ta.select();ok=doc.execCommand('copy');ta.remove();}catch{}}
-      copy.textContent=ok?('✓ 已复制，去'+(isWindows?' PowerShell ':' 终端 ')+'粘贴回车'):'请手动复制上方命令';
-      clearTimeout(copiedTimer);
-      copiedTimer=setTimeout(()=>{if(!destroyed)copy.textContent='一键复制安装命令';},4000);
-    };
-    box.append(row,cmd,copy);
+    const dl=el('a','cg-welcome-primary','下载 SpiceOwl Connector (.zip) ↗');
+    dl.href=SPICEOWL_ZIP_URL;dl.target='_blank';dl.rel='noopener noreferrer';dl.style.textDecoration='none';
+    const guideLink=el('a','cg-welcome-btn','查看安装说明 ↗');
+    guideLink.href=SPICEOWL_GUIDE_URL;guideLink.target='_blank';guideLink.rel='noopener noreferrer';guideLink.style.textDecoration='none';
+    row.append(dl,guideLink);
+    box.append(row);
     return box;
   }
 

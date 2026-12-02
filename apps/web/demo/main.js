@@ -34,6 +34,7 @@ import {mountSchematicSidebar} from '../studio/sidebar.js';
 import {mountSchematicEditor} from '../studio/schematic-editor/controller.js';
 import {createLibraryBridge} from '../remote/library-bridge.js';
 import {loadSessionGrant} from '../remote/pair.js';
+import {createSpiceOwlConnectorManager,loadSpiceOwlSession} from '../remote/spiceowl-connector.js';
 import {createOnboardingBridge,snapshotOnboardingSource} from '../remote/onboarding-bridge.js';
 import {createOnboardingSync} from '../remote/onboarding-sync.js';
 import {createSpiceOwlAdapter} from '../remote/spiceowl-adapter.js';
@@ -116,6 +117,7 @@ export async function mountStudio({ui:providedUI}={}) {
   const workflowLink=mountWorkflowLink(host);
   window.addEventListener('pagehide',()=>workflowLink.destroy(),{once:true});
   host.libraryBridge=createLibraryBridge();
+  host.spiceowlConnector=createSpiceOwlConnectorManager({win:window});
   let pairedFromOnboarding=null,remoteAI=null,workspaceHub=null,welcomeGuide=null,projectImporter=null;
   host.onboarding=createOnboardingBridge({
     win:window,
@@ -143,7 +145,7 @@ export async function mountStudio({ui:providedUI}={}) {
     waveformMount=handle;return handle;
   };
   host.onboardingSync=createOnboardingSync({bridge:host.onboarding,getSource:host.getOnboardingSource,openWaveforms:host.openOnboardingWaveforms});
-  host.spiceowl=createSpiceOwlAdapter({onboarding:host.onboarding,win:window});
+  host.spiceowl=createSpiceOwlAdapter({spiceowlConnector:host.spiceowlConnector,onboarding:host.onboarding,win:window});
   const openExternalLoopback=url=>{
     try{
       const u=new URL(url);
@@ -537,7 +539,7 @@ export async function mountStudio({ui:providedUI}={}) {
     if(schematicEditor){schematicEditor.openSourceEditor();return;}
     const area=document.createElement('textarea');area.readOnly=true;area.value=activeLibrary?activeLibrary.bundle.text:importedProject?importedProject.text:source;dialog(activeLibrary?activeLibrary.cell.name+' · '+formatViewLabel(activeLibrary.view):importedProject?importedProject.label:'当前网表源码',area);
   }
-  function showGuide(){const e=document.createElement('div');e.className='demo-section';e.innerHTML=`<p><strong>ChipDock 网页工作台</strong>提供完整的原理图（RNL）、电路库、波形探针、远端 SSH 仿真（SpiceOwl）、AI 助手（Codex / ACP / MCP）与 Git 版本管理交互。</p><p><strong>免安装功能</strong>：直接浏览电路库、查看与编辑原理图、点选参考波形并体验游标测量。</p><p><strong>本机 SSH / AI / Git 连接</strong>：点击顶栏「连接本机 (SSH / AI)」即可通过 <code>circuitgit://</code> 协议一键唤起本机连接器；首次使用仅需下载项目并双击一次启动器（Windows: <code>Start ChipDock.bat</code>，macOS: <code>Start ChipDock.command</code>），之后所有日常操作均在本网页内完成。</p><p><a href="${REPO}/blob/main/docs/remote-node.md" target="_blank" rel="noopener">本机连接器与后台自启说明 ↗</a></p>`;dialog('ChipDock 使用说明',e);}
+  function showGuide(){const e=document.createElement('div');e.className='demo-section';e.innerHTML=`<p><strong>ChipDock 网页工作台</strong>提供完整的原理图（RNL）、电路库、波形探针、远端 SSH 仿真（SpiceOwl）与 AI 助手（Codex / Claude / Gemini / ACP / MCP）协作体验。</p><p><strong>免安装功能</strong>：直接浏览电路库、查看与编辑原理图、点选参考波形并体验游标测量。</p><p><strong>复用本机 SpiceOwl Connector</strong>：ChipDock 直接复用 <strong>SpiceOwl Connector</strong>（<code>127.0.0.1:8765</code> / <code>spiceowl://start</code>），无需额外下载第二套连接器。装过 SpiceOwl 连接器的电脑点顶栏「连接本机」即可直接授权秒连。</p><p><a href="https://spiceowl-dev.github.io/spiceowl/workflow.html" target="_blank" rel="noopener">SpiceOwl Connector 安装与使用说明 ↗</a></p>`;dialog('ChipDock 使用说明',e);}
   $('studio-source-button').disabled=false;
   $('studio-source-button').onclick=showSource;
   let libraryManager=null,verilogaPanel=null,verilogaJump=null,schematicSidebar=null,schematicEditor=null,importedLayoutActions=null;
@@ -993,20 +995,80 @@ export async function mountStudio({ui:providedUI}={}) {
     workspaceHub?.update();welcomeGuide?.update();
     return handle;
   },{onError:panelError});agentAssistance.setLoader(()=>aiLoader.ensure());
+  host.getSpiceOwlCircuit=buildSpiceOwlCircuit;
+  const activeNodeClient=()=>remoteAI?.getClient?.()||pairedFromOnboarding?.client||null;
   const readHubStatus=()=>{
+    const so=host.spiceowlConnector.getState();
     const ob=host.onboarding.getState(),aiState=remoteAI?.getConnectionState?.()||{};
     const lib=host.libraryBridge.getState();
-    return {ai:Boolean(aiState.connected),simulation:Boolean(ob.connected),library:Boolean(lib.connected),connecting:Boolean(ob.connecting||aiState.connecting),detail:ob.endpoint?'连接器地址：'+ob.endpoint:''};
+    const detail=so.connected
+      ? `已复用 SpiceOwl Connector：${so.baseUrl}${so.version?` (v${so.version})`:''}`
+      : (ob.endpoint?'连接器地址：'+ob.endpoint:'');
+    return {
+      ai:Boolean(so.connected||aiState.connected),
+      simulation:Boolean(so.connected||ob.connected),
+      library:Boolean(lib.connected),
+      connecting:Boolean(so.connecting||ob.connecting||aiState.connecting),
+      hasLegacyNode:Boolean(activeNodeClient()),
+      detail,
+    };
   };
-  const subscribeHub=fn=>{const off1=host.onboarding.subscribe(fn),off2=host.libraryBridge.subscribe(fn),off3=contextAdapter.subscribe(fn);return()=>{off1?.();off2?.();off3?.();};};
-  const connectDirect=()=>remoteAI
-    ? remoteAI.connectLocal()
-    : host.onboarding.connect().then(()=>{void aiLoader.ensure();}).catch(e=>{
+  const subscribeHub=fn=>{const off0=host.spiceowlConnector.subscribe(fn),off1=host.onboarding.subscribe(fn),off2=host.libraryBridge.subscribe(fn),off3=contextAdapter.subscribe(fn);return()=>{off0?.();off1?.();off2?.();off3?.();};};
+  const onSpiceOwlPaired=client=>{
+    $('studio-identity').textContent='本机已连接';
+    ui.notify(`已复用本机 SpiceOwl Connector（${client.baseUrl}），仿真、SSH 导入与 AI Agent 已就绪。`);
+    const activeCircuit=buildSpiceOwlCircuit();
+    if(activeCircuit?.entryPayload){
+      void host.spiceowl.syncCircuit(activeCircuit.entryPayload).catch(()=>{});
+    }
+    void aiLoader.ensure().catch(()=>{});
+    workspaceHub?.update();welcomeGuide?.update();
+  };
+  const connectDirect=async(opts={})=>{
+    if(opts?.preferredKind==='legacy'){
+      return remoteAI
+        ? remoteAI.connectLocal()
+        : host.onboarding.connect().then(()=>{void aiLoader.ensure();}).catch(e=>{
+            const msg=String(e?.message||e||'');
+            if(/未检测到本机连接助手/.test(msg))workspaceHub?.open({feature:'连接本机连接器'});
+            ui.notify(msg,{kind:'error'});
+          });
+    }
+    const soState=host.spiceowlConnector.getState();
+    if(soState.connected){
+      workspaceHub?.open();
+      return host.spiceowlConnector.getClient();
+    }
+    const knownBase=opts?.baseUrl||(soState.ready?soState.baseUrl:'');
+    if(knownBase){
+      try{
+        const client=await host.spiceowlConnector.connect({baseUrl:knownBase});
+        onSpiceOwlPaired(client);
+        return client;
+      }catch(e){
         const msg=String(e?.message||e||'');
-        if(/未检测到本机连接助手/.test(msg))workspaceHub?.open({feature:'连接本机 Agent 与远端 SSH 仿真'});
-        ui.notify(msg,{kind:'error'});
-      });
-  const activeNodeClient=()=>remoteAI?.getClient?.()||pairedFromOnboarding?.client||null;
+        if(/阻止|超时|取消/.test(msg))ui.notify(msg,{kind:'warning'});
+        else{ui.notify(msg,{kind:'error'});workspaceHub?.open({feature:'复用本机 SpiceOwl Connector'});}
+        return null;
+      }
+    }
+    const found=await host.spiceowlConnector.probe();
+    if(!found?.ready){
+      workspaceHub?.open({feature:'复用本机 SpiceOwl Connector（SSH 仿真 / Virtuoso 导入 / AI）'});
+      return null;
+    }
+    try{
+      const client=await host.spiceowlConnector.connect({baseUrl:found.baseUrl});
+      onSpiceOwlPaired(client);
+      return client;
+    }catch(e){
+      const msg=String(e?.message||e||'');
+      if(/阻止/.test(msg))workspaceHub?.open({feature:'点击「立即授权并连接」完成 SpiceOwl Connector 授权'});
+      ui.notify(msg,{kind:'warning'});
+      return null;
+    }
+  };
+  host.onConnectSpiceOwl=connectDirect;
   const agentConnections=mountAgentConnections({
     registerCommand:host.registerCommand,
     gateway:{
@@ -1024,8 +1086,13 @@ export async function mountStudio({ui:providedUI}={}) {
   });
   window.addEventListener('pagehide',()=>agentConnections.destroy(),{once:true});
   host.openAgentConnections=()=>{
+    if(host.spiceowlConnector.getState().connected&&!activeNodeClient()){
+      ui.slots.ai.setVisible(true);
+      void aiLoader.ensure();
+      return;
+    }
     if(!activeNodeClient()){
-      workspaceHub?.requireConnector('配置本机 AI Agent（Codex / Claude / Gemini / DeepSeek / Cursor / OpenCode / Kimi）与持久化 MCP');
+      workspaceHub?.requireConnector('配置本机 AI Agent（Codex / Claude / Gemini / OpenCode）与持久化 MCP');
       return;
     }
     agentConnections.show();
@@ -1033,10 +1100,11 @@ export async function mountStudio({ui:providedUI}={}) {
   workspaceHub=mountWorkspaceHub({
     toolbar:$('studio-toolbar'),
     mode:'demo',
+    spiceowlConnector:host.spiceowlConnector,
     getStatus:readHubStatus,
     subscribe:subscribeHub,
     onConnect:connectDirect,
-    onDisconnect:()=>{remoteAI?.disconnect?.();host.onboarding.disconnect();},
+    onDisconnect:()=>{host.spiceowlConnector.disconnect();remoteAI?.disconnect?.();host.onboarding.disconnect();$('studio-identity').textContent='网页模式';},
     onOpenConnections:host.openAgentConnections,
     onOpenAI:()=>{ui.slots.ai.setVisible(true);void aiLoader.ensure();},
     onOpenSimulation:()=>{showSpiceOwl();},
@@ -1099,7 +1167,7 @@ export async function mountStudio({ui:providedUI}={}) {
       }
     },
     onAskAgent:async({prompt,imported})=>{
-      if(!activeNodeClient()){
+      if(!host.spiceowlConnector.getState().connected&&!activeNodeClient()){
         workspaceHub?.requireConnector('调用本机 AI Agent 优化当前原理图 RNL 布局');
         return;
       }
@@ -1122,10 +1190,17 @@ export async function mountStudio({ui:providedUI}={}) {
       if(libraryManager?.openProjectTop)await libraryManager.openProjectTop(libraryId,cellId);
     },
   });
+  const unifiedSshOnboarding={
+    listSshAliases:()=>host.spiceowlConnector.getState().connected?host.spiceowlConnector.listSshAliases():host.onboarding.listSshAliases(),
+    openSshSetup:opts=>host.spiceowlConnector.getState().connected?host.spiceowlConnector.openSshSetup(opts):host.onboarding.openSshSetup(opts),
+    browseRemoteNetlists:args=>host.spiceowlConnector.getState().connected?host.spiceowlConnector.browseRemoteNetlists(args):host.onboarding.browseRemoteNetlists(args),
+    importRemoteNetlist:args=>host.spiceowlConnector.getState().connected?host.spiceowlConnector.importRemoteNetlist(args):host.onboarding.importRemoteNetlist(args),
+    exportRemoteSchematic:args=>host.spiceowlConnector.getState().connected?host.spiceowlConnector.exportRemoteSchematic(args):host.onboarding.exportRemoteSchematic(args),
+  };
   projectImporter=createProjectImporter({
     doc:document,
-    onboarding:host.onboarding,
-    getConnected:()=>Boolean(host.onboarding.getState().connected),
+    onboarding:unifiedSshOnboarding,
+    getConnected:()=>Boolean(host.spiceowlConnector.getState().connected||host.onboarding.getState().connected),
     subscribe:subscribeHub,
     onConnect:connectDirect,
     onOpenHub:()=>workspaceHub?.open({feature:'从 SSH 服务器浏览并导入网表'}),
@@ -1156,7 +1231,17 @@ export async function mountStudio({ui:providedUI}={}) {
   if(!doc||doc.failed||doc.diagnostics.some(d=>d.severity==='error'))throw Error('5T-OTA schematic failed to compile');
   fit();schematicSidebar?.refresh();schematicEditor?.resetBaselines();ui.setNativeState({loading:false,hidden:false});$('studio-native-note').textContent='5T-OTA 五管跨导运放 · 对称 RNL 原理图 · ngspice-47 实跑验证 (AC/TRAN/DC/Noise)';
   document.body.dataset.studioState='ready';
-  if(loadSessionGrant(window.sessionStorage)){void aiLoader.ensure().then(handle=>handle?.tryResumeSession?.()).catch(()=>{});}
+  if(loadSpiceOwlSession(window.sessionStorage)){
+    void host.spiceowlConnector.tryRestoreSession().then(restored=>{
+      if(restored){
+        $('studio-identity').textContent='本机已连接';
+        void aiLoader.ensure().catch(()=>{});
+        workspaceHub?.update();welcomeGuide?.update();
+      }
+    }).catch(()=>{});
+  }else if(loadSessionGrant(window.sessionStorage)){
+    void aiLoader.ensure().then(handle=>handle?.tryResumeSession?.()).catch(()=>{});
+  }
   ui.notify('5T-OTA 参考工程已就绪（ngspice-47 实跑 AC/TRAN/DC/CMRR/PSRR/Noise）；点击底栏可回放协同步骤。');
   // Auto-show two voltage references after the shared catalog has loaded.
   function showReferenceTraces(){

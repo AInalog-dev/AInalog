@@ -1,9 +1,15 @@
-import {probeLocalConnector,wakeLocalConnector} from '../remote/pair.js';
+import {probeLocalConnector} from '../remote/pair.js';
+import {
+  probeSpiceOwlConnector,
+  wakeSpiceOwlConnector,
+  SPICEOWL_ZIP_URL,
+  SPICEOWL_GUIDE_URL,
+} from '../remote/spiceowl-connector.js';
 
 const REPO_URL = 'https://github.com/ChipDock-dev/ChipDock';
-const RELEASES_URL = REPO_URL + '/archive/refs/heads/main.zip';
-const SETUP_DOC_URL = REPO_URL + '/blob/main/docs/remote-node.md';
 const PAGES_BASE = 'https://chipdock-dev.github.io/ChipDock';
+const SPICEOWL_CLI_SH = 'curl -fsSL https://raw.githubusercontent.com/spiceowl-dev/spiceowl/main/scripts/install-cli.sh | sh';
+const SPICEOWL_CLI_PS1 = 'irm https://raw.githubusercontent.com/spiceowl-dev/spiceowl/main/scripts/install-cli.ps1 | iex';
 
 const UNSAFE_PATH_CHARS = /[\r\n\0`$|;&<>'"]/;
 
@@ -33,10 +39,11 @@ export function buildInstallCommand({ isWindows = false, dir = '', autostart = t
   return `curl -fsSL ${PAGES_BASE}/install.sh | ${envPrefix}bash`;
 }
 
-/** Unified top-bar connection hub for Codex AI, SpiceOwl remote simulation, and local Git/library services. */
+/** Unified top-bar connection hub reusing SpiceOwl Connector for SSH simulation, Virtuoso import, and ACP AI / MCP. */
 export function mountWorkspaceHub({
   toolbar,
   mode = 'demo',
+  spiceowlConnector = null,
   getStatus = () => ({}),
   subscribe = () => () => {},
   onConnect = null,
@@ -48,7 +55,7 @@ export function mountWorkspaceHub({
   if (!toolbar) return { update() {}, open() {}, requireConnector() {}, destroy() {} };
   const doc = toolbar.ownerDocument, win = doc.defaultView || window;
   const isWindows = /win/i.test(String(win.navigator?.userAgentData?.platform || win.navigator?.platform || win.navigator?.userAgent || ''));
-  const launcherName = isWindows ? 'Start ChipDock.bat' : 'Start ChipDock.command';
+  const installerName = isWindows ? 'Install SpiceOwl Connector.bat' : 'Install SpiceOwl Connector.command';
   const el = (tag, cls, text) => {
     const node = doc.createElement(tag);
     if (cls) node.className = cls;
@@ -57,9 +64,9 @@ export function mountWorkspaceHub({
   };
   let destroyed = false, dialog = null;
   let connectorState = 'unknown'; // 'unknown' | 'ready' | 'waking' | 'missing'
+  let detectedEndpoint = '';
+  let detectedKind = 'spiceowl'; // 'spiceowl' | 'legacy'
   let requiredFeature = '';
-  let installDir = isWindows ? '%USERPROFILE%\\ChipDock' : '~/ChipDock';
-  let installAutostart = true;
   let copiedTimer = null;
 
   const pill = el('button', 'cg-hub-pill');
@@ -76,20 +83,54 @@ export function mountWorkspaceHub({
 
   async function refreshConnectorHealth() {
     if (mode !== 'demo' || destroyed) return false;
-    const alive = await probeLocalConnector({ timeout: 900 });
+    const so = spiceowlConnector ? await spiceowlConnector.probe() : await probeSpiceOwlConnector({ timeout: 900 });
     if (destroyed) return false;
-    connectorState = alive ? 'ready' : (connectorState === 'missing' ? 'missing' : 'unknown');
+    if (so?.ready) {
+      connectorState = 'ready';
+      detectedKind = 'spiceowl';
+      detectedEndpoint = so.baseUrl || 'http://127.0.0.1:8765';
+      if (dialog?.open) renderDialog();
+      return true;
+    }
+    const legacyAlive = await probeLocalConnector({ timeout: 700 });
+    if (destroyed) return false;
+    if (legacyAlive) {
+      connectorState = 'ready';
+      detectedKind = 'legacy';
+      detectedEndpoint = 'http://127.0.0.1:8767';
+      if (dialog?.open) renderDialog();
+      return true;
+    }
+    connectorState = connectorState === 'missing' ? 'missing' : 'unknown';
+    detectedEndpoint = '';
     if (dialog?.open) renderDialog();
-    return alive;
+    return false;
   }
 
   async function attemptWakeup() {
     if (destroyed || connectorState === 'waking') return;
     connectorState = 'waking';
     renderDialog();
-    const res = await wakeLocalConnector({ win, timeout: 4500, interval: 350 });
+    const res = spiceowlConnector
+      ? await spiceowlConnector.wake()
+      : await wakeSpiceOwlConnector({ win, timeout: 4500, interval: 350 });
     if (destroyed) return;
-    connectorState = res.status === 'ready' ? 'ready' : 'missing';
+    if (res.status === 'ready') {
+      connectorState = 'ready';
+      detectedKind = 'spiceowl';
+      detectedEndpoint = res.info?.baseUrl || 'http://127.0.0.1:8765';
+    } else {
+      const legacyAlive = await probeLocalConnector({ timeout: 700 });
+      if (destroyed) return;
+      if (legacyAlive) {
+        connectorState = 'ready';
+        detectedKind = 'legacy';
+        detectedEndpoint = 'http://127.0.0.1:8767';
+      } else {
+        connectorState = 'missing';
+        detectedEndpoint = '';
+      }
+    }
     renderDialog();
   }
 
@@ -103,14 +144,14 @@ export function mountWorkspaceHub({
       pill.title = '查看本机工作台、AI / MCP 与远端仿真连接状态';
     } else if (s.connecting) {
       pillText.textContent = '连接中…';
-      pill.title = '正在与本机连接器配对';
+      pill.title = '正在与本机 SpiceOwl Connector 配对';
     } else if (anyConnected) {
-      const active = [s.simulation && 'SpiceOwl 仿真', s.ai && 'AI', s.library && 'Git'].filter(Boolean);
+      const active = [s.simulation && 'SpiceOwl 仿真', s.ai && 'AI / ACP', s.library && '本地 Git'].filter(Boolean);
       pillText.textContent = '已连接';
-      pill.title = '已连接本机连接器（' + (active.join(' / ') || '本机') + '）；点击查看状态或断开';
+      pill.title = '已复用本机 SpiceOwl Connector（' + (active.join(' / ') || '本机') + '）；点击查看状态或断开';
     } else {
       pillText.textContent = '连接本机';
-      pill.title = '一次连接本机即可同时启用最新版 SpiceOwl SSH 仿真工作台、AI 助手与本地 Git 分支';
+      pill.title = '直接复用本机 SpiceOwl Connector（127.0.0.1:8765），无需安装第二套连接器';
     }
   }
 
@@ -120,7 +161,7 @@ export function mountWorkspaceHub({
     const anyConnected = Boolean(s.ai || s.simulation || s.library);
     dialog.replaceChildren();
     const head = el('header', 'cg-hub-head');
-    head.append(el('strong', '', '本机连接（SSH / AI / Git）'));
+    head.append(el('strong', '', '本机连接（复用 SpiceOwl Connector）'));
     const close = el('button', 'cg-hub-close', '关闭');
     close.type = 'button';
     close.onclick = () => { requiredFeature = ''; dialog.close(); };
@@ -128,26 +169,26 @@ export function mountWorkspaceHub({
     dialog.append(head);
 
     if (requiredFeature && !anyConnected && mode === 'demo') {
-      const banner = el('p', 'cg-hub-feature-note', `继续「${requiredFeature}」需要连接本机环境（用于访问你的 SSH 配置、远端 EDA 服务器、Codex 或本地 Git）。`);
+      const banner = el('p', 'cg-hub-feature-note', `继续「${requiredFeature}」需要连接本机 SpiceOwl Connector（无需额外安装 ChipDock 专用连接器）。`);
       dialog.append(banner);
     }
 
     dialog.append(el('p', 'cg-hub-desc',
       mode === 'live'
-        ? '当前运行在本机工作台模式：远端仿真、Git 与原理图网关已同源连接。AI 可通过内置 Codex 桥接或外部 MCP 客户端接入。'
-        : '所有界面交互均在此网页完成。连接一次本机连接器即可同时启用远端 SSH 仿真（SpiceOwl）、AI 助手（Codex）与本地电路库 Git 分支。'));
+        ? '当前运行在本机工作台模式：远端仿真、Git 与原理图网关已同源连接。AI 可通过内置桥接或外部 MCP 客户端接入。'
+        : 'ChipDock 直接复用同一个本机 SpiceOwl Connector（127.0.0.1:8765 / spiceowl://start）：已装过 SpiceOwl 连接器即可直接秒连，一次授权同时解锁远端 SSH 仿真、Virtuoso 导入、波形读取与 AI Agent / MCP。'));
 
     const list = el('div', 'cg-hub-services');
     const rows = mode === 'live'
       ? [
           ['远端仿真与 PDK（SpiceOwl / SSH）', s.simulation !== false ? '已接入本机网关' : '未启用', s.simulation !== false ? 'ok' : 'muted'],
-          ['AI Agent 调度（Codex / MCP）', s.ai ? '内置桥接已启用' : '使用外部 MCP 或配置 Codex 桥接', s.ai ? 'ok' : 'muted'],
+          ['AI Agent 调度（Codex / ACP / MCP）', s.ai ? '内置桥接已启用' : '使用外部 MCP 或配置 Agent', s.ai ? 'ok' : 'muted'],
           ['工程源码与 Git 版本', s.library !== false ? '本机工作区就绪' : '只读模式', s.library !== false ? 'ok' : 'muted'],
         ]
       : [
-          ['远端仿真与 PDK（SSH / SpiceOwl）', s.simulation ? '已连接' : '需连接本机', s.simulation ? 'ok' : 'muted'],
-          ['AI 助手（Codex）', s.ai ? '已连接' : '需连接本机', s.ai ? 'ok' : 'muted'],
-          ['电路库与 Git / PR', s.library ? '已连接 · 可编辑提交' : '当前只读浏览', s.library ? 'ok' : 'muted'],
+          ['远端仿真、波形与 Virtuoso 导入（SSH / SpiceOwl）', s.simulation ? '已连接' : '需连接 SpiceOwl Connector', s.simulation ? 'ok' : 'muted'],
+          ['AI 助手与持久化 MCP（Codex / Claude / Gemini / ACP）', s.ai ? '已连接' : '需连接 SpiceOwl Connector', s.ai ? 'ok' : 'muted'],
+          ['源码与 PR 协作', s.library ? '已连接本地 Git 仓库' : (anyConnected ? '网页编辑 / 由已连 Agent 提交 PR' : '网页浏览与源码编辑'), (s.library || anyConnected) ? 'ok' : 'muted'],
         ];
     for (const [name, stateLabel, kind] of rows) {
       const row = el('div', 'cg-hub-service');
@@ -158,79 +199,59 @@ export function mountWorkspaceHub({
 
     if (mode === 'demo' && !anyConnected) {
       if (connectorState === 'waking') {
-        dialog.append(el('p', 'cg-hub-wake-status', '正在通过 circuitgit:// 唤起本机连接器… 若浏览器弹出确认框，请点击「允许」。'));
+        dialog.append(el('p', 'cg-hub-wake-status', '正在通过 spiceowl://start 唤起本机 SpiceOwl Connector… 若浏览器弹出确认框，请点击「允许」。'));
       } else if (connectorState === 'ready') {
-        dialog.append(el('p', 'cg-hub-wake-status is-ready', '✓ 已检测到本机连接器正在运行，点击下方按钮立即完成授权。'));
+        const label = detectedKind === 'spiceowl'
+          ? `✓ 已检测到本机 SpiceOwl Connector（${detectedEndpoint || 'http://127.0.0.1:8765'}），直接点击下方按钮授权复用。`
+          : `✓ 已检测到本机连接服务（${detectedEndpoint}），点击下方按钮立即完成授权。`;
+        dialog.append(el('p', 'cg-hub-wake-status is-ready', label));
       } else if (connectorState === 'missing') {
         const guide = el('div', 'cg-hub-install-guide');
         guide.append(
-          el('strong', '', '首次使用：一键安装本机连接器（仅需一次）'),
-          el('p', '', '浏览器无法直接发起内网 SSH 或读取本机 Codex，两者共用同一个本机连接器。如果本机已运行连接器（例如 Codex 已可连接），直接点下方「立即授权并连接」即可；若这台电脑尚未安装，选择安装路径并复制命令到' + (isWindows ? ' PowerShell ' : ' 终端 ') + '运行一次即可自动装好并在后台启动。'),
+          el('strong', '', '首次使用：安装 SpiceOwl Connector（与 SpiceOwl 共用这唯一一个连接器）'),
+          el('p', '', `无需额外安装 ChipDock 连接器。下载 SpiceOwl Connector 安装包并解压后双击 ${installerName} 一次（注册 spiceowl:// 并在 127.0.0.1:8765 后台运行），装好后回本页点「我已启动，重新检测」即可同时供 SpiceOwl 与 ChipDock 复用。`),
         );
-        const dirRow = el('label', 'cg-hub-install-field');
-        dirRow.append(el('span', '', '安装路径'));
-        const dirInput = el('input');
-        dirInput.type = 'text';
-        dirInput.value = installDir;
-        dirInput.placeholder = isWindows ? '%USERPROFILE%\\ChipDock' : '~/ChipDock';
-        dirInput.setAttribute('aria-label', '本机连接器安装路径');
-        dirRow.append(dirInput);
-
-        const autoRow = el('label', 'cg-hub-install-check');
-        const autoCheck = el('input');
-        autoCheck.type = 'checkbox';
-        autoCheck.checked = installAutostart;
-        autoRow.append(autoCheck, doc.createTextNode('开机自动在后台静默运行（之后打开网页直接秒连）'));
-
-        const cmdBox = el('pre', 'cg-hub-install-cmd', buildInstallCommand({ isWindows, dir: installDir, autostart: installAutostart }));
-        const syncCmd = () => {
-          installDir = dirInput.value;
-          installAutostart = autoCheck.checked;
-          cmdBox.textContent = buildInstallCommand({ isWindows, dir: installDir, autostart: installAutostart });
-        };
-        dirInput.addEventListener('input', syncCmd);
-        autoCheck.addEventListener('change', syncCmd);
-
         const guideActions = el('div', 'cg-hub-install-actions');
-        const copyBtn = el('button', 'cg-hub-download', '一键复制安装命令');
+        const dlBtn = el('a', 'cg-hub-download', '下载 SpiceOwl Connector (.zip) ↗');
+        dlBtn.href = SPICEOWL_ZIP_URL;
+        dlBtn.target = '_blank';
+        dlBtn.rel = 'noopener noreferrer';
+        const docLink = el('a', 'cg-hub-doc-link', '查看安装说明 ↗');
+        docLink.href = SPICEOWL_GUIDE_URL;
+        docLink.target = '_blank';
+        docLink.rel = 'noopener noreferrer';
+        guideActions.append(dlBtn, docLink);
+
+        const cliText = isWindows ? SPICEOWL_CLI_PS1 : SPICEOWL_CLI_SH;
+        const fallback = el('details', 'cg-hub-install-fallback');
+        const fbSummary = el('summary', '', '备用：命令行快速安装 SpiceOwl CLI');
+        const fbBody = el('p', '', (isWindows
+          ? '若双击 .bat 时遇到 Windows SmartScreen 提示，点「更多信息 → 仍要运行」；也可在 PowerShell 运行：'
+          : '若 macOS 提示“无法验证开发者”，请在「系统设置 → 隐私与安全性」点击「仍要打开」；也可在终端运行：'));
+        const cmdBox = el('pre', 'cg-hub-install-cmd', cliText);
+        const copyBtn = el('button', '', '复制命令');
         copyBtn.type = 'button';
         copyBtn.onclick = async () => {
-          const text = buildInstallCommand({ isWindows, dir: installDir, autostart: installAutostart });
           let copied = false;
           try {
             if (win.navigator?.clipboard?.writeText) {
-              await win.navigator.clipboard.writeText(text);
+              await win.navigator.clipboard.writeText(cliText);
               copied = true;
             }
           } catch {}
           if (!copied) {
             try {
-              const ta = el('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+              const ta = el('textarea'); ta.value = cliText; ta.style.position = 'fixed'; ta.style.opacity = '0';
               doc.body.append(ta); ta.select(); copied = doc.execCommand('copy'); ta.remove();
             } catch {}
           }
-          copyBtn.textContent = copied
-            ? ('✓ 已复制！请打开' + (isWindows ? ' PowerShell ' : ' 终端 ') + '粘贴回车')
-            : '请手动选中上方命令复制';
+          copyBtn.textContent = copied ? '✓ 已复制' : '请手动复制上方命令';
           clearTimeout(copiedTimer);
-          copiedTimer = setTimeout(() => { if (!destroyed) copyBtn.textContent = '一键复制安装命令'; }, 4000);
+          copiedTimer = setTimeout(() => { if (!destroyed) copyBtn.textContent = '复制命令'; }, 3500);
         };
-        const docLink = el('a', 'cg-hub-doc-link', '查看安装说明 ↗');
-        docLink.href = SETUP_DOC_URL;
-        docLink.target = '_blank';
-        docLink.rel = 'noopener noreferrer';
-        guideActions.append(copyBtn, docLink);
+        fallback.append(fbSummary, fbBody, cmdBox, copyBtn);
 
-        const fallback = el('details', 'cg-hub-install-fallback');
-        const fbSummary = el('summary', '', '备用：手动下载源码包');
-        const fbBody = el('p', '', `也可下载源码包并运行 ${launcherName}；` + (isWindows ? '若 Windows SmartScreen 提示请点「更多信息 → 仍要运行」。' : '若 macOS 提示“无法验证开发者”，请在「系统设置 → 隐私与安全性」点击「仍要打开」。'));
-        const dl = el('a', 'cg-hub-doc-link', '下载源码 ZIP ↗');
-        dl.href = RELEASES_URL;
-        dl.target = '_blank';
-        dl.rel = 'noopener noreferrer';
-        fallback.append(fbSummary, fbBody, dl);
-
-        guide.append(dirRow, autoRow, cmdBox, guideActions, fallback);
+        guide.append(guideActions, fallback);
         dialog.append(guide);
       }
     }
@@ -245,29 +266,29 @@ export function mountWorkspaceHub({
         directAuth.type = 'button';
         directAuth.disabled = Boolean(s.connecting);
         if (connectorState !== 'ready') {
-          directAuth.title = '仅当你确认本机 127.0.0.1:8767 已启动时使用；未启动请先安装或点击左侧检测按钮。';
+          directAuth.title = '仅当你确认本机 SpiceOwl Connector（127.0.0.1:8765）已启动时使用；未启动请点击左侧检测按钮。';
         }
         directAuth.onclick = () => {
           requiredFeature = '';
           dialog.close();
-          void onConnect();
+          void onConnect({ preferredKind: detectedKind, baseUrl: detectedEndpoint });
         };
         if (connectorState === 'ready') {
           actions.append(directAuth);
         } else {
           const wakeBtn = el('button', 'cg-hub-primary',
             connectorState === 'waking'
-              ? '正在检测 / 唤起本机连接器…'
+              ? '正在检测 / 唤起 SpiceOwl Connector…'
               : connectorState === 'missing'
                 ? '我已启动，重新检测'
-                : '检测并唤起本机连接器');
+                : '检测并唤起 SpiceOwl Connector');
           wakeBtn.type = 'button';
           wakeBtn.disabled = Boolean(s.connecting || connectorState === 'waking');
           wakeBtn.onclick = () => { void attemptWakeup(); };
           actions.append(wakeBtn, directAuth);
         }
       }
-      if (anyConnected && typeof onOpenConnections === 'function') {
+      if (anyConnected && typeof onOpenConnections === 'function' && s.hasLegacyNode) {
         const mcp = el('button', 'cg-hub-primary', '配置 AI / MCP 连接…');
         mcp.type = 'button';
         mcp.onclick = () => {

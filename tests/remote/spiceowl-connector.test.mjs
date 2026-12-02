@@ -1,0 +1,245 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  SPICEOWL_DEFAULT_BASE,
+  isLoopbackSpiceOwlUrl,
+  probeSpiceOwlConnector,
+  wakeSpiceOwlConnector,
+  pairSpiceOwlConnector,
+  saveSpiceOwlSession,
+  loadSpiceOwlSession,
+  clearSpiceOwlSession,
+  createSpiceOwlConnectorManager,
+} from '../../apps/web/remote/spiceowl-connector.js';
+import {
+  createSpiceOwlAdapter,
+  normalizeSpiceOwlWaveformCatalog,
+} from '../../apps/web/remote/spiceowl-adapter.js';
+
+function makePopupFixture({ baseUrl = SPICEOWL_DEFAULT_BASE, blocked = false } = {}) {
+  let listener = null;
+  const timers = new Map();
+  let nextId = 0;
+  const popup = { closed: false, close() { this.closed = true; } };
+  const win = {
+    location: { origin: 'https://chipdock-dev.github.io' },
+    addEventListener(type, fn) { if (type === 'message') listener = fn; },
+    removeEventListener(type, fn) { if (type === 'message' && listener === fn) listener = null; },
+    open(url) { win.opened = url; return blocked ? null : popup; },
+    setTimeout(fn) { timers.set(++nextId, fn); return nextId; },
+    clearTimeout(id) { timers.delete(id); },
+    setInterval(fn) { timers.set(++nextId, fn); return nextId; },
+    clearInterval(id) { timers.delete(id); },
+  };
+  const send = (data, override = {}) => listener?.({
+    origin: baseUrl,
+    source: popup,
+    data,
+    ...override,
+  });
+  return { win, popup, timers, send };
+}
+
+test('isLoopbackSpiceOwlUrl validates loopback HTTP origins strictly', () => {
+  assert.equal(isLoopbackSpiceOwlUrl('http://127.0.0.1:8765'), true);
+  assert.equal(isLoopbackSpiceOwlUrl('http://localhost:18765'), true);
+  assert.equal(isLoopbackSpiceOwlUrl('https://127.0.0.1:8765'), false);
+  assert.equal(isLoopbackSpiceOwlUrl('http://evil.example:8765'), false);
+  assert.equal(isLoopbackSpiceOwlUrl('http://127.0.0.1:8765/extra'), false);
+  assert.equal(isLoopbackSpiceOwlUrl('http://user:pass@127.0.0.1:8765'), false);
+});
+
+test('probeSpiceOwlConnector detects primary 8765 and Windows fallback 18765 ports', async () => {
+  const healthOk = (port) => ({
+    ok: true,
+    json: async () => ({
+      ok: true,
+      product: 'spiceowl',
+      connector: true,
+      version: '0.3.0a1',
+      port,
+      capabilities: { ssh_setup: true, embed: true, acp: true, mcp_server: true },
+    }),
+  });
+  const primary = await probeSpiceOwlConnector({
+    fetcher: async (url) => (url === 'http://127.0.0.1:8765/health' ? healthOk(8765) : { ok: false }),
+  });
+  assert.equal(primary?.ready, true);
+  assert.equal(primary?.baseUrl, 'http://127.0.0.1:8765');
+  assert.equal(primary?.version, '0.3.0a1');
+
+  const fallback = await probeSpiceOwlConnector({
+    fetcher: async (url) => (url === 'http://127.0.0.1:18765/health' ? healthOk(18765) : Promise.reject(Error('refused'))),
+  });
+  assert.equal(fallback?.ready, true);
+  assert.equal(fallback?.baseUrl, 'http://127.0.0.1:18765');
+  assert.equal(fallback?.port, 18765);
+
+  const foreign = await probeSpiceOwlConnector({
+    fetcher: async () => ({ ok: true, json: async () => ({ ok: true, product: 'other' }) }),
+  });
+  assert.equal(foreign, null);
+});
+
+test('wakeSpiceOwlConnector triggers spiceowl://start and polls cleanly', async () => {
+  let iframeSrc = '';
+  let calls = 0;
+  const fakeWin = {
+    document: {
+      createElement: () => ({ style: {}, setAttribute() {}, remove() {}, set src(v) { iframeSrc = v; } }),
+      body: { append() {} },
+    },
+    setTimeout: (fn) => fn(),
+  };
+  const woken = await wakeSpiceOwlConnector({
+    win: fakeWin,
+    ports: [8765],
+    timeout: 250,
+    interval: 10,
+    fetcher: async () => {
+      calls++;
+      if (calls >= 2) {
+        return { ok: true, json: async () => ({ ok: true, product: 'spiceowl', port: 8765, version: '0.3.0a1' }) };
+      }
+      throw Error('not up yet');
+    },
+  });
+  assert.equal(iframeSrc, 'spiceowl://start');
+  assert.equal(woken.status, 'ready');
+  assert.equal(woken.alreadyRunning, false);
+  assert.equal(woken.info?.baseUrl, 'http://127.0.0.1:8765');
+});
+
+test('pairSpiceOwlConnector enforces exact popup origin/source and resolves token', async () => {
+  const f = makePopupFixture();
+  const flow = pairSpiceOwlConnector({ win: f.win, baseUrl: SPICEOWL_DEFAULT_BASE });
+  assert.equal(f.win.opened, 'http://127.0.0.1:8765/connect?origin=https%3A%2F%2Fchipdock-dev.github.io');
+
+  // Untrusted origin / wrong source are ignored
+  f.send({ type: 'spiceowl.connector.authorized', token: 'evil_token_1234567890123456' }, { origin: 'https://evil.example' });
+  f.send({ type: 'spiceowl.connector.authorized', token: 'evil_token_1234567890123456' }, { source: {} });
+
+  const validToken = 'spw_token_0123456789abcdef';
+  f.send({
+    type: 'spiceowl.connector.authorized',
+    token: validToken,
+    baseUrl: 'http://127.0.0.1:8765',
+    version: '0.3.0a1',
+    capabilities: { acp: true, embed: true },
+  });
+  const grant = await flow.result;
+  assert.equal(grant.baseUrl, 'http://127.0.0.1:8765');
+  assert.equal(grant.token, validToken);
+  assert.equal(grant.capabilities.acp, true);
+  assert.equal(f.popup.closed, true);
+  assert.equal(f.timers.size, 0);
+
+  const blocked = makePopupFixture({ blocked: true });
+  await assert.rejects(pairSpiceOwlConnector({ win: blocked.win }).result, /阻止/);
+});
+
+test('session persistence stores only validated loopback SpiceOwl grants', () => {
+  const map = new Map();
+  const storage = { getItem: k => map.get(k) ?? null, setItem: (k, v) => map.set(k, v), removeItem: k => map.delete(k) };
+  assert.equal(saveSpiceOwlSession({ baseUrl: 'http://127.0.0.1:8765', token: 'spw_tok_1234567890abcdef', version: '0.3.0a1' }, storage), true);
+  const loaded = loadSpiceOwlSession(storage);
+  assert.equal(loaded?.baseUrl, 'http://127.0.0.1:8765');
+  assert.equal(loaded?.token, 'spw_tok_1234567890abcdef');
+  assert.equal(saveSpiceOwlSession({ baseUrl: 'https://evil.example', token: 'spw_tok_1234567890abcdef' }, storage), false);
+  clearSpiceOwlSession(storage);
+  assert.equal(loadSpiceOwlSession(storage), null);
+});
+
+test('createSpiceOwlConnectorManager and createSpiceOwlAdapter route simulation, SSH import, and waveforms directly to SpiceOwl Connector', async () => {
+  const f = makePopupFixture();
+  const map = new Map();
+  const storage = { getItem: k => map.get(k) ?? null, setItem: (k, v) => map.set(k, v), removeItem: k => map.delete(k) };
+  const requests = [];
+  const token = 'spw_direct_token_9876543210';
+
+  const fetcher = async (url, init = {}) => {
+    requests.push({ url, method: init.method || 'GET', headers: init.headers || {}, body: init.body ? JSON.parse(init.body) : null });
+    const path = new URL(url).pathname + new URL(url).search;
+    const okJson = (data) => ({ ok: true, status: 200, text: async () => JSON.stringify(data), json: async () => data });
+    if (path === '/health') return okJson({ ok: true, product: 'spiceowl', connector: true, port: 8765, version: '0.3.0a1', capabilities: { acp: true, embed: true, ssh_setup: true } });
+    if (path === '/api/hosts') return okJson({ hosts: [{ host_id: 'eda1', label: 'EDA-01', ssh_target: 'eda1', status: 'ready', tools: [{ name: 'spectre' }] }] });
+    if (path === '/api/direct/runs') return okJson({ runs: [{ run_id: 'run-42', status: 'collected', simulator: 'spectre', host_id: 'eda1', cell_name: 'five_t_ota', has_waveforms: true }] });
+    if (path === '/api/wizard/status') return okJson({ ssh_aliases: [{ alias: 'eda1', hostname: '10.0.0.5' }] });
+    if (path === '/api/direct/watch-events') return okJson({ events: [{ event_id: 'ev1', state: 'unread', summary: 'queue wait' }] });
+    if (path === '/api/direct/watch-script') return okJson({ config: { enabled: true }, sha256: 'abc', rules: [{}] });
+    if (path === '/api/library/circuitgit-entry' && (init.method || 'GET') === 'GET') return okJson({ active: false, entry: null });
+    if (path === '/api/library/circuitgit-entry' && init.method === 'POST') return okJson({ active: true, entry: JSON.parse(init.body) });
+    if (path === '/api/direct/watch-script/config' && init.method === 'PUT') return okJson({ script: { config: { enabled: false }, sha256: 'def' } });
+    if (path === '/api/direct/runs/run-42/waveforms?allow_remote=0') {
+      return okJson({ datasets: [{ name: 'tran.tran', analysis: 'tran', x_min: 0, x_max: 1e-6, signals: ['vout', { name: 'I(V0)', unit: 'A' }] }] });
+    }
+    if (path === '/api/direct/runs/run-42/waveforms/query' && init.method === 'POST') {
+      return okJson({ x: [0, 1e-6], signals: { vout: [0.9, 1.1] }, x_name: 'time', x_unit: 's' });
+    }
+    if (path === '/api/library/ssh-browse') return okJson({ path: '/work', entries: [{ name: 'ota.scs', kind: 'file' }] });
+    if (path === '/api/library/ssh-export-schematic') return okJson({ file_name: 'ota.scs', text: '// rnl', rnl_applied: true });
+    return { ok: false, status: 404, text: async () => JSON.stringify({ error: { message: 'not found' } }) };
+  };
+
+  const mgr = createSpiceOwlConnectorManager({ win: f.win, fetcher, storage, ports: [8765] });
+  const adapter = createSpiceOwlAdapter({ spiceowlConnector: mgr, win: f.win });
+  assert.equal(adapter.isConnected(), false);
+
+  const connectPromise = mgr.connect({ baseUrl: SPICEOWL_DEFAULT_BASE });
+  f.send({ type: 'spiceowl.connector.authorized', token, baseUrl: SPICEOWL_DEFAULT_BASE, version: '0.3.0a1', capabilities: { acp: true, embed: true } });
+  await connectPromise;
+  assert.equal(adapter.isConnected(), true);
+  assert.equal(adapter.isDirectConnector(), true);
+
+  const summary = await adapter.summary();
+  assert.equal(summary.hosts_count, 1);
+  assert.equal(summary.runs.length, 1);
+  assert.equal(summary.ssh_alias_count, 1);
+  assert.equal(summary.watch.enabled, true);
+  assert.equal(summary.watch.unread_events, 1);
+  assert.match(summary.url, /^http:\/\/127\.0\.0\.1:8765\/\?embed=1&source=circuitgit&parent_origin=https%3A%2F%2Fchipdock-dev\.github\.io#direct$/);
+
+  const synced = await adapter.syncCircuit({ file_name: 'five-t-ota.scs', netlist_text: 'simulator lang=spectre\n' });
+  assert.equal(synced.active, true);
+  assert.equal(synced.entry.file_name, 'five-t-ota.scs');
+
+  const toggled = await adapter.watchToggle(false, 'pause');
+  assert.equal(toggled.enabled, false);
+
+  const cat = await adapter.waveformCatalog('run-42');
+  assert.equal(cat.signals.length, 2);
+  assert.equal(cat.signals[0].id, 'tran.tran::vout');
+  assert.equal(cat.signals[1].quantity, 'current');
+
+  const winData = await adapter.waveformWindow({ runId: 'run-42', dataset: 'tran.tran', signals: ['vout'] });
+  assert.deepEqual(winData.signals.vout, [0.9, 1.1]);
+
+  const aliases = await mgr.listSshAliases();
+  assert.equal(aliases.aliases[0].alias, 'eda1');
+  const browsed = await mgr.browseRemoteNetlists({ ssh_target: 'eda1', path: '/work' });
+  assert.equal(browsed.entries[0].name, 'ota.scs');
+  const exported = await mgr.exportRemoteSchematic({ ssh_target: 'eda1', path: '/work/lib/ota' });
+  assert.equal(exported.rnl_applied, true);
+
+  // Every authenticated call carried both Bearer and X-SpiceOwl-Token
+  const authed = requests.filter(r => !r.url.endsWith('/health'));
+  assert.ok(authed.length >= 8);
+  for (const r of authed) {
+    assert.equal(r.headers.Authorization, `Bearer ${token}`);
+    assert.equal(r.headers['X-SpiceOwl-Token'], token);
+  }
+
+  mgr.disconnect();
+  assert.equal(adapter.isConnected(), false);
+  assert.equal(loadSpiceOwlSession(storage), null);
+});
+
+test('normalizeSpiceOwlWaveformCatalog maps datasets cleanly', () => {
+  const cat = normalizeSpiceOwlWaveformCatalog('r1', {
+    datasets: [{ name: 'ac.ac', x_min: 10, x_max: 1e9, signals: ['vout', 'I(M1:d)'] }],
+  });
+  assert.equal(cat.run_id, 'r1');
+  assert.equal(cat.signals[0].analysis, 'ac');
+  assert.equal(cat.signals[0].label, 'V(vout)');
+  assert.equal(cat.signals[1].quantity, 'current');
+});

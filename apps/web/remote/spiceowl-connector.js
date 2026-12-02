@@ -1,0 +1,576 @@
+/**
+ * Direct SpiceOwl Connector adapter for ChipDock Web.
+ *
+ * Reuses the single headless SpiceOwl Connector (127.0.0.1:8765 with Windows
+ * fallback ports 18765..48765 and spiceowl://start custom URI wake-up) so users
+ * never need to install a second ChipDock local connector.
+ *
+ * One pairing unlocks:
+ * - Remote SSH/LSF/Slurm SpiceOwl simulation, host pool, Night Watch & embedded UI
+ * - Streaming PSF/raw waveform catalog & windowed queries
+ * - SSH remote netlist browsing, import & Virtuoso OA schematic coordinate export
+ * - 7-backend ACP AI Agent bridge (Codex / Claude / Gemini / OpenCode / ...) & /mcp
+ */
+
+export const SPICEOWL_CONNECTOR_PORTS = Object.freeze([8765, 18765, 28765, 38765, 48765]);
+export const SPICEOWL_DEFAULT_BASE = 'http://127.0.0.1:8765';
+export const SPICEOWL_PROTOCOL_URI = 'spiceowl://start';
+export const SPICEOWL_SESSION_KEY = 'chipdock.spiceowl-connector.session.v1';
+
+export const SPICEOWL_REPO_URL = 'https://github.com/spiceowl-dev/spiceowl';
+export const SPICEOWL_ZIP_URL = 'https://github.com/spiceowl-dev/spiceowl/archive/refs/heads/main.zip';
+export const SPICEOWL_GUIDE_URL = 'https://spiceowl-dev.github.io/spiceowl/workflow.html';
+
+const TOKEN_RE = /^[A-Za-z0-9_.-]{16,256}$/;
+
+export function isLoopbackSpiceOwlUrl(raw) {
+  if (typeof raw !== 'string' || !raw) return false;
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'http:') return false;
+    if (!['127.0.0.1', 'localhost'].includes(u.hostname)) return false;
+    if (u.username || u.password || u.search || u.hash) return false;
+    if (u.pathname && u.pathname !== '/') return false;
+    const port = Number(u.port);
+    return Number.isInteger(port) && port >= 1 && port <= 65535;
+  } catch {
+    return false;
+  }
+}
+
+export function normalizeBaseUrl(raw) {
+  const u = new URL(raw);
+  return `${u.protocol}//${u.host}`;
+}
+
+export async function probeSpiceOwlPort(port, { timeout = 900, fetcher = globalThis.fetch } = {}) {
+  if (typeof fetcher !== 'function') return null;
+  const baseUrl = `http://127.0.0.1:${Number(port)}`;
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeout) : null;
+  try {
+    const res = await fetcher(`${baseUrl}/health`, {
+      method: 'GET',
+      mode: 'cors',
+      cache: 'no-store',
+      credentials: 'omit',
+      signal: controller?.signal,
+    });
+    if (!res?.ok) return null;
+    const payload = await res.json().catch(() => null);
+    if (!payload || payload.ok !== true || payload.product !== 'spiceowl') return null;
+    return {
+      ready: true,
+      baseUrl,
+      port: Number(payload.port || port),
+      version: String(payload.version || ''),
+      capabilities: payload.capabilities && typeof payload.capabilities === 'object' ? { ...payload.capabilities } : {},
+      serverMode: Boolean(payload.server_mode),
+    };
+  } catch {
+    return null;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
+
+export async function probeSpiceOwlConnector({
+  ports = SPICEOWL_CONNECTOR_PORTS,
+  preferredPort = null,
+  timeout = 900,
+  fetcher = globalThis.fetch,
+} = {}) {
+  const ordered = [];
+  if (Number.isInteger(preferredPort) && preferredPort > 0) ordered.push(preferredPort);
+  for (const p of ports) {
+    if (!ordered.includes(p)) ordered.push(p);
+  }
+  if (!ordered.length) return null;
+  // Probe primary port first to avoid unnecessary noise on loopback fallback ports.
+  const first = await probeSpiceOwlPort(ordered[0], { timeout, fetcher });
+  if (first) return first;
+  if (ordered.length === 1) return null;
+  const rest = await Promise.all(ordered.slice(1).map(p => probeSpiceOwlPort(p, { timeout, fetcher })));
+  return rest.find(Boolean) || null;
+}
+
+export function triggerSpiceOwlProtocol({ win = globalThis.window, uri = SPICEOWL_PROTOCOL_URI } = {}) {
+  if (!win?.document || typeof uri !== 'string' || !uri.startsWith('spiceowl://')) return false;
+  try {
+    const frame = win.document.createElement('iframe');
+    frame.style.display = 'none';
+    frame.setAttribute('aria-hidden', 'true');
+    frame.src = uri;
+    win.document.body?.append(frame);
+    win.setTimeout?.(() => frame.remove(), 1500);
+    return true;
+  } catch {
+    try {
+      win.location.assign(uri);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+export async function wakeSpiceOwlConnector({
+  win = globalThis.window,
+  ports = SPICEOWL_CONNECTOR_PORTS,
+  uri = SPICEOWL_PROTOCOL_URI,
+  timeout = 4500,
+  interval = 350,
+  fetcher = globalThis.fetch,
+  onStage = () => {},
+} = {}) {
+  const running = await probeSpiceOwlConnector({ ports, timeout: 900, fetcher });
+  if (running) {
+    return { status: 'ready', alreadyRunning: true, info: running };
+  }
+  onStage('waking');
+  triggerSpiceOwlProtocol({ win, uri });
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, interval));
+    const found = await probeSpiceOwlConnector({ ports, timeout: 800, fetcher });
+    if (found) {
+      return { status: 'ready', alreadyRunning: false, info: found };
+    }
+  }
+  return { status: 'missing', alreadyRunning: false, info: null };
+}
+
+export function saveSpiceOwlSession(
+  { baseUrl, token, version = '', capabilities = null } = {},
+  storage = globalThis.sessionStorage,
+) {
+  if (!storage || typeof storage.setItem !== 'function') return false;
+  if (!isLoopbackSpiceOwlUrl(baseUrl) || !TOKEN_RE.test(token || '')) return false;
+  try {
+    storage.setItem(
+      SPICEOWL_SESSION_KEY,
+      JSON.stringify({
+        schema: 'chipdock.spiceowl-session.v1',
+        baseUrl: normalizeBaseUrl(baseUrl),
+        token,
+        version: String(version || ''),
+        capabilities: capabilities && typeof capabilities === 'object' ? capabilities : {},
+      }),
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function loadSpiceOwlSession(storage = globalThis.sessionStorage) {
+  if (!storage || typeof storage.getItem !== 'function') return null;
+  try {
+    const raw = storage.getItem(SPICEOWL_SESSION_KEY);
+    if (!raw || raw.length > 4096) return null;
+    const data = JSON.parse(raw);
+    if (data?.schema !== 'chipdock.spiceowl-session.v1') return null;
+    if (!isLoopbackSpiceOwlUrl(data.baseUrl) || !TOKEN_RE.test(data.token || '')) return null;
+    return {
+      baseUrl: normalizeBaseUrl(data.baseUrl),
+      token: data.token,
+      version: String(data.version || ''),
+      capabilities: data.capabilities && typeof data.capabilities === 'object' ? data.capabilities : {},
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearSpiceOwlSession(storage = globalThis.sessionStorage) {
+  if (!storage || typeof storage.removeItem !== 'function') return;
+  try {
+    storage.removeItem(SPICEOWL_SESSION_KEY);
+  } catch {}
+}
+
+export function pairSpiceOwlConnector({
+  win = globalThis.window,
+  baseUrl = SPICEOWL_DEFAULT_BASE,
+  consentTimeout = 180000,
+} = {}) {
+  if (!isLoopbackSpiceOwlUrl(baseUrl)) {
+    throw Error('本机 SpiceOwl Connector 仅允许回环地址（127.0.0.1 / localhost）。');
+  }
+  const cleanBase = normalizeBaseUrl(baseUrl);
+  let popup = null;
+  let timer = null;
+  let closedTimer = null;
+  let settled = false;
+  let resolve;
+  let reject;
+
+  const result = new Promise((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+
+  function finish(error, value) {
+    if (settled) return;
+    settled = true;
+    win.clearTimeout(timer);
+    win.clearInterval(closedTimer);
+    win.removeEventListener('message', receive);
+    try { popup?.close(); } catch {}
+    if (error) reject(error);
+    else resolve(value);
+  }
+
+  function receive(event) {
+    const data = event.data;
+    if (settled || event.origin !== cleanBase || event.source !== popup || !data) return;
+    if (data.type !== 'spiceowl.connector.authorized') return;
+    if (!TOKEN_RE.test(data.token || '')) {
+      finish(Error('SpiceOwl Connector 返回的授权凭据无效。'));
+      return;
+    }
+    const grantedBase = isLoopbackSpiceOwlUrl(data.baseUrl) ? normalizeBaseUrl(data.baseUrl) : cleanBase;
+    finish(null, {
+      baseUrl: grantedBase,
+      token: data.token,
+      version: String(data.version || ''),
+      capabilities: data.capabilities && typeof data.capabilities === 'object' ? { ...data.capabilities } : {},
+    });
+  }
+
+  win.addEventListener('message', receive);
+  const targetOrigin = win.location?.origin || '';
+  const connectUrl = `${cleanBase}/connect?origin=${encodeURIComponent(targetOrigin)}`;
+  popup = win.open(connectUrl, '_blank', 'popup,width=540,height=620');
+  if (!popup) {
+    finish(Error('浏览器阻止了授权窗口，请允许此网站弹出窗口后重试。'));
+  } else {
+    timer = win.setTimeout(() => finish(Error('本机 SpiceOwl Connector 授权已超时，请重新点击连接。')), consentTimeout);
+    closedTimer = win.setInterval(() => {
+      if (popup.closed) finish(Error('授权窗口已关闭，连接已取消。'));
+    }, 400);
+  }
+
+  return {
+    result,
+    cancel() {
+      finish(Error('连接已取消。'));
+    },
+  };
+}
+
+export function createSpiceOwlClient({
+  baseUrl,
+  token,
+  version = '',
+  capabilities = null,
+  fetcher = globalThis.fetch,
+  onUnauthorized = () => {},
+} = {}) {
+  if (!isLoopbackSpiceOwlUrl(baseUrl)) throw Error('无效的 SpiceOwl Connector 地址。');
+  if (!TOKEN_RE.test(token || '')) throw Error('无效的 SpiceOwl Connector 授权凭据。');
+  const cleanBase = normalizeBaseUrl(baseUrl);
+  let closed = false;
+
+  async function request(path, { method = 'GET', body, timeout = 30000, signal } = {}) {
+    if (closed) throw Error('SpiceOwl Connector 连接已断开。');
+    const cleanPath = path.startsWith('/') ? path : '/' + path;
+    const headers = {
+      Authorization: `Bearer ${token}`,
+      'X-SpiceOwl-Token': token,
+    };
+    const init = {
+      method,
+      mode: 'cors',
+      cache: 'no-store',
+      credentials: 'omit',
+      headers,
+    };
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(body);
+    }
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    let onAbort = null;
+    if (controller && signal) {
+      if (signal.aborted) controller.abort();
+      else {
+        onAbort = () => controller.abort();
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+    }
+    const timer = controller && timeout > 0 ? setTimeout(() => controller.abort(), timeout) : null;
+    if (controller) init.signal = controller.signal;
+    try {
+      const res = await fetcher(`${cleanBase}${cleanPath}`, init);
+      const text = await res.text();
+      let payload = null;
+      try {
+        payload = text ? JSON.parse(text) : null;
+      } catch {
+        payload = null;
+      }
+      if (!res.ok) {
+        const errCode = payload?.error?.code || payload?.code || '';
+        const errMsg = payload?.error?.message || payload?.message || `SpiceOwl Connector 请求失败 (${res.status})`;
+        if (res.status === 401 || (res.status === 403 && ['forbidden', 'auth_required'].includes(errCode))) {
+          try { onUnauthorized(); } catch {}
+        }
+        const err = Error(errMsg);
+        err.status = res.status;
+        err.code = errCode;
+        err.data = payload?.error || payload;
+        throw err;
+      }
+      return payload;
+    } catch (err) {
+      if (err?.name === 'AbortError') {
+        throw Error('连接 SpiceOwl Connector 超时，请确认本机连接器仍在后台运行。');
+      }
+      throw err;
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+      if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+    }
+  }
+
+  function sseUrl(path) {
+    const cleanPath = path.startsWith('/') ? path : '/' + path;
+    const sep = cleanPath.includes('?') ? '&' : '?';
+    return `${cleanBase}${cleanPath}${sep}token=${encodeURIComponent(token)}`;
+  }
+
+  return Object.freeze({
+    kind: 'spiceowl-connector',
+    baseUrl: cleanBase,
+    token,
+    version: String(version || ''),
+    capabilities: capabilities && typeof capabilities === 'object' ? { ...capabilities } : {},
+    request,
+    sseUrl,
+    close() {
+      closed = true;
+    },
+  });
+}
+
+export function createSpiceOwlConnectorManager({
+  win = globalThis.window,
+  fetcher = globalThis.fetch,
+  storage = globalThis.sessionStorage,
+  ports = SPICEOWL_CONNECTOR_PORTS,
+} = {}) {
+  let client = null;
+  let connecting = false;
+  let lastProbe = null;
+  let activePairing = null;
+  let epoch = 0;
+  const listeners = new Set();
+
+  const getState = () => ({
+    connected: Boolean(client),
+    connecting,
+    baseUrl: client?.baseUrl || lastProbe?.baseUrl || '',
+    port: client ? Number(new URL(client.baseUrl).port) : (lastProbe?.port || null),
+    version: client?.version || lastProbe?.version || '',
+    capabilities: client?.capabilities ? { ...client.capabilities } : (lastProbe?.capabilities ? { ...lastProbe.capabilities } : {}),
+    ready: Boolean(lastProbe?.ready || client),
+  });
+
+  const publish = () => {
+    const snap = getState();
+    for (const fn of listeners) {
+      try { fn(snap); } catch {}
+    }
+  };
+
+  function disconnect({ clearSaved = true } = {}) {
+    epoch++;
+    activePairing?.cancel?.();
+    activePairing = null;
+    client?.close?.();
+    client = null;
+    connecting = false;
+    if (clearSaved) clearSpiceOwlSession(storage);
+    publish();
+  }
+
+  async function probe() {
+    const info = await probeSpiceOwlConnector({ ports, preferredPort: lastProbe?.port || null, fetcher });
+    lastProbe = info;
+    publish();
+    return info;
+  }
+
+  async function wake({ onStage = () => {} } = {}) {
+    const res = await wakeSpiceOwlConnector({ win, ports, fetcher, onStage });
+    if (res.info) lastProbe = res.info;
+    publish();
+    return res;
+  }
+
+  function adoptGrant(grant) {
+    const generation = ++epoch;
+    client?.close?.();
+    client = createSpiceOwlClient({
+      baseUrl: grant.baseUrl,
+      token: grant.token,
+      version: grant.version,
+      capabilities: grant.capabilities,
+      fetcher,
+      onUnauthorized: () => {
+        if (generation === epoch) disconnect();
+      },
+    });
+    lastProbe = {
+      ready: true,
+      baseUrl: client.baseUrl,
+      port: Number(new URL(client.baseUrl).port),
+      version: client.version,
+      capabilities: client.capabilities,
+    };
+    saveSpiceOwlSession(grant, storage);
+    connecting = false;
+    publish();
+    return client;
+  }
+
+  async function connect({ baseUrl } = {}) {
+    if (connecting) throw Error('正在等待 SpiceOwl Connector 授权…');
+    const targetBase = isLoopbackSpiceOwlUrl(baseUrl)
+      ? normalizeBaseUrl(baseUrl)
+      : (lastProbe?.baseUrl || SPICEOWL_DEFAULT_BASE);
+    connecting = true;
+    publish();
+    const generation = ++epoch;
+    try {
+      activePairing = pairSpiceOwlConnector({ win, baseUrl: targetBase });
+      const grant = await activePairing.result;
+      activePairing = null;
+      if (generation !== epoch) throw Error('连接已取消。');
+      return adoptGrant(grant);
+    } catch (err) {
+      activePairing = null;
+      if (generation === epoch) {
+        connecting = false;
+        publish();
+      }
+      throw err;
+    }
+  }
+
+  async function tryRestoreSession() {
+    if (client) return client;
+    const saved = loadSpiceOwlSession(storage);
+    if (!saved) return null;
+    const health = await probeSpiceOwlPort(Number(new URL(saved.baseUrl).port), { timeout: 900, fetcher });
+    if (!health) {
+      clearSpiceOwlSession(storage);
+      return null;
+    }
+    const candidate = createSpiceOwlClient({
+      baseUrl: saved.baseUrl,
+      token: saved.token,
+      version: health.version || saved.version,
+      capabilities: { ...(saved.capabilities || {}), ...(health.capabilities || {}) },
+      fetcher,
+    });
+    try {
+      await candidate.request('/api/v1/discovery', { timeout: 2000 });
+      candidate.close();
+      return adoptGrant({
+        baseUrl: saved.baseUrl,
+        token: saved.token,
+        version: health.version || saved.version,
+        capabilities: { ...(saved.capabilities || {}), ...(health.capabilities || {}) },
+      });
+    } catch {
+      candidate.close();
+      clearSpiceOwlSession(storage);
+      return null;
+    }
+  }
+
+  function requireClient() {
+    if (!client) throw Error('请先连接本机 SpiceOwl Connector。');
+    return client;
+  }
+
+  function openSshSetup({ alias = '' } = {}) {
+    const c = requireClient();
+    const origin = win?.location?.origin || '';
+    const qs = new URLSearchParams({ origin });
+    if (alias) qs.set('alias', alias);
+    const url = `${c.baseUrl}/ssh/setup?${qs.toString()}`;
+    const popup = win.open(url, '_blank', 'popup,width=680,height=740');
+    if (!popup) return Promise.reject(Error('浏览器阻止了 SSH 配置窗口，请允许弹出窗口后重试。'));
+    return new Promise((resolve) => {
+      let settled = false;
+      let timer = null;
+      let poll = null;
+      const done = (updated) => {
+        if (settled) return;
+        settled = true;
+        win.clearTimeout(timer);
+        win.clearInterval(poll);
+        win.removeEventListener('message', onMsg);
+        resolve({ updated: Boolean(updated) });
+      };
+      const onMsg = (ev) => {
+        if (ev.origin !== c.baseUrl || ev.source !== popup) return;
+        if (ev.data?.type === 'spiceowl.ssh.updated' || ev.data?.type === 'circuitgit.ssh.updated') {
+          done(true);
+        }
+      };
+      win.addEventListener('message', onMsg);
+      timer = win.setTimeout(() => done(false), 1800000);
+      poll = win.setInterval(() => {
+        if (popup.closed) done(true);
+      }, 500);
+    });
+  }
+
+  return Object.freeze({
+    getState,
+    getClient: () => client,
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    probe,
+    wake,
+    connect,
+    tryRestoreSession,
+    disconnect,
+    openSshSetup,
+    async listSshAliases() {
+      const c = requireClient();
+      const wiz = await c.request('/api/wizard/status', { timeout: 15000 });
+      return { aliases: Array.isArray(wiz?.ssh_aliases) ? wiz.ssh_aliases : [] };
+    },
+    async browseRemoteNetlists(args) {
+      const c = requireClient();
+      const body = {};
+      if (args?.host_id) body.host_id = args.host_id;
+      if (args?.ssh_target) body.ssh_target = args.ssh_target;
+      if (args?.path) body.path = args.path;
+      return c.request('/api/library/ssh-browse', { method: 'POST', body, timeout: 35000 });
+    },
+    async importRemoteNetlist(args) {
+      const c = requireClient();
+      const body = { path: args.path };
+      if (args?.host_id) body.host_id = args.host_id;
+      if (args?.ssh_target) body.ssh_target = args.ssh_target;
+      if (args?.include_dependencies !== undefined) body.include_dependencies = Boolean(args.include_dependencies);
+      return c.request('/api/library/ssh-import', { method: 'POST', body, timeout: 45000 });
+    },
+    async exportRemoteSchematic(args) {
+      const c = requireClient();
+      const body = { path: args.path };
+      for (const k of ['host_id', 'ssh_target', 'include_maestro', 'preserve_rnl', 'maestro_view', 'maestro_test', 'cds_lib']) {
+        if (args?.[k] !== undefined && args[k] !== null && args[k] !== '') body[k] = args[k];
+      }
+      return c.request('/api/library/ssh-export-schematic', { method: 'POST', body, timeout: 120000 });
+    },
+  });
+}

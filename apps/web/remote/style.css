@@ -321,3 +321,223 @@
 .cg-remote[data-density="expanded"] .cg-node-welcome > strong {
   font-size: 15px;
 }
+
+/* Direct SpiceOwl Connector AI / ACP panel */
+.cg-so-ai-host {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+.cg-so-ai-host[hidden] { display: none !important; }
+.cg-so-ai {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--cd-surface, #ffffff);
+  color: var(--cd-ink, #162831);
+  font: 12px/1.45 var(--cd-font-sans, system-ui, sans-serif);
+}
+.cg-so-ai-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 6px 8px;
+  background: var(--cd-surface-subtle, #f5f9f7);
+  border-bottom: 1px solid var(--cd-line-soft, #e6efea);
+}
+.cg-so-ai-backend {
+  flex: 1 1 110px;
+  min-width: 90px;
+  max-width: 170px;
+  height: 25px;
+  padding: 0 6px;
+  border: 1px solid var(--cd-line, #d8e3dd);
+  border-radius: 5px;
+  background: var(--cd-surface, #ffffff);
+  color: var(--cd-ink, #162831);
+  font: 500 11px/1 var(--cd-font-sans, system-ui, sans-serif);
+}
+.cg-so-ai-pill {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  background: var(--cd-surface-inset, #eff5f2);
+  color: var(--cd-muted, #60767e);
+}
+.cg-so-ai-pill[data-state="ok"] {
+  background: var(--cd-accent-soft, #e7f6f0);
+  color: var(--cd-accent-ink, #115e48);
+}
+.cg-so-ai-pill[data-state="warn"] {
+  background: var(--cd-warn-soft, #fef7e8);
+  color: var(--cd-warn-ink, #7c4d10);
+}
+.cg-so-ai-btn {
+  flex: none;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--cd-line, #d8e3dd);
+  border-radius: 5px;
+  background: var(--cd-surface, #ffffff);
+  color: var(--cd-ink-2, #3c545d);
+  font: 500 11px/1 var(--cd-font-sans, system-ui, sans-serif);
+  cursor: pointer;
+}
+.cg-so-ai-btn:hover:not(:disabled) {
+  background: var(--cd-surface-hover, #e8f3ee);
+  border-color: var(--cd-accent-line, #afd8c7);
+  color: var(--cd-accent-ink, #115e48);
+}
+.cg-so-ai-btn.is-active {
+  background: var(--cd-accent-soft, #e7f6f0);
+  border-color: var(--cd-accent-line, #afd8c7);
+  color: var(--cd-accent-ink, #115e48);
+}
+.cg-so-ai-btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--cd-muted, #60767e);
+}
+.cg-so-ai-note {
+  margin: 0;
+  padding: 5px 10px;
+  font-size: 11px;
+  background: var(--cd-surface-subtle, #f5f9f7);
+  border-bottom: 1px solid var(--cd-line-soft, #e6efea);
+  color: var(--cd-muted, #60767e);
+}
+.cg-so-ai-note.is-error {
+  background: var(--cd-err-soft, #fef2f0);
+  color: var(--cd-err-ink, #8f281c);
+}
+.cg-so-ai-approvals {
+  flex: none;
+  display: grid;
+  gap: 6px;
+  padding: 6px 8px;
+  background: var(--cd-warn-soft, #fef7e8);
+  border-bottom: 1px solid var(--cd-warn-line, #ebd2a2);
+}
+.cg-so-ai-approval { display: grid; gap: 4px; font-size: 11px; }
+.cg-so-ai-approval pre {
+  margin: 0;
+  padding: 5px 7px;
+  max-height: 110px;
+  overflow: auto;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.85);
+  font: 10.5px/1.4 var(--cd-font-mono, ui-monospace, monospace);
+}
+.cg-so-ai-approval-actions { display: flex; gap: 6px; }
+.cg-so-ai-transcript {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.cg-so-ai-empty {
+  padding: 10px 12px;
+  border: 1px dashed var(--cd-line, #d8e3dd);
+  border-radius: 7px;
+  background: var(--cd-surface-subtle, #f5f9f7);
+  color: var(--cd-ink-2, #3c545d);
+}
+.cg-so-ai-empty strong { display: block; font-size: 12px; color: var(--cd-accent-ink, #115e48); margin-bottom: 4px; }
+.cg-so-ai-empty p { margin: 0; font-size: 11px; color: var(--cd-muted, #60767e); line-height: 1.5; }
+.cg-so-ai-msg {
+  display: grid;
+  gap: 2px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--cd-line-soft, #e6efea);
+  background: var(--cd-surface, #ffffff);
+}
+.cg-so-ai-msg.is-user {
+  background: var(--cd-accent-soft, #e7f6f0);
+  border-color: var(--cd-accent-line, #afd8c7);
+}
+.cg-so-ai-role { font-size: 10px; font-weight: 600; color: var(--cd-muted, #60767e); }
+.cg-so-ai-body {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font: 11.5px/1.5 var(--cd-font-sans, system-ui, sans-serif);
+  color: var(--cd-ink, #162831);
+}
+.cg-so-ai-tool {
+  border: 1px solid var(--cd-line-soft, #e6efea);
+  border-radius: 6px;
+  background: var(--cd-surface-subtle, #f5f9f7);
+  padding: 4px 8px;
+  font-size: 11px;
+}
+.cg-so-ai-tool summary { cursor: pointer; color: var(--cd-ink-2, #3c545d); font-weight: 500; }
+.cg-so-ai-tool pre {
+  margin: 5px 0 0;
+  max-height: 150px;
+  overflow: auto;
+  font: 10.5px/1.4 var(--cd-font-mono, ui-monospace, monospace);
+  color: var(--cd-muted, #60767e);
+}
+.cg-so-ai-form {
+  flex: none;
+  display: grid;
+  gap: 5px;
+  padding: 6px 8px 8px;
+  border-top: 1px solid var(--cd-line-soft, #e6efea);
+  background: var(--cd-surface-subtle, #f5f9f7);
+}
+.cg-so-ai-form textarea {
+  width: 100%;
+  min-height: 44px;
+  max-height: 120px;
+  resize: vertical;
+  padding: 6px 8px;
+  box-sizing: border-box;
+  border: 1px solid var(--cd-line, #d8e3dd);
+  border-radius: 6px;
+  background: var(--cd-surface, #ffffff);
+  color: var(--cd-ink, #162831);
+  font: 11.5px/1.45 var(--cd-font-sans, system-ui, sans-serif);
+}
+.cg-so-ai-form-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cg-so-ai-ctx {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+  color: var(--cd-muted, #60767e);
+}
+.cg-so-ai-send {
+  flex: none;
+  height: 25px;
+  padding: 0 11px;
+  border: 1px solid var(--cd-accent, #178868);
+  border-radius: 5px;
+  background: var(--cd-accent, #178868);
+  color: #ffffff;
+  font: 600 11px/1 var(--cd-font-sans, system-ui, sans-serif);
+  cursor: pointer;
+}
+.cg-so-ai-send:hover:not(:disabled) {
+  background: var(--cd-accent-hover, #126f54);
+  border-color: var(--cd-accent-hover, #126f54);
+}
+.cg-so-ai-send:disabled { opacity: 0.55; cursor: default; }

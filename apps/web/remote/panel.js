@@ -1,6 +1,8 @@
 import {createAssistanceQueue} from '../ai/assistance.js';
 import {createNodeClient} from './client.js';
 import {pairLocal,saveSessionGrant,loadSessionGrant,clearSessionGrant} from './pair.js';
+import {mountSpiceOwlAiPanel} from './spiceowl-ai.js';
+import {SPICEOWL_GUIDE_URL,SPICEOWL_ZIP_URL} from './spiceowl-connector.js';
 import {mount as mountAI} from '../studio/ai/index.js';
 import {ARCHIVED_LIBRARY_IDS,formatLibraryName} from '../library/model.js';
 import {observePanelDensity} from '../../../modules/workspace/panel-density.js';
@@ -85,19 +87,27 @@ export function mountRemoteNode(host) {
   const css=doc.createElement('link');css.rel='stylesheet';css.href=new URL('./style.css',import.meta.url);doc.head.append(css);
   const platformText=String(win.navigator?.userAgentData?.platform||win.navigator?.platform||win.navigator?.userAgent||'');
   const isWindows=/win/i.test(platformText);
+  const useUnifiedSpiceOwl=Boolean(host.spiceowlConnector);
+  const spiceOwlInstallerName=isWindows?'Install SpiceOwl Connector.bat':'Install SpiceOwl Connector.command';
   const oneLineInstall=isWindows
     ? "$env:CHIPDOCK_AUTOSTART='1'; irm https://chipdock-dev.github.io/ChipDock/install.ps1 | iex"
     : "curl -fsSL https://chipdock-dev.github.io/ChipDock/install.sh | CHIPDOCK_AUTOSTART=1 bash";
-  const root=doc.createElement('section');root.className='cg-remote';root.setAttribute('aria-label','连接本机 AI / Codex');
-  root.innerHTML=`<div class="cg-node-welcome">
-    <strong>使用本机 AI 助手（Codex · ACP · MCP）</strong><p>在本机确认授权后，自动复用本机 Codex 登录，并可随时切换 Claude / Gemini / DeepSeek / Cursor / OpenCode / Kimi 或一键配置持久化 MCP，无需填写地址或访问码。</p>
-    <button class="cg-primary" type="button" data-action="local">连接本机 Codex</button>
-    <details class="cg-node-setup"><summary>首次使用？一键安装本机连接器（仅需一次）</summary>
+  const setupHtml=useUnifiedSpiceOwl
+    ? `<details class="cg-node-setup"><summary>首次使用？仅需安装 SpiceOwl Connector（复用同一连接器）</summary>
+      <p>ChipDock 直接复用 <strong>SpiceOwl Connector</strong>（<code>127.0.0.1:8765</code> / <code>spiceowl://start</code>），无需额外下载第二套连接器。下载安装包解压后双击 <code>${spiceOwlInstallerName}</code> 即可。</p>
+      <a href="${SPICEOWL_ZIP_URL}" target="_blank" rel="noopener noreferrer">下载 SpiceOwl Connector (.zip) ↗</a> · <a href="${SPICEOWL_GUIDE_URL}" target="_blank" rel="noopener noreferrer">安装说明 ↗</a>
+    </details>`
+    : `<details class="cg-node-setup"><summary>首次使用？一键安装本机连接器（仅需一次）</summary>
       <p>打开${isWindows?' PowerShell ':' 终端 '}粘贴运行下方命令，脚本会让你选择安装路径、自动下载并注册 <code>circuitgit://</code> 网页一键唤醒（无压缩包安全拦截弹窗）：</p>
       <pre class="cg-node-install-cmd"><code>${oneLineInstall}</code></pre>
       <small>需要 Python 3.11+ 和 Git；不会更改全局 Python 或本机 CLI 设置。安装完成后回来点「连接本机 Codex」即可。</small>
       <a href="${DOCS}" target="_blank" rel="noopener noreferrer">安装与后台自启说明 ↗</a>
-    </details>
+    </details>`;
+  const root=doc.createElement('section');root.className='cg-remote';root.setAttribute('aria-label','连接本机 AI / Codex');
+  root.innerHTML=`<div class="cg-node-welcome">
+    <strong>使用本机 AI 助手（Codex · ACP · MCP）</strong><p>${useUnifiedSpiceOwl?'直接复用本机 SpiceOwl Connector（127.0.0.1:8765），一次授权即可共享 Codex / Claude / Gemini / OpenCode 等 ACP Agent 与持久化 MCP，无需额外下载 ChipDock 连接器。':'在本机确认授权后，自动复用本机 Codex 登录，并可随时切换 Claude / Gemini / DeepSeek / Cursor / OpenCode / Kimi 或一键配置持久化 MCP，无需填写地址或访问码。'}</p>
+    <button class="cg-primary" type="button" data-action="local">${useUnifiedSpiceOwl?'连接本机 SpiceOwl Connector':'连接本机 Codex'}</button>
+    ${setupHtml}
     <details class="cg-node-advanced"><summary>高级：连接自己的服务器</summary>
       <form class="cg-node-connect">
         <label>节点地址<input name="endpoint" type="url" placeholder="https://your-node.example" required autocomplete="off"></label>
@@ -151,12 +161,48 @@ export function mountRemoteNode(host) {
       }
     },
   });
+  const spiceOwlAiHost=doc.createElement('div');
+  spiceOwlAiHost.className='cg-so-ai-host';
+  spiceOwlAiHost.hidden=true;
+  root.append(spiceOwlAiHost);
+  let spiceOwlAi=null;
   let client=null,ai=null,epoch=0,context=null,busy=false,destroyed=false,pairing=null,loginTimer=null,accountReady=true,ownerWindow=null,ownerTimer=null,ownerResolve=null,inflightTurns=0,ownsClient=true;
   let nodeConnectionId=null,onboardingChoice=null,choiceTask=null,projectByLibraryId=new Map();
   const connListeners=new Set();
-  const emitConn=()=>{const state={connected:!!client,connecting:busy&&!client,connectionId:nodeConnectionId,hasChat:!!ai};for(const fn of connListeners)try{fn(state);}catch{}};
-  const pendingDrafts=createAssistanceQueue({element:root,apply:draft=>ai?.queueDraft(draft)||{status:'queued',message:'请先连接并选择现有对话；请求已保留。'},getAvailability:()=>({available:!!ai,message:!client?'尚未连接；请手动连接 Codex，仿真请求已保留。':!ai?'请选择工程并打开对话；请求已保留，不会自动新建。':'请选择或新建目标对话；请求已保留，尚未发送。'})});root.insertBefore(pendingDrafts.element,chat);
-  const queueDraft=draft=>{if(ai)return ai.queueDraft(draft);showConnectionSettings();return pendingDrafts.enqueue(draft);};
+  const isSpiceOwlAiActive=()=>Boolean(host.spiceowlConnector?.getState?.().connected&&spiceOwlAi);
+  const emitConn=()=>{const state={connected:Boolean(client||isSpiceOwlAiActive()),connecting:Boolean((busy&&!client)||host.spiceowlConnector?.getState?.().connecting),connectionId:nodeConnectionId,hasChat:Boolean(ai||isSpiceOwlAiActive())};for(const fn of connListeners)try{fn(state);}catch{}};
+  const pendingDrafts=createAssistanceQueue({element:root,apply:draft=>{if(spiceOwlAi){spiceOwlAi.queueDraft(draft);return {status:'applied'};}return ai?.queueDraft(draft)||{status:'queued',message:'请先连接并选择现有对话；请求已保留。'};},getAvailability:()=>({available:Boolean(ai||spiceOwlAi),message:!(client||spiceOwlAi)?'尚未连接；请手动连接本机连接器，仿真请求已保留。':!(ai||spiceOwlAi)?'请选择工程并打开对话；请求已保留，不会自动新建。':'请选择或新建目标对话；请求已保留，尚未发送。'})});root.insertBefore(pendingDrafts.element,chat);
+  const queueDraft=draft=>{if(spiceOwlAi){spiceOwlAi.queueDraft(draft);return {status:'applied'};}if(ai)return ai.queueDraft(draft);showConnectionSettings();return pendingDrafts.enqueue(draft);};
+  function syncSpiceOwlConnectorAi(){
+    if(!host.spiceowlConnector||destroyed)return;
+    const connectedNow=Boolean(host.spiceowlConnector.getState().connected);
+    if(connectedNow&&!client){
+      if(!spiceOwlAi){
+        spiceOwlAi=mountSpiceOwlAiPanel(spiceOwlAiHost,{
+          connector:host.spiceowlConnector,
+          getActiveCircuit:()=>host.getSpiceOwlCircuit?.()||null,
+          notify:host.notify,
+          onDisconnectConnector:()=>host.spiceowlConnector.disconnect(),
+        });
+        for(const draft of pendingDrafts.take())spiceOwlAi.queueDraft(draft);
+      }
+      spiceOwlAiHost.hidden=false;
+      initialSettings.hidden=true;
+      settingsHome.hidden=true;
+      chat.hidden=true;
+      projectBar.hidden=true;
+      emitConn();
+    }else if(!connectedNow&&spiceOwlAi){
+      spiceOwlAi.destroy();
+      spiceOwlAi=null;
+      spiceOwlAiHost.hidden=true;
+      chat.hidden=false;
+      initialSettings.hidden=false;
+      emitConn();
+    }
+  }
+  const offSpiceOwlConn=host.spiceowlConnector?.subscribe?.(()=>syncSpiceOwlConnectorAi());
+  syncSpiceOwlConnectorAi();
   const listeners=new Set();
   const contextAdapter={getContext:()=>context&&structuredClone(context),subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn);},
     async readSelection(){throw Error('示例画布未绑定到本机工程，请让 AI 读取当前工程源码。');}};
@@ -320,6 +366,9 @@ export function mountRemoteNode(host) {
   }
 
   localButton.onclick=async()=>{
+    if(useUnifiedSpiceOwl&&typeof host.onConnectSpiceOwl==='function'){
+      return host.onConnectSpiceOwl();
+    }
     if(busy||destroyed)return;drop();const generation=epoch;setBusy(true);message('正在连接本机助手…');
     try{
       pairing=pairLocal({win,onReady:()=>message('请在弹出的本机窗口点击“允许并连接”。')});
@@ -485,5 +534,5 @@ export function mountRemoteNode(host) {
   }
   const off=host.registerCommand({id:'ai.remote.connect',menu:'window',label:'连接本机 AI / Codex',run:()=>{parent.setVisible(true);if(!context){showConnectionSettings();(connected.hidden?localButton:openButton).focus();}else ai?.show();}});
   const offAssistance=host.agentAssistance?.registerReceiver(queueDraft);
-  return {queueDraft,takePendingDrafts:()=>[...pendingDrafts.take(),...(ai?.takePendingDrafts?.()||[])],adoptClient,tryResumeSession,syncProjectFromCanvas,syncOnboardingProject,getClient:()=>client,refreshAccount:()=>(client?refreshAccount():Promise.resolve(null)),connectLocal:()=>{parent.setVisible(true);showConnectionSettings();return localButton.onclick();},disconnect,getConnectionState:()=>({connected:!!client,connecting:busy&&!client,connectionId:nodeConnectionId,hasChat:!!ai}),subscribeConnection(fn){connListeners.add(fn);return()=>connListeners.delete(fn);},destroy(){if(destroyed)return;destroyed=true;densityObserver.destroy();connListeners.clear();offAssistance?.();offOnboarding?.();offCanvas?.();drop();pendingDrafts.destroy();off?.();css.remove();root.remove();}};
+  return {queueDraft,takePendingDrafts:()=>[...pendingDrafts.take(),...(ai?.takePendingDrafts?.()||[])],adoptClient,tryResumeSession,syncProjectFromCanvas,syncOnboardingProject,getClient:()=>client,refreshAccount:()=>(client?refreshAccount():Promise.resolve(null)),connectLocal:()=>{parent.setVisible(true);if(useUnifiedSpiceOwl&&typeof host.onConnectSpiceOwl==='function')return host.onConnectSpiceOwl();showConnectionSettings();return localButton.onclick();},disconnect:()=>{host.spiceowlConnector?.disconnect?.();disconnect();},getConnectionState:()=>({connected:Boolean(client||isSpiceOwlAiActive()),connecting:Boolean((busy&&!client)||host.spiceowlConnector?.getState?.().connecting),connectionId:nodeConnectionId,hasChat:Boolean(ai||isSpiceOwlAiActive())}),subscribeConnection(fn){connListeners.add(fn);return()=>connListeners.delete(fn);},destroy(){if(destroyed)return;destroyed=true;densityObserver.destroy();connListeners.clear();offSpiceOwlConn?.();spiceOwlAi?.destroy();spiceOwlAi=null;offAssistance?.();offOnboarding?.();offCanvas?.();drop();pendingDrafts.destroy();off?.();css.remove();root.remove();}};
 }
