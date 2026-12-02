@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createLibraryClient,repositoryPath,validateCatalog,validateLibrary,filterLibraries,classifyLibraryHierarchy,primaryProjectEntry,formatLibraryName,formatViewLabel,displayViewsForCell,isArchivedLibrary,visibleLibraries,LIBRARY_VIEW_TYPES,availableViewTypesForCell,normalizeLiveCatalog,buildCreateViewArgs} from '../../apps/web/library/model.js';
+import {createLibraryClient,repositoryPath,validateCatalog,validateLibrary,filterLibraries,classifyLibraryHierarchy,primaryProjectEntry,formatLibraryName,formatViewLabel,displayViewsForCell,isArchivedLibrary,isArchivedCell,visibleLibraries,prepareLocalLibraries,countArchivedLocalItems,BUILTIN_FIVE_T_OTA_CELL,LIBRARY_VIEW_TYPES,availableViewTypesForCell,normalizeLiveCatalog,buildCreateViewArgs} from '../../apps/web/library/model.js';
 const entry='lib/synthetic/cell/schematic/view.scs',dependency='lib/synthetic/cell/schematic/support/circuit.scs';
 const view={id:'schematic',label:'Synthetic native schematic',kind:'rnl',entry,files:[entry,dependency],level:'@top'};
 const library={schema:'circuitgit.library.v1',id:'synthetic',name:'Synthetic library',description:'Test only',cells:[{id:'cell',name:'Synthetic cell',kind:'circuit',directory:'lib/synthetic/cell',readme:'lib/synthetic/cell/README.md',project_id:null,requires_external_models:false,views:[view,{id:'docs',label:'Readme',kind:'markdown',entry:'lib/synthetic/cell/README.md',files:['lib/synthetic/cell/README.md']}]}]};
@@ -175,4 +175,30 @@ test('normalizeLiveCatalog merges fallback metadata and preserves live views',()
   assert.equal(normalized.libraries[0].cells[0].description,'Two-stage OTA');
   assert.equal(normalized.libraries[0].cells[0].readme,'lib/demo/ota/README.md');
   assert.equal(normalized.libraries[0].cells[0].views.length,1);
+});
+
+test('prepareLocalLibraries places built-in 5T-OTA in basics and archives rc-smoke unless includeArchived is true',()=>{
+  const raw=[
+    {id:'pipetisar-real',name:'PIPE–TI–SAR',cells:[{id:'TB_PIPE_RS9_N06',name:'TB',kind:'testbench',views:[]}]},
+    {id:'pipetisar-research',name:'Research',cells:[]},
+    {id:'pipesar-original',name:'Original',cells:[]},
+    {id:'basics',name:'基础电路',cells:[
+      {id:'rc-smoke',name:'RC smoke',kind:'testbench',views:[]},
+      {id:'cmos-inverter',name:'CMOS 反相器',kind:'circuit',views:[]},
+    ]},
+  ];
+  assert.equal(isArchivedCell('rc-smoke'),true);
+  assert.equal(isArchivedCell('five-t-ota'),false);
+  assert.deepEqual(countArchivedLocalItems(raw),{libraries:2,cells:1,total:3});
+
+  const def=prepareLocalLibraries(raw,{includeArchived:false,includeBuiltinReference:true});
+  assert.deepEqual(def.map(l=>l.id),['pipetisar-real','basics']);
+  const basics=def.find(l=>l.id==='basics');
+  assert.deepEqual(basics.cells.map(c=>c.id),['five-t-ota','cmos-inverter']);
+  assert.equal(basics.cells[0].builtinReference,true);
+  assert.equal(basics.cells[0].entry??basics.cells[0].views[0].entry,BUILTIN_FIVE_T_OTA_CELL.views[0].entry);
+
+  const withArch=prepareLocalLibraries(raw,{includeArchived:true,includeBuiltinReference:true});
+  assert.equal(withArch.length,4);
+  assert.deepEqual(withArch.find(l=>l.id==='basics').cells.map(c=>c.id),['five-t-ota','rc-smoke','cmos-inverter']);
 });

@@ -5,13 +5,20 @@ import {
   formatLibraryName,
   formatViewLabel,
   displayViewsForCell,
-  isArchivedLibrary,
-  visibleLibraries,
+  prepareLocalLibraries,
+  countArchivedLocalItems,
   availableViewTypesForCell,
   normalizeLiveCatalog,
   buildCreateViewArgs,
 } from './model.js';
 import {verilogaModuleBasename} from './veriloga.js';
+
+function formatBytes(bytes){
+  if(!Number.isFinite(bytes)||bytes<0)return '';
+  if(bytes<1024)return `${bytes} B`;
+  if(bytes<1024*1024)return `${(bytes/1024).toFixed(1)} KB`;
+  return `${(bytes/(1024*1024)).toFixed(2)} MB`;
+}
 
 /** Library browser & CRUD manager paired with the existing RNL workspace; only explicit opens load circuit files. */
 export function mountLibraryManager({
@@ -20,6 +27,9 @@ export function mountLibraryManager({
   onOpen,
   onOpenVerilogA=null,
   onReference,
+  getReferenceSource=null,
+  onImportLocal=null,
+  remoteLibrary=null,
   onSelection=()=>{},
   notify=()=>{},
   client=createLibraryClient(),
@@ -31,28 +41,87 @@ export function mountLibraryManager({
   const button=(label,action)=>{const b=el('button',label);b.type='button';b.onclick=action;return b;};
   const css=el('link');css.rel='stylesheet';css.href=new URL('./style.css',import.meta.url).href;document.head.append(css);
   const dialog=el('dialog',undefined,'cg-library-manager');dialog.setAttribute('aria-label','Library Manager');
-  const head=el('header'),title=el('h2','Library Manager'),close=button('关闭',()=>dialog.close());head.append(title,close);
-  const tools=el('div',undefined,'cg-library-tools'),search=el('input');search.type='search';search.placeholder='搜索项目、顶层或子模块';search.setAttribute('aria-label','搜索库、单元或视图');
-  const archiveLabel=el('label',undefined,'cg-library-archive-toggle'),archiveToggle=document.createElement('input');archiveToggle.type='checkbox';archiveToggle.checked=false;archiveLabel.append(archiveToggle,document.createTextNode('显示历史归档库'));archiveLabel.hidden=true;
-  const refresh=button('刷新目录',()=>void load()),reference=button('回到 5T-OTA 示例',()=>void openReference());tools.append(search,archiveLabel,refresh,reference);
+
+  // Header with Local vs Remote Library tabs
+  const head=el('header'),headLeft=el('div',undefined,'cg-library-head-left'),title=el('h2','Library Manager');
+  const scopeTabs=el('div',undefined,'cg-library-scope-tabs');scopeTabs.setAttribute('role','tablist');
+  const localTabBtn=el('button',undefined,'cg-library-scope-tab is-active');localTabBtn.type='button';localTabBtn.setAttribute('role','tab');localTabBtn.setAttribute('aria-selected','true');localTabBtn.dataset.scope='local';localTabBtn.append(document.createTextNode('本地电路库'));
+  const remoteTabBtn=el('button',undefined,'cg-library-scope-tab');remoteTabBtn.type='button';remoteTabBtn.setAttribute('role','tab');remoteTabBtn.setAttribute('aria-selected','false');remoteTabBtn.dataset.scope='remote';
+  const remoteTabBadge=el('span','未连接','cg-library-scope-badge is-offline');
+  remoteTabBtn.append(document.createTextNode('远端服务器库'),remoteTabBadge);
+  if(remoteLibrary){scopeTabs.append(localTabBtn,remoteTabBtn);}else{scopeTabs.hidden=true;}
+  headLeft.append(title,scopeTabs);
+  const close=button('关闭',()=>dialog.close());head.append(headLeft,close);
+
+  // --- Pane 1: Local / Built-in Libraries ---
+  const localPane=el('div',undefined,'cg-library-pane');localPane.dataset.scopePane='local';
+  const tools=el('div',undefined,'cg-library-tools'),search=el('input');search.type='search';search.placeholder='搜索本地项目、5T-OTA、顶层或子模块';search.setAttribute('aria-label','搜索库、单元或视图');
+  const archiveLabel=el('label',undefined,'cg-library-archive-toggle'),archiveToggle=document.createElement('input');archiveToggle.type='checkbox';archiveToggle.checked=false;archiveLabel.append(archiveToggle,document.createTextNode('显示历史归档'));archiveLabel.hidden=true;
+  const refresh=button('刷新目录',()=>void load());
+  tools.append(search,archiveLabel,refresh);
+  if(typeof onImportLocal==='function'){
+    const importLocalBtn=button('+ 导入本地网表',()=>{dialog.close();onImportLocal();});
+    tools.append(importLocalBtn);
+  }
+  const reference=button('打开 5T-OTA',()=>void openReference());
+  if(typeof onReference==='function')tools.append(reference);
   const crudBar=el('div',undefined,'cg-library-crud-bar');
   const crudDrawer=el('form',undefined,'cg-library-crud-drawer');crudDrawer.hidden=true;
   const status=el('p',undefined,'cg-library-status');status.setAttribute('role','status');
   const columns=el('div',undefined,'cg-library-columns');
   function column(label,key){const box=el('label'),name=el('span',label),select=el('select');select.size=10;select.dataset.libraryField=key;select.setAttribute('aria-label',label);box.append(name,select);columns.append(box);return select;}
-  const libraries=column('Project / Library · 项目','library'),cells=column('Hierarchy · 顶层与模块','cell'),views=column('View · 视图','view');
+  const libraries=column('Project / Library · 本地项目','library'),cells=column('Hierarchy · 顶层与模块','cell'),views=column('View · 视图','view');
   const description=el('div',undefined,'cg-library-description'),crumb=el('strong'),summary=el('p'),dependency=el('p'),identity=el('details'),identityTitle=el('summary','文件与身份'),identityText=el('pre');identity.append(identityTitle,identityText);description.append(crumb,summary,dependency,identity);
   const preview=el('section',undefined,'cg-library-preview');preview.hidden=true;const previewTitle=el('h3'),previewText=el('pre'),previewFiles=el('label','视图文件'),previewFile=el('select');previewFile.setAttribute('aria-label','视图文件');previewFiles.style.cssText='display:grid;gap:5px';previewFile.style.cssText='width:100%;font:inherit;padding:5px';previewFiles.append(previewFile);preview.append(previewFiles,previewTitle,previewText);
-  const footer=el('footer'),basis=el('span','按项目统一管理；打开顶层原理图后可双击下钻任意子模块'),footerActions=el('div',undefined,'cg-library-footer-actions'),openTop=button('打开项目顶层',()=>void openProjectTop()),open=button('打开视图',()=>void openSelected());footerActions.append(openTop,open);footer.append(basis,footerActions);
-  dialog.append(head,tools,crudBar,crudDrawer,status,columns,description,preview,footer);document.body.append(dialog);
-  const launcher=button('电路库',()=>show());launcher.id='studio-library-button';launcher.title='按项目与顶层层级浏览并切换电路';toolbar.append(launcher);
-  const entry=el('section',undefined,'cg-library-entry');entry.append(el('strong','项目与电路库'),el('p','Project → 顶层原理图 → 双击下钻子模块'),button('打开 Library Manager',()=>show()));libraryPane?.prepend(entry);
+  const footer=el('footer'),basis=el('span','本地 / 内置电路库；打开顶层原理图后可双击下钻任意子模块'),footerActions=el('div',undefined,'cg-library-footer-actions'),openTop=button('打开项目顶层',()=>void openProjectTop()),open=button('打开视图',()=>void openSelected());footerActions.append(openTop,open);footer.append(basis,footerActions);
+  localPane.append(tools,crudBar,crudDrawer,status,columns,description,preview,footer);
+
+  // --- Pane 2: Remote EDA Server Libraries (Virtuoso / SSH via SpiceOwl Connector) ---
+  const remotePane=el('div',undefined,'cg-library-pane');remotePane.dataset.scopePane='remote';remotePane.hidden=true;
+  dialog.append(head,localPane,remotePane);document.body.append(dialog);
+
+  const launcher=button('电路库',()=>show());launcher.id='studio-library-button';launcher.title='浏览并切换本地电路库与远端 Virtuoso / SSH 电路库';toolbar.append(launcher);
+  const entry=el('section',undefined,'cg-library-entry');
+  entry.append(el('strong','项目与电路库'),el('p',remoteLibrary?'区分本地内置库与远端 Virtuoso / SSH 服务器库':'Project → 顶层原理图 → 双击下钻子模块'));
+  if(remoteLibrary){
+    const row=el('div',undefined,'cg-library-entry-actions');
+    row.append(button('本地电路库',()=>show({tab:'local'})),button('远端服务器库',()=>show({tab:'remote'})));
+    entry.append(row);
+  }else{
+    entry.append(button('打开 Library Manager',()=>show()));
+  }
+  libraryPane?.prepend(entry);
+  let activeScope='local';
   let data=[],errors=[],loaded=false,busy=false,loading=false,request=null,disposed=false;
   let previewValue=null,previewRequest=null;
   let selected={library:null,cell:null,view:null},selectionKey='';
   let usingLiveCatalog=false,liveBaseCommit=null,liveCapabilities=null,publishedFallback=null;
   let crudMode=null,crudBusy=false,crudError='',crudForm={};
   const bridgeConnected=()=>bridge?.getState?.()?.connected===true;
+  const remoteConnected=()=>Boolean(remoteLibrary?.isConnected?.());
+
+  // Remote Library Manager state (Virtuoso cds.lib + SSH directory browser)
+  const remoteState={
+    hosts:[],
+    hostsLoaded:false,
+    hostsLoading:false,
+    selectedHost:'',
+    path:'~',
+    cwd:'',
+    parent:null,
+    entries:[],
+    cdsLibraries:[],
+    virtuosoContext:null,
+    selectedEntryPath:'',
+    filter:'',
+    includeMaestro:true,
+    preserveRnl:true,
+    maestroView:'',
+    busy:false,
+    busyMessage:'',
+    error:'',
+    truncated:false,
+  };
   const options=(node,items,current,label)=>{node.replaceChildren(...items.map(item=>{const text=label(item),opt=new Option(text,item.id);opt.title=text;return opt;}));node.value=items.some(item=>item.id===current)?current:items[0]?.id||'';node.disabled=busy||loading||crudBusy||!items.length;};
   function populateCells(library,current){
     if(!library||!library.cells.length){cells.replaceChildren();cells.value='';cells.disabled=true;return null;}
@@ -87,7 +156,14 @@ export function mountLibraryManager({
     cells.disabled=busy||loading||crudBusy||!library.cells.length;
     return h;
   }
-  function selection(){const library=data.find(x=>x.id===libraries.value),cell=library?.cells.find(x=>x.id===cells.value),cellViews=displayViewsForCell(cell,{library,libraries:data}),view=cellViews.find(x=>x.id===views.value);return {library,cell,view};}
+  function selection(){
+    const displayLibs=prepareLocalLibraries(data,{includeArchived:archiveToggle.checked||Boolean(search.value.trim()),includeBuiltinReference:typeof onReference==='function'});
+    const library=displayLibs.find(x=>x.id===libraries.value)||data.find(x=>x.id===libraries.value);
+    const cell=library?.cells.find(x=>x.id===cells.value);
+    const cellViews=displayViewsForCell(cell,{library,libraries:displayLibs});
+    const view=cellViews.find(x=>x.id===views.value);
+    return {library,cell,view};
+  }
   function liveViewClient(value){
     const base=new URL('https://circuitgit.local/library-files/');
     return createLibraryClient({
@@ -148,7 +224,14 @@ export function mountLibraryManager({
     const connected=bridgeConnected();
     if(!connected){
       crudDrawer.hidden=true;
-      crudBar.append(el('span','连接本机工作台后可直接新建电路库、单元与视图。','cg-library-crud-hint'));
+      if(remoteConnected()){
+        crudBar.append(el('span','本机 SpiceOwl Connector 已连接；远端 Virtuoso / SSH 电路库请在上方「远端服务器库」中直接浏览。','cg-library-crud-hint'));
+        const goRemote=button('打开远端服务器库 →',()=>setActiveScope('remote'));
+        goRemote.disabled=busy||loading||crudBusy;
+        crudBar.append(goRemote);
+        return;
+      }
+      crudBar.append(el('span','连接本机工作台后可直接新建本地电路库、单元与视图，或浏览远端 Virtuoso 服务器库。','cg-library-crud-hint'));
       if(typeof onConnect==='function'){
         const connectBtn=button('连接本机',()=>void onConnect());
         connectBtn.disabled=busy||loading||crudBusy;
@@ -344,13 +427,512 @@ export function mountLibraryManager({
       if(!disposed)render();
     }
   }
+  function syncScopeTabs(){
+    const isRemote=activeScope==='remote'&&Boolean(remoteLibrary);
+    localPane.hidden=isRemote;
+    remotePane.hidden=!isRemote;
+    localTabBtn.classList.toggle('is-active',!isRemote);
+    localTabBtn.setAttribute('aria-selected',String(!isRemote));
+    remoteTabBtn.classList.toggle('is-active',isRemote);
+    remoteTabBtn.setAttribute('aria-selected',String(isRemote));
+    if(remoteLibrary){
+      const conn=remoteConnected();
+      remoteTabBadge.textContent=conn?'已连接':'未连接';
+      remoteTabBadge.classList.toggle('is-offline',!conn);
+    }
+  }
+  function setActiveScope(nextScope){
+    const target=nextScope==='remote'&&remoteLibrary?'remote':'local';
+    if(activeScope===target){
+      syncScopeTabs();
+      if(target==='remote')renderRemotePane();
+      return;
+    }
+    activeScope=target;
+    syncScopeTabs();
+    if(target==='remote'){
+      renderRemotePane();
+      if(remoteConnected()&&!remoteState.hostsLoaded&&!remoteState.hostsLoading){
+        void loadRemoteHosts({autoBrowse:true});
+      }else if(remoteConnected()&&remoteState.selectedHost&&!remoteState.cwd&&!remoteState.busy){
+        void browseRemote(remoteState.path||'~');
+      }
+    }else{
+      render();
+      if(!loaded||(bridgeConnected()&&!usingLiveCatalog))void load();
+    }
+  }
+  localTabBtn.onclick=()=>setActiveScope('local');
+  remoteTabBtn.onclick=()=>setActiveScope('remote');
+
+  async function loadRemoteHosts({autoBrowse=false}={}){
+    if(!remoteLibrary||!remoteConnected()||remoteState.hostsLoading||disposed)return;
+    remoteState.hostsLoading=true;
+    remoteState.error='';
+    renderRemotePane();
+    try{
+      const rows=await remoteLibrary.listHosts();
+      if(disposed)return;
+      remoteState.hosts=Array.isArray(rows)?rows:[];
+      remoteState.hostsLoaded=true;
+      if(!remoteState.selectedHost&&remoteState.hosts.length){
+        remoteState.selectedHost=remoteState.hosts[0].value;
+      }
+      if(autoBrowse&&remoteState.selectedHost&&!remoteState.cwd){
+        remoteState.hostsLoading=false;
+        await browseRemote(remoteState.path||'~');
+        return;
+      }
+    }catch(error){
+      if(!disposed)remoteState.error=error?.message||String(error);
+    }finally{
+      remoteState.hostsLoading=false;
+      if(!disposed)renderRemotePane();
+    }
+  }
+
+  function currentRemoteHostArgs(){
+    const selectedObj=remoteState.hosts.find(h=>h.value===remoteState.selectedHost);
+    if(selectedObj?.host_id)return {host_id:selectedObj.host_id,ssh_target:selectedObj.ssh_target||selectedObj.host_id};
+    const raw=String(remoteState.selectedHost||'').trim();
+    return raw?{ssh_target:raw}:{};
+  }
+
+  async function browseRemote(targetPath){
+    if(!remoteLibrary||!remoteConnected()||remoteState.busy||disposed)return;
+    const hostArgs=currentRemoteHostArgs();
+    if(!hostArgs.host_id&&!hostArgs.ssh_target){
+      remoteState.error='请先选择一台远端 EDA / SSH 服务器。';
+      renderRemotePane();
+      return;
+    }
+    remoteState.busy=true;
+    remoteState.busyMessage='正在读取远端目录、cds.lib 与 Virtuoso 视图…';
+    remoteState.error='';
+    remoteState.selectedEntryPath='';
+    renderRemotePane();
+    try{
+      const nextPath=String(targetPath??remoteState.path??'~').trim()||'~';
+      const res=await remoteLibrary.browse({...hostArgs,path:nextPath});
+      if(disposed)return;
+      remoteState.cwd=res?.cwd||'';
+      remoteState.path=remoteState.cwd||nextPath;
+      remoteState.parent=res?.parent||null;
+      remoteState.entries=Array.isArray(res?.entries)?res.entries:[];
+      remoteState.cdsLibraries=Array.isArray(res?.cds_libraries)?res.cds_libraries:[];
+      remoteState.virtuosoContext=(res?.virtuoso_context&&typeof res.virtuoso_context==='object')?res.virtuoso_context:null;
+      const mviews=remoteState.virtuosoContext?.maestro_views||[];
+      if(mviews.length){
+        if(!mviews.some(m=>m.name===remoteState.maestroView))remoteState.maestroView=mviews[0].name;
+      }else{
+        remoteState.maestroView='';
+      }
+      remoteState.truncated=Boolean(res?.truncated);
+    }catch(error){
+      if(!disposed)remoteState.error=error?.message||String(error);
+    }finally{
+      remoteState.busy=false;
+      remoteState.busyMessage='';
+      if(!disposed)renderRemotePane();
+    }
+  }
+
+  async function openRemoteSchematic(targetPath){
+    if(!remoteLibrary||!remoteConnected()||remoteState.busy||disposed)return;
+    const hostArgs=currentRemoteHostArgs();
+    const target=String(targetPath||remoteState.virtuosoContext?.schematic_dir||remoteState.cwd||'').trim();
+    if((!hostArgs.host_id&&!hostArgs.ssh_target)||!target){
+      remoteState.error='请先选中或进入一个 Virtuoso schematic 视图目录。';
+      renderRemotePane();
+      return;
+    }
+    remoteState.busy=true;
+    remoteState.busyMessage=remoteState.preserveRnl
+      ?(remoteState.includeMaestro
+        ?'正在远端导出 Virtuoso 原理图网表、保留 RNL 坐标并解析 Maestro 配置（约 6–15 秒）…'
+        :'正在远端导出 Virtuoso 原理图网表并保留原图坐标与连线（RNL，约 6–15 秒）…')
+      :'正在远端导出 Virtuoso schematic 网表…';
+    remoteState.error='';
+    renderRemotePane();
+    try{
+      const res=await remoteLibrary.exportSchematic({
+        ...hostArgs,
+        path:target,
+        include_maestro:Boolean(remoteState.includeMaestro),
+        preserve_rnl:Boolean(remoteState.preserveRnl),
+        ...(remoteState.maestroView?{maestro_view:remoteState.maestroView}:{}),
+        ...(remoteState.virtuosoContext?.cds_lib?{cds_lib:remoteState.virtuosoContext.cds_lib}:{}),
+      });
+      if(disposed)return;
+      const sshLabel=hostArgs.ssh_target||hostArgs.host_id||'ssh';
+      const fileName=res.file_name||(res.cell_name?`${res.cell_name}.scs`:'exported_schematic.scs');
+      const projectName=res.lib_name||res.cell_name||fileName.replace(/\.[^.]+$/,'')||fileName;
+      if(dialog.open)dialog.close();
+      await remoteLibrary.onImportRemote?.({
+        origin:'ssh',
+        fromSchematic:true,
+        sshTarget:sshLabel,
+        libName:res.lib_name||'',
+        cellName:res.cell_name||'',
+        viewName:res.view_name||'schematic',
+        remotePath:res.remote_path||target,
+        remoteDir:res.remote_dir||'',
+        cdsLib:res.cds_lib||'',
+        projectName,
+        entryPath:fileName,
+        fileName,
+        text:res.text,
+        supportFiles:res.support_files||{},
+        maestroApplied:Boolean(res.maestro_applied),
+        maestroConfig:res.maestro_config||null,
+        detectedMaestro:res.detected_maestro||[],
+        rnlApplied:Boolean(res.rnl_applied),
+        rnlStats:res.rnl_stats||null,
+        oaTool:res.oa_tool||null,
+        warnings:Array.isArray(res.warnings)?res.warnings:[],
+        skipped:[],
+      });
+    }catch(error){
+      if(!disposed){
+        remoteState.error=error?.message||String(error);
+        notify(remoteState.error,{kind:'error'});
+      }
+    }finally{
+      remoteState.busy=false;
+      remoteState.busyMessage='';
+      if(!disposed)renderRemotePane();
+    }
+  }
+
+  async function openRemoteNetlist(filePath){
+    if(!remoteLibrary||!remoteConnected()||remoteState.busy||disposed)return;
+    const hostArgs=currentRemoteHostArgs();
+    const target=String(filePath||remoteState.selectedEntryPath||'').trim();
+    if((!hostArgs.host_id&&!hostArgs.ssh_target)||!target)return;
+    remoteState.busy=true;
+    remoteState.busyMessage='正在拉取远端网表及同目录相对 include 依赖…';
+    remoteState.error='';
+    renderRemotePane();
+    try{
+      const res=await remoteLibrary.importNetlist({
+        ...hostArgs,
+        path:target,
+        include_dependencies:true,
+      });
+      if(disposed)return;
+      const sshLabel=hostArgs.ssh_target||hostArgs.host_id||'ssh';
+      const fileName=res.file_name||target.split('/').pop()||'remote_netlist.scs';
+      const projectName=fileName.replace(/\.[^.]+$/,'')||fileName;
+      if(dialog.open)dialog.close();
+      await remoteLibrary.onImportRemote?.({
+        origin:'ssh',
+        fromSchematic:false,
+        sshTarget:sshLabel,
+        remotePath:res.remote_path||target,
+        remoteDir:res.remote_dir||'',
+        projectName,
+        entryPath:fileName,
+        fileName,
+        text:res.text,
+        supportFiles:res.support_files||{},
+        rnlApplied:/@RNL\s*\(/.test(res.text||''),
+        warnings:Array.isArray(res.warnings)?res.warnings:[],
+        skipped:Array.isArray(res.skipped)?res.skipped:[],
+      });
+    }catch(error){
+      if(!disposed){
+        remoteState.error=error?.message||String(error);
+        notify(remoteState.error,{kind:'error'});
+      }
+    }finally{
+      remoteState.busy=false;
+      remoteState.busyMessage='';
+      if(!disposed)renderRemotePane();
+    }
+  }
+
+  function renderRemotePane(){
+    if(!remoteLibrary)return;
+    remotePane.replaceChildren();
+    if(!remoteConnected()){
+      const card=el('div',undefined,'cg-library-remote-connect');
+      card.append(
+        el('strong','连接本机 SpiceOwl Connector 以浏览远端 Virtuoso / SSH 电路库'),
+        el('p','连接后可像 Cadence Library Manager 一样直接浏览远端 EDA 服务器上的 cds.lib、Virtuoso Library / Cell / Schematic / Maestro 视图与 Spectre/SPICE 网表，并一键保留原图 RNL 坐标打开到 ChipDock 画布。'),
+      );
+      const act=el('div',undefined,'cg-library-remote-connect-actions');
+      const connBtn=button('连接本机 SpiceOwl Connector',()=>void remoteLibrary.onConnect?.());
+      connBtn.className='is-primary';
+      act.append(connBtn,button('返回本地电路库',()=>setActiveScope('local')));
+      card.append(act);
+      remotePane.append(card);
+      return;
+    }
+
+    // 1. Server selector & path bar
+    const hostBar=el('div',undefined,'cg-library-remote-bar');
+    const hostSel=document.createElement('select');
+    hostSel.className='cg-library-remote-host';
+    hostSel.setAttribute('aria-label','选择远端 EDA 服务器');
+    hostSel.disabled=remoteState.busy||remoteState.hostsLoading;
+    if(!remoteState.hosts.length){
+      hostSel.append(new Option(remoteState.hostsLoading?'读取服务器列表中…':'暂无已配置服务器',''));
+    }else{
+      for(const h of remoteState.hosts){
+        hostSel.append(new Option(h.label||h.value,h.value));
+      }
+      hostSel.value=remoteState.hosts.some(h=>h.value===remoteState.selectedHost)?remoteState.selectedHost:remoteState.hosts[0].value;
+      remoteState.selectedHost=hostSel.value;
+    }
+    hostSel.onchange=()=>{
+      remoteState.selectedHost=hostSel.value;
+      remoteState.path='~';
+      remoteState.cwd='';
+      remoteState.entries=[];
+      remoteState.cdsLibraries=[];
+      remoteState.virtuosoContext=null;
+      void browseRemote('~');
+    };
+    const refreshHostsBtn=button(remoteState.hostsLoading?'刷新中…':'刷新服务器',()=>void loadRemoteHosts({autoBrowse:false}));
+    refreshHostsBtn.disabled=remoteState.busy||remoteState.hostsLoading;
+    hostBar.append(hostSel,refreshHostsBtn);
+    if(typeof remoteLibrary.openSshSetup==='function'){
+      const setupBtn=button('+ 配置 SSH',async()=>{
+        try{
+          const res=await remoteLibrary.openSshSetup({alias:remoteState.selectedHost||''});
+          if(res?.updated)await loadRemoteHosts({autoBrowse:true});
+        }catch(err){
+          remoteState.error=err?.message||String(err);
+          renderRemotePane();
+        }
+      });
+      setupBtn.disabled=remoteState.busy;
+      hostBar.append(setupBtn);
+    }
+    remotePane.append(hostBar);
+
+    const pathBar=el('div',undefined,'cg-library-remote-bar');
+    const upBtn=button('↑ 上级',()=>{if(remoteState.parent)void browseRemote(remoteState.parent);});
+    upBtn.disabled=remoteState.busy||!remoteState.parent;
+    const homeBtn=button('~',()=>void browseRemote('~'));
+    homeBtn.title='返回用户主目录';
+    homeBtn.disabled=remoteState.busy;
+    const pathInput=document.createElement('input');
+    pathInput.type='text';
+    pathInput.className='cg-library-remote-path';
+    pathInput.value=remoteState.path||'~';
+    pathInput.placeholder='~ 或 /eda/project/lib';
+    pathInput.setAttribute('aria-label','远端目录路径');
+    pathInput.disabled=remoteState.busy;
+    pathInput.oninput=()=>{remoteState.path=pathInput.value;};
+    pathInput.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();void browseRemote(remoteState.path||'~');}});
+    const goBtn=button(remoteState.busy?'读取中…':'前往',()=>void browseRemote(remoteState.path||'~'));
+    goBtn.disabled=remoteState.busy;
+    const filterInput=document.createElement('input');
+    filterInput.type='search';
+    filterInput.className='cg-library-remote-filter';
+    filterInput.value=remoteState.filter;
+    filterInput.placeholder='过滤库 / 单元 / 网表…';
+    filterInput.setAttribute('aria-label','过滤远端条目');
+    filterInput.oninput=()=>{
+      const pos=filterInput.selectionStart;
+      remoteState.filter=filterInput.value;
+      renderRemotePane();
+      const nextFilter=remotePane.querySelector('.cg-library-remote-filter');
+      if(nextFilter){
+        nextFilter.focus();
+        if(Number.isInteger(pos))try{nextFilter.setSelectionRange(pos,pos);}catch{}
+      }
+    };
+    pathBar.append(upBtn,homeBtn,pathInput,goBtn,filterInput);
+    remotePane.append(pathBar);
+
+    // 2. Detected cds.lib Virtuoso libraries strip
+    const q=remoteState.filter.trim().toLowerCase();
+    const visibleCds=remoteState.cdsLibraries.filter(lib=>!q||String(lib.name||'').toLowerCase().includes(q));
+    if(remoteState.cdsLibraries.length){
+      const cdsBar=el('div',undefined,'cg-library-remote-cds');
+      cdsBar.append(el('span',`cds.lib 识别到 ${remoteState.cdsLibraries.length} 个 Virtuoso 库：`,'cg-library-remote-cds-title'));
+      for(const lib of visibleCds.slice(0,24)){
+        const b=button(lib.name,()=>void browseRemote(lib.path));
+        b.title=lib.path;
+        b.disabled=remoteState.busy;
+        cdsBar.append(b);
+      }
+      remotePane.append(cdsBar);
+    }
+
+    if(remoteState.error){
+      remotePane.append(el('p',remoteState.error,'cg-library-remote-error'));
+    }
+
+    const rStatus=el('p',undefined,'cg-library-status');
+    rStatus.setAttribute('role','status');
+    if(remoteState.busy){
+      rStatus.textContent=remoteState.busyMessage||'正在访问远端服务器…';
+    }else if(remoteState.cwd){
+      const vctx=remoteState.virtuosoContext;
+      rStatus.textContent=`当前目录：${remoteState.cwd} · ${remoteState.entries.length} 项${remoteState.truncated?'（已截断）':''}${vctx?` · Virtuoso ${vctx.lib_name||''}/${vctx.cell_name||''}`:''}`;
+    }else{
+      rStatus.textContent='选择上方服务器并点击「前往」，即可浏览远端 Virtuoso 库与网表。';
+    }
+    remotePane.append(rStatus);
+
+    // 3. Split browser (Left: directories / Virtuoso cells / netlists, Right: inspector + open action)
+    const split=el('div',undefined,'cg-library-remote-split');
+    const listBox=el('div',undefined,'cg-library-remote-list');
+    const visibleEntries=remoteState.entries.filter(item=>!q||String(item.name||'').toLowerCase().includes(q));
+    if(!visibleEntries.length){
+      listBox.append(el('div',remoteState.busy?'正在读取远端目录…':(remoteState.cwd?'当前目录下没有匹配的文件夹、Virtuoso 单元或网表。':'请先选择服务器浏览远端目录。'),'cg-library-remote-empty'));
+    }else{
+      for(const item of visibleEntries){
+        const row=document.createElement('button');
+        row.type='button';
+        row.className='cg-library-remote-item'+(remoteState.selectedEntryPath===item.path?' is-selected':'');
+        const icon=item.virtuoso_kind==='cell'||item.virtuoso_kind==='schematic_view'
+          ?'⚡ '
+          :item.kind==='dir'
+            ?'📁 '
+            :'📄 ';
+        row.append(el('span',icon+item.name,'cg-library-remote-item-name'));
+        const tags=el('span',undefined,'cg-library-remote-tags');
+        if(item.virtuoso_kind==='cell'){
+          tags.append(el('span','原理图','cg-library-remote-tag'));
+          if(Array.isArray(item.maestro_views)&&item.maestro_views.length){
+            tags.append(el('span',`Maestro (${item.maestro_views.length})`,'cg-library-remote-tag is-maestro'));
+          }
+        }else if(item.virtuoso_kind==='schematic_view'){
+          tags.append(el('span','schematic 视图','cg-library-remote-tag'));
+        }else if(item.virtuoso_kind==='maestro_view'){
+          tags.append(el('span','maestro','cg-library-remote-tag is-maestro'));
+        }else if(item.kind==='file'&&Number.isFinite(item.size)){
+          tags.append(el('span',formatBytes(item.size),'cg-library-remote-tag is-file'));
+        }
+        row.append(tags);
+        row.onclick=()=>{
+          remoteState.selectedEntryPath=item.path;
+          renderRemotePane();
+        };
+        row.ondblclick=()=>{
+          if(item.virtuoso_kind==='schematic_view'){
+            void openRemoteSchematic(item.schematic_path||item.path);
+          }else if(item.kind==='dir'){
+            void browseRemote(item.path);
+          }else if(item.kind==='file'){
+            void openRemoteNetlist(item.path);
+          }
+        };
+        listBox.append(row);
+      }
+    }
+
+    const inspector=el('div',undefined,'cg-library-remote-inspector');
+    const selectedItem=remoteState.entries.find(e=>e.path===remoteState.selectedEntryPath)||null;
+    const vctx=remoteState.virtuosoContext;
+
+    if(selectedItem?.virtuoso_kind==='cell'||selectedItem?.virtuoso_kind==='schematic_view'){
+      const schPath=selectedItem.schematic_path||selectedItem.path;
+      inspector.append(
+        el('h3',selectedItem.name),
+        el('p',`Virtuoso ${selectedItem.virtuoso_kind==='cell'?'单元（含 schematic 视图）':'schematic 视图'} · ${schPath}`,'cg-library-remote-meta'),
+      );
+      if(Array.isArray(selectedItem.maestro_views)&&selectedItem.maestro_views.length){
+        inspector.append(el('p',`检测到 Maestro 仿真视图：${selectedItem.maestro_views.join(', ')}`,'cg-library-remote-meta'));
+      }
+      const opts=el('div',undefined,'cg-library-remote-opts');
+      const rnlLab=document.createElement('label'),rnlChk=document.createElement('input');
+      rnlChk.type='checkbox';rnlChk.checked=remoteState.preserveRnl;rnlChk.disabled=remoteState.busy;
+      rnlChk.onchange=()=>{remoteState.preserveRnl=rnlChk.checked;};
+      rnlLab.append(rnlChk,document.createTextNode('保留 Virtuoso 原图坐标与连线 (RNL)'));
+      const maeLab=document.createElement('label'),maeChk=document.createElement('input');
+      maeChk.type='checkbox';maeChk.checked=remoteState.includeMaestro;maeChk.disabled=remoteState.busy;
+      maeChk.onchange=()=>{remoteState.includeMaestro=maeChk.checked;};
+      maeLab.append(maeChk,document.createTextNode('同步解析 Maestro 仿真配置'));
+      opts.append(rnlLab,maeLab);
+      inspector.append(opts);
+      const acts=el('div',undefined,'cg-library-remote-actions');
+      const openBtn=button(remoteState.busy?'正在导出…':'打开远端原理图到画布',()=>void openRemoteSchematic(schPath));
+      openBtn.className='is-primary';openBtn.disabled=remoteState.busy;
+      const enterBtn=button('进入目录查看视图',()=>void browseRemote(selectedItem.path));
+      enterBtn.disabled=remoteState.busy;
+      acts.append(openBtn);
+      if(selectedItem.kind==='dir')acts.append(enterBtn);
+      inspector.append(acts);
+    }else if(selectedItem?.kind==='file'){
+      inspector.append(
+        el('h3',selectedItem.name),
+        el('p',`远端网表文件${Number.isFinite(selectedItem.size)?`（${formatBytes(selectedItem.size)}）`:''} · ${selectedItem.path}`,'cg-library-remote-meta'),
+        el('p','导入时自动附带同目录下的相对 include 依赖文件；若为纯 Spectre/SPICE 网表，ChipDock 将自动用 RNL Solver 布局并绘制原理图。','cg-library-remote-meta'),
+      );
+      const acts=el('div',undefined,'cg-library-remote-actions');
+      const openBtn=button(remoteState.busy?'正在导入…':'导入选中网表到画布',()=>void openRemoteNetlist(selectedItem.path));
+      openBtn.className='is-primary';openBtn.disabled=remoteState.busy;
+      acts.append(openBtn);
+      inspector.append(acts);
+    }else if(selectedItem?.kind==='dir'){
+      inspector.append(
+        el('h3',selectedItem.name),
+        el('p',`远端文件夹 · ${selectedItem.path}`,'cg-library-remote-meta'),
+        el('p','双击或点击下方按钮进入该目录浏览子目录、cds.lib 与电路单元。','cg-library-remote-meta'),
+      );
+      const acts=el('div',undefined,'cg-library-remote-actions');
+      const enterBtn=button('进入目录',()=>void browseRemote(selectedItem.path));
+      enterBtn.className='is-primary';enterBtn.disabled=remoteState.busy;
+      acts.append(enterBtn);
+      inspector.append(acts);
+    }else if(vctx){
+      inspector.append(
+        el('h3',`${vctx.lib_name||'Virtuoso'} / ${vctx.cell_name||''}`),
+        el('p',`已进入 Virtuoso 单元目录（视图：${(vctx.views||[]).join(', ')||'schematic'}）`,'cg-library-remote-meta'),
+      );
+      const opts=el('div',undefined,'cg-library-remote-opts');
+      const rnlLab=document.createElement('label'),rnlChk=document.createElement('input');
+      rnlChk.type='checkbox';rnlChk.checked=remoteState.preserveRnl;rnlChk.disabled=remoteState.busy;
+      rnlChk.onchange=()=>{remoteState.preserveRnl=rnlChk.checked;};
+      rnlLab.append(rnlChk,document.createTextNode('保留 Virtuoso 原图坐标与连线 (RNL)'));
+      const maeLab=document.createElement('label'),maeChk=document.createElement('input');
+      maeChk.type='checkbox';maeChk.checked=remoteState.includeMaestro;maeChk.disabled=remoteState.busy;
+      maeChk.onchange=()=>{remoteState.includeMaestro=maeChk.checked;};
+      maeLab.append(maeChk,document.createTextNode('同步解析 Maestro 仿真配置'));
+      opts.append(rnlLab,maeLab);
+      const mviews=vctx.maestro_views||[];
+      if(mviews.length){
+        const mSel=document.createElement('select');
+        mSel.disabled=remoteState.busy||!remoteState.includeMaestro;
+        for(const mv of mviews)mSel.append(new Option(`Maestro: ${mv.name}`,mv.name));
+        mSel.value=remoteState.maestroView||mviews[0].name;
+        mSel.onchange=()=>{remoteState.maestroView=mSel.value;};
+        opts.append(mSel);
+      }
+      inspector.append(opts);
+      const acts=el('div',undefined,'cg-library-remote-actions');
+      const openBtn=button(remoteState.busy?'正在导出…':'打开当前 Virtuoso 原理图到画布',()=>void openRemoteSchematic(vctx.schematic_dir));
+      openBtn.className='is-primary';openBtn.disabled=remoteState.busy;
+      acts.append(openBtn);
+      inspector.append(acts);
+    }else{
+      inspector.append(
+        el('h3','远端 Virtuoso / SSH 电路库'),
+        el('p','1. 选择上方已连接的 EDA 服务器并浏览目录（若目录含 cds.lib，顶部会自动列出全部 Virtuoso 库，点击直达）；','cg-library-remote-meta'),
+        el('p','2. 单击左侧任意 Virtuoso 单元（⚡ 标记）或网表文件（📄 标记）即可在此查看视图与选项，一键导出并渲染到 ChipDock 画布。','cg-library-remote-meta'),
+      );
+    }
+
+    split.append(listBox,inspector);
+    remotePane.append(split);
+  }
+
   function render(){
-    const archivedCount=data.filter(isArchivedLibrary).length;
-    archiveLabel.hidden=archivedCount===0;
-    if(archivedCount>0)archiveLabel.lastChild.textContent=`显示历史研究归档 (${archivedCount})`;
-    const baseLibs=visibleLibraries(data,{includeArchived:archiveToggle.checked||Boolean(search.value.trim())});
+    syncScopeTabs();
+    const archivedMeta=countArchivedLocalItems(data);
+    archiveLabel.hidden=archivedMeta.total===0;
+    if(archivedMeta.total>0)archiveLabel.lastChild.textContent=`显示历史归档 (${archivedMeta.total})`;
+    const baseLibs=prepareLocalLibraries(data,{
+      includeArchived:archiveToggle.checked||Boolean(search.value.trim()),
+      includeBuiltinReference:typeof onReference==='function',
+    });
     const filtered=filterLibraries(baseLibs,search.value);options(libraries,filtered,selected.library,formatLibraryName);const library=filtered.find(x=>x.id===libraries.value);
-    const hierarchy=populateCells(library,selected.cell);const cell=library?.cells.find(x=>x.id===cells.value);const cellViews=displayViewsForCell(cell,{library,libraries:data});options(views,cellViews,selected.view,formatViewLabel);
+    const hierarchy=populateCells(library,selected.cell);const cell=library?.cells.find(x=>x.id===cells.value);const cellViews=displayViewsForCell(cell,{library,libraries:baseLibs});options(views,cellViews,selected.view,formatViewLabel);
     selected={library:libraries.value,cell:cells.value,view:views.value};const exact=selection();
     renderCrud(exact);
     const canonicalView=exact.view?.backingViewId?exact.cell?.views.find(v=>v.id===exact.view.backingViewId)||exact.view:exact.view;
@@ -363,7 +945,7 @@ export function mountLibraryManager({
           ?`包含本单元引用的 ${exact.view.files.length} 个 Verilog-A (.va) 行为模型；打开后会在原理图同组的「Verilog-A」标签页展示源码。`
           :`Verilog-A 行为模型源码（${exact.view.entry.split('/').pop()}）；打开后会在原理图同组的「Verilog-A」标签页查看端口、参数与完整代码。`)
         :(exact.cell?.description||exact.library?.description||'');
-    dependency.textContent=exact.cell?(exact.cell.requires_external_models?'需要外部模型 · 可查看已有原理图；本页不运行仿真。':'本页只浏览已发布文件；是否可重放仿真请查看单元说明。'):'';
+    dependency.textContent=exact.cell?(exact.cell.builtinReference?'内置 ngspice-47 实跑示例 · 存储在 apps/web/demo/five-t-ota.scs 与 ota-results.json。':exact.cell.requires_external_models?'需要外部模型 · 可查看已有原理图；本页不运行仿真。':'本页只浏览已发布文件；是否可重放仿真请查看单元说明。'):'';
     dependency.className=exact.cell?.requires_external_models?'cg-library-dependency':'';
     identity.hidden=!exact.view;identityText.textContent=exact.view?JSON.stringify({library:exact.library.id,cell:exact.cell.id,project_id:exact.cell.project_id,view:exact.view.id,kind:exact.view.kind,entry:exact.view.entry,files:exact.view.files,...(exact.view.virtualSymbol?{embedded_in:'schematic'}:{}),...(exact.view.sourceLibraryId&&exact.view.sourceLibraryId!==exact.library.id?{source_library:exact.view.sourceLibraryId}:{})},null,2):'';
     const topCell=hierarchy?.primary||null,topRnl=topCell?.views?.find(v=>v.kind==='rnl')||null;
@@ -372,8 +954,9 @@ export function mountLibraryManager({
     openTop.textContent=topCell?`打开项目顶层 (${topCell.name})`:'打开项目顶层';
     open.textContent=busy?'正在打开…':exact.view?.id==='veriloga'?'打开 Verilog-A 代码':exact.view?.id==='symbol'?'打开符号视图':exact.view?.kind==='rnl'?'打开原理图':'查看文件';open.disabled=busy||loading||crudBusy||!exact.view;
     refresh.disabled=reference.disabled=search.disabled=archiveToggle.disabled=busy||loading||crudBusy;close.disabled=busy||crudBusy;
-    const hiddenArchiveNote=archivedCount>0&&!archiveToggle.checked&&!search.value.trim()?`（已隐藏 ${archivedCount} 个历史研究归档库）`:'';
-    if(!busy&&!loading&&loaded)status.textContent=`${filtered.length} 个项目 · ${filtered.reduce((n,l)=>n+l.cells.length,0)} 个单元${hiddenArchiveNote}${usingLiveCatalog?' · 本机实时目录':''}`+(errors.length?` · ${errors.length} 个库读取失败：${errors.map(x=>x.name+'：'+x.message).join('；')}`:'');
+    const hiddenArchiveNote=archivedMeta.total>0&&!archiveToggle.checked&&!search.value.trim()?`（已隐藏 ${archivedMeta.total} 项历史归档）`:'';
+    if(!busy&&!loading&&loaded)status.textContent=`${filtered.length} 个本地项目 · ${filtered.reduce((n,l)=>n+l.cells.length,0)} 个单元${hiddenArchiveNote}${usingLiveCatalog?' · 本机实时目录':''}`+(errors.length?` · ${errors.length} 个库读取失败：${errors.map(x=>x.name+'：'+x.message).join('；')}`:'');
+    if(activeScope==='remote')renderRemotePane();
   }
   async function load({force=false}={}){
     if(busy||disposed||(loading&&!force))return;hidePreview();request?.abort();request=new AbortController();loading=true;status.textContent=bridgeConnected()?'读取本机电路库目录…':'读取已发布的库目录…';render();
@@ -389,7 +972,7 @@ export function mountLibraryManager({
         data=result.libraries;errors=result.errors;loaded=true;usingLiveCatalog=false;liveBaseCommit=null;liveCapabilities=null;publishedFallback=result.libraries;
       }
     }
-    catch(error){if(!disposed&&!request.signal.aborted){data=[];loaded=false;usingLiveCatalog=false;liveBaseCommit=null;liveCapabilities=null;status.textContent='库目录暂不可用：'+error.message+' RC 参考仍可使用。';}}
+    catch(error){if(!disposed&&!request.signal.aborted){data=[];loaded=false;usingLiveCatalog=false;liveBaseCommit=null;liveCapabilities=null;status.textContent='库目录暂不可用：'+error.message+' 5T-OTA 示例仍可使用。';}}
     finally{loading=false;if(!disposed)render();}
   }
   async function ensureLoaded(){
@@ -399,6 +982,13 @@ export function mountLibraryManager({
   function hidePreview(){previewRequest?.abort();previewRequest=null;previewValue=null;preview.hidden=true;}
   async function loadPreview(value,path){
     if(disposed||value!==previewValue||value.view.kind==='rnl'||!value.view.files.includes(path))return;
+    if(value.cell?.builtinReference&&typeof getReferenceSource==='function'){
+      previewTitle.textContent=path;
+      previewText.textContent=String(getReferenceSource()||'');
+      preview.hidden=false;
+      status.textContent='已读取内置示例 '+path;
+      return;
+    }
     previewRequest?.abort();const current=new AbortController();previewRequest=current;previewTitle.textContent=path;previewText.textContent='正在读取…';status.textContent='读取 '+path+'…';
     try{const bundle=await loadViewForValue(value,{...value.view,entry:path},{signal:current.signal});if(disposed||current.signal.aborted||previewRequest!==current||previewValue!==value)return;previewText.textContent=bundle.text;preview.hidden=false;status.textContent='已读取 '+path;}
     catch(error){if(disposed||current.signal.aborted||previewRequest!==current||previewValue!==value)return;previewText.textContent='打开失败：'+error.message;preview.hidden=false;status.textContent=previewText.textContent;notify(previewText.textContent,{kind:'error'});}
@@ -407,6 +997,28 @@ export function mountLibraryManager({
   previewFile.onchange=()=>{if(previewValue)void loadPreview(previewValue,previewFile.value);};
   async function openValue(value,{closeDialog=true}={}){
     if(busy||loading||crudBusy||!value?.view)return false;hidePreview();
+    if(value.cell?.builtinReference){
+      if(value.view.kind!=='rnl'){
+        previewValue=value;
+        previewFile.replaceChildren(...value.view.files.map(path=>new Option(path,path)));
+        previewFile.value=value.view.entry;
+        void loadPreview(value,value.view.entry);
+        return false;
+      }
+      if(typeof onReference==='function'){
+        busy=true;render();
+        if(closeDialog&&dialog.open)dialog.close();
+        try{
+          const opened=await onReference({viewId:value.view.id});
+          if(opened!==false&&value.view.virtualSymbol){
+            notify('已打开 5T-OTA · 五管跨导运放 的符号视图（左侧「符号」面板可查看内嵌符号）。');
+          }
+          return opened!==false;
+        }catch(error){notify(error?.message||String(error),{kind:'error'});return false;}
+        finally{busy=false;if(!disposed)render();}
+      }
+      return false;
+    }
     const openMeta={origin:usingLiveCatalog?'working':'published',base_commit:liveBaseCommit};
     if((value.view.id==='veriloga'||value.view.kind==='veriloga')&&typeof onOpenVerilogA==='function'){
       request?.abort();request=new AbortController();busy=true;status.textContent=`读取 Verilog-A 模型 ${value.view.entry.split('/').pop()}…`;render();
@@ -442,7 +1054,8 @@ export function mountLibraryManager({
   async function openSelected(){return openValue(selection(),{closeDialog:true});}
   async function openProjectTop(libraryId=null,cellId=null){
     await ensureLoaded();
-    const library=libraryId?data.find(x=>x.id===libraryId):data.find(x=>x.id===libraries.value);
+    const displayLibs=prepareLocalLibraries(data,{includeArchived:true,includeBuiltinReference:typeof onReference==='function'});
+    const library=libraryId?displayLibs.find(x=>x.id===libraryId):displayLibs.find(x=>x.id===libraries.value);
     if(!library)return false;
     const h=classifyLibraryHierarchy(library);
     const cell=(cellId?library.cells.find(c=>c.id===cellId):null)||h.primary;
@@ -452,9 +1065,35 @@ export function mountLibraryManager({
     render();
     return openValue({library,cell,view},{closeDialog:dialog.open});
   }
-  async function openReference(){if(busy||loading||crudBusy)return;hidePreview();busy=true;render();dialog.close();try{await onReference();}catch(error){notify(error.message,{kind:'error'});}finally{busy=false;render();}}
-  function show(){if(disposed)return;if(!dialog.open)dialog.showModal();search.focus();if(!loaded||(bridgeConnected()&&!usingLiveCatalog))void load();}
+  async function openReference(opts={}){if(busy||loading||crudBusy||typeof onReference!=='function')return;hidePreview();busy=true;render();if(dialog.open)dialog.close();try{await onReference(opts);}catch(error){notify(error.message,{kind:'error'});}finally{busy=false;render();}}
+  function show(opts={}){
+    if(disposed)return;
+    const requestedTab=opts?.tab==='remote'&&remoteLibrary?'remote':(opts?.tab==='local'?'local':activeScope);
+    if(!dialog.open)dialog.showModal();
+    setActiveScope(requestedTab);
+    if(activeScope==='local'){
+      search.focus();
+      if(!loaded||(bridgeConnected()&&!usingLiveCatalog))void load();
+    }
+  }
   const offBridge=bridge?.subscribe?.(()=>{if(disposed)return;loaded=false;if(dialog.open)void load({force:true});else render();});
+  const offRemote=remoteLibrary?.subscribe?.(()=>{
+    if(disposed)return;
+    if(!remoteConnected()){
+      remoteState.hostsLoaded=false;
+      remoteState.cwd='';
+      remoteState.entries=[];
+      remoteState.cdsLibraries=[];
+      remoteState.virtuosoContext=null;
+    }else if(dialog.open&&activeScope==='remote'&&!remoteState.hostsLoaded&&!remoteState.hostsLoading){
+      void loadRemoteHosts({autoBrowse:true});
+    }
+    syncScopeTabs();
+    if(dialog.open){
+      if(activeScope==='remote')renderRemotePane();
+      else render();
+    }
+  });
   const offMutation=bridge?.subscribeMutation?.(event=>{
     if(disposed||crudBusy)return;
     if(['create_library','create_cell','clone_cell','create_view','create_branch','switch_branch','restore'].includes(event?.operation)){
@@ -466,7 +1105,7 @@ export function mountLibraryManager({
   libraries.onchange=()=>{selected={library:libraries.value,cell:null,view:null};hidePreview();render();};
   cells.onchange=()=>{selected.cell=cells.value;selected.view=null;hidePreview();render();};views.onchange=()=>{selected.view=views.value;hidePreview();render();};
   views.ondblclick=()=>void openSelected();views.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();void openSelected();}};
-  dialog.addEventListener('keydown',event=>event.stopPropagation());dialog.addEventListener('cancel',event=>{if(busy||crudBusy)event.preventDefault();});
+  dialog.addEventListener('keydown',event=>event.stopPropagation());dialog.addEventListener('cancel',event=>{if(busy||crudBusy||remoteState.busy)event.preventDefault();});
   render();
   function resolveLiveCellForPath(path,{libraryId=null,cellId=null}={}){
     const target=String(path||'').replace(/^\/+/,'');
@@ -494,5 +1133,5 @@ export function mountLibraryManager({
     const bundle=await client.loadView({id:'veriloga',kind:'veriloga',label:'Verilog-A',entry:target,files:[target]},{signal});
     return bundle.text;
   }
-  return {show,openProjectTop,ensureLoaded,readFile,getLibraries:()=>data,getClient:()=>client,destroy(){disposed=true;offBridge?.();offMutation?.();request?.abort();hidePreview();dialog.remove();launcher.remove();entry.remove();css.remove();}};
+  return {show,openLocal:()=>show({tab:'local'}),openRemote:()=>show({tab:'remote'}),openProjectTop,ensureLoaded,readFile,getLibraries:()=>data,getClient:()=>client,destroy(){disposed=true;offBridge?.();offRemote?.();offMutation?.();request?.abort();hidePreview();dialog.remove();launcher.remove();entry.remove();css.remove();}};
 }

@@ -5,6 +5,35 @@ const VIEW_IDS=new Set(['schematic','symbol','veriloga','netlist','simulation','
 const VIEW_KINDS=new Set(['rnl','veriloga','spectre','json','markdown']);
 const CELL_KINDS=new Set(['circuit','testbench','primitive']);
 export const ARCHIVED_LIBRARY_IDS=new Set(['pipetisar-research','pipesar-original']);
+export const ARCHIVED_CELL_IDS=new Set(['rc-smoke']);
+
+export const BUILTIN_FIVE_T_OTA_CELL=Object.freeze({
+  id:'five-t-ota',
+  name:'5T-OTA · 五管跨导运放',
+  description:'0.18 µm BSIM3v3 对称五管跨导运算放大器（apps/web/demo/five-t-ota.scs），附带本机 ngspice-47 实跑 AC / TRAN / DC / CMRR / PSRR / Noise 全套波形与 Virtuoso 风格 DC 工作点标注。',
+  kind:'circuit',
+  directory:'apps/web/demo',
+  readme:'apps/web/demo/five-t-ota.scs',
+  project_id:'five-t-ota',
+  requires_external_models:false,
+  builtinReference:true,
+  views:Object.freeze([
+    Object.freeze({
+      id:'schematic',
+      label:'5T-OTA 原理图 (ngspice-47 实跑)',
+      kind:'rnl',
+      entry:'apps/web/demo/five-t-ota.scs',
+      files:Object.freeze(['apps/web/demo/five-t-ota.scs','apps/web/demo/ota-results.json']),
+    }),
+    Object.freeze({
+      id:'netlist',
+      label:'RNL / Spectre 源码 (five-t-ota.scs)',
+      kind:'spectre',
+      entry:'apps/web/demo/five-t-ota.scs',
+      files:Object.freeze(['apps/web/demo/five-t-ota.scs']),
+    }),
+  ]),
+});
 
 export const LIBRARY_VIEW_TYPES=Object.freeze([
   Object.freeze({id:'schematic',kind:'rnl',label:'原理图 (schematic)',defaultLabel:'Schematic',subdir:'schematic',defaultExt:'.scs',defaultFilename:cellId=>`${cellId}.scs`}),
@@ -83,6 +112,11 @@ export function isArchivedLibrary(library){
   return Boolean(id&&ARCHIVED_LIBRARY_IDS.has(id));
 }
 
+export function isArchivedCell(cell){
+  const id=typeof cell==='string'?cell:cell?.id;
+  return Boolean(id&&ARCHIVED_CELL_IDS.has(id));
+}
+
 export function formatLibraryName(library){
   if(!library)return '';
   const id=library.id,raw=String(library.name||id||'');
@@ -98,6 +132,34 @@ export function visibleLibraries(libraries,{includeArchived=false}={}){
   if(includeArchived)return list;
   const primary=list.filter(lib=>!isArchivedLibrary(lib));
   return primary.length?primary:list;
+}
+
+/**
+ * Prepare local/built-in libraries for Library Manager display:
+ * - Injects the built-in 5T-OTA reference cell at the top of `basics` (when enabled)
+ * - Hides archived legacy cells such as `rc-smoke` unless `includeArchived` is true
+ *   (while keeping disk manifests & integrity hashes completely untouched).
+ */
+export function prepareLocalLibraries(libraries,{includeArchived=false,includeBuiltinReference=true}={}){
+  const base=visibleLibraries(libraries,{includeArchived});
+  return base.map(lib=>{
+    const rawCells=Array.isArray(lib?.cells)?lib.cells:[];
+    const filteredCells=includeArchived?rawCells:rawCells.filter(c=>!isArchivedCell(c));
+    if(lib?.id==='basics'&&includeBuiltinReference&&!filteredCells.some(c=>c.id==='five-t-ota')){
+      return {...lib,cells:[BUILTIN_FIVE_T_OTA_CELL,...filteredCells]};
+    }
+    return filteredCells.length===rawCells.length?lib:{...lib,cells:filteredCells};
+  });
+}
+
+export function countArchivedLocalItems(libraries){
+  const list=Array.isArray(libraries)?libraries:[];
+  let libs=0,cells=0;
+  for(const lib of list){
+    if(isArchivedLibrary(lib))libs++;
+    else cells+=(lib.cells||[]).filter(isArchivedCell).length;
+  }
+  return {libraries:libs,cells,total:libs+cells};
 }
 const text=(value,label)=>{if(typeof value!=='string'||!value.trim())throw Error(label+' 必须是非空文本。');return value;};
 const object=(value,label)=>{if(!value||Array.isArray(value)||typeof value!=='object')throw Error(label+' 格式无效。');return value;};

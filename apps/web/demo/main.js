@@ -686,6 +686,61 @@ export async function mountStudio({ui:providedUI}={}) {
     const scoped=preferred?idx.list.filter(item=>item.libraryId===preferred):idx.list;
     verilogaPanel.setAvailableModels(scoped.length?scoped:idx.list);
   }
+  const remoteLibraryAdapter={
+    isConnected:()=>Boolean(host.spiceowlConnector.getState().connected||host.onboarding.getState().connected),
+    subscribe:fn=>{
+      const off0=host.spiceowlConnector.subscribe(fn);
+      const off1=host.onboarding.subscribe(fn);
+      return()=>{off0?.();off1?.();};
+    },
+    onConnect:()=>connectDirect(),
+    async listHosts(){
+      const rows=[];
+      const seenTargets=new Set();
+      if(host.spiceowlConnector.getState().connected){
+        const c=host.spiceowlConnector.getClient();
+        if(c){
+          const hostRes=await c.request('/api/hosts',{timeout:10000}).catch(()=>null);
+          const list=Array.isArray(hostRes?.hosts)?hostRes.hosts:[];
+          for(const h of list){
+            if(!h?.host_id)continue;
+            const target=String(h.ssh_target||h.host_id);
+            seenTargets.add(target);
+            const verified=(h.last_probe?.identity?.verified)?'✓ ':'';
+            rows.push({
+              value:h.host_id,
+              host_id:h.host_id,
+              ssh_target:target,
+              label:`${verified}${h.label||h.host_id}${h.label&&h.label!==target?` (${target})`:''}`,
+            });
+          }
+        }
+        const aliasRes=await host.spiceowlConnector.listSshAliases().catch(()=>null);
+        for(const item of aliasRes?.hosts||aliasRes?.aliases||[]){
+          const alias=typeof item==='string'?item:item?.alias;
+          if(!alias||seenTargets.has(alias))continue;
+          seenTargets.add(alias);
+          rows.push({value:alias,ssh_target:alias,label:`${alias} (~/.ssh/config)`});
+        }
+        return rows;
+      }
+      if(host.onboarding.getState().connected){
+        const aliasRes=await host.onboarding.listSshAliases().catch(()=>null);
+        for(const item of aliasRes?.hosts||aliasRes?.aliases||[]){
+          const alias=typeof item==='string'?item:item?.alias;
+          if(!alias||seenTargets.has(alias))continue;
+          seenTargets.add(alias);
+          rows.push({value:alias,ssh_target:alias,label:alias});
+        }
+      }
+      return rows;
+    },
+    openSshSetup:opts=>host.spiceowlConnector.getState().connected?host.spiceowlConnector.openSshSetup(opts):host.onboarding.openSshSetup(opts),
+    browse:args=>host.spiceowlConnector.getState().connected?host.spiceowlConnector.browseRemoteNetlists(args):host.onboarding.browseRemoteNetlists(args),
+    exportSchematic:args=>host.spiceowlConnector.getState().connected?host.spiceowlConnector.exportRemoteSchematic(args):host.onboarding.exportRemoteSchematic(args),
+    importNetlist:args=>host.spiceowlConnector.getState().connected?host.spiceowlConnector.importRemoteNetlist(args):host.onboarding.importRemoteNetlist(args),
+    onImportRemote:payload=>importNetlistProject(payload),
+  };
   libraryManager=mountLibraryManager({
     toolbar:$('studio-toolbar'),
     libraryPane:$('pane-files'),
@@ -705,6 +760,9 @@ export async function mountStudio({ui:providedUI}={}) {
       },{reveal:true});
     },
     onReference:openReference,
+    getReferenceSource:()=>source,
+    onImportLocal:()=>projectImporter?.openLocal(),
+    remoteLibrary:remoteLibraryAdapter,
     onSelection:value=>{versionSelection=value;emit();},
     notify:ui.notify,
   });
@@ -819,7 +877,8 @@ export async function mountStudio({ui:providedUI}={}) {
   for(const id of ['studio-project','studio-entry']){const label=$(id)?.closest('label');if(label){label.classList.add('demo-library-trigger');label.title='点击浏览并切换公开电路库';label.addEventListener('click',()=>libraryManager.show());}}
   register({id:'project.import.local',menu:'project',label:'导入本地网表 / 文件夹…',run:()=>projectImporter?.openLocal()});
   register({id:'project.import.ssh',menu:'project',label:'从 SSH 服务器导入网表…',run:()=>projectImporter?.openSsh()});
-  register({id:'project.library',menu:'project',label:'Library Manager…',run:()=>libraryManager.show()});
+  register({id:'project.library',menu:'project',label:'Library Manager（本地电路库）…',run:()=>libraryManager.openLocal()});
+  register({id:'project.library.remote',menu:'project',label:'Library Manager（远端 Virtuoso / SSH 服务器库）…',run:()=>libraryManager.openRemote()});
   register({id:'project.reference',menu:'project',label:'返回 5T-OTA 示例',run:openReference});
   function stopReference(){
     onboardingWaves=false;
@@ -1027,7 +1086,7 @@ export async function mountStudio({ui:providedUI}={}) {
       if(!opened||!doc||doc.failed||doc.diagnostics.some(d=>d.severity==='error'))throw Error('5T-OTA schematic failed to compile');
       activeLibrary=null;importedProject=null;context={project:{id:'five-t-ota',sourceCommit:null},run:{runId:RUN},selection:null,loading:false,loadState:'ready',file:{path:PATH,currentTextSha256:hash,dirty:false},geometry:{bundleCommit:null,manifestSha256:hash,sourceMatch:true,state:'ready'}};
       $('studio-project').replaceChildren(new Option('5T-OTA · 五管跨导运放','five-t-ota'));$('studio-entry').replaceChildren(new Option('RNL 原理图 (0.18µm BSIM3)','five-t-ota'));$('studio-run').replaceChildren(new Option('ngspice-47 · v2 优化版',RUN));
-      $('studio-native-note').textContent='5T-OTA 五管跨导运放 · 对称 RNL 原理图 · ngspice-47 实跑验证 (AC/TRAN/DC/Noise)';switching=false;renderSimulationPage();emit();if(ui.slots.waveforms.isVisible())await mountReferenceWaves();fit();ui.slots.schematic?.setVisible(true);syncAvailableVerilogA();verilogaJump?.clear();schematicSidebar?.refresh();schematicEditor?.resetBaselines();importedLayoutActions?.update();syncActiveCircuitToSpiceOwl();return true;
+      $('studio-native-note').textContent='5T-OTA 五管跨导运放 · 对称 RNL 原理图 · ngspice-47 实跑验证 (AC/TRAN/DC/Noise)';switching=false;renderSimulationPage();emit();if(ui.slots.waveforms.isVisible())await mountReferenceWaves();fit();ui.slots.schematic?.setVisible(true);if(opts?.viewId==='symbol'){setSidebar(true);setPane('symbol');}syncAvailableVerilogA();verilogaJump?.clear();schematicSidebar?.refresh();schematicEditor?.resetBaselines();importedLayoutActions?.update();syncActiveCircuitToSpiceOwl();return true;
     }catch(error){context={...context,run:null,selection:null,loading:false,loadState:'error'};emit();$('studio-native-note').textContent='5T-OTA 示例加载失败';throw error;}
     finally{switching=false;ui.setNativeState({loading:false,hidden:false});}
   }
