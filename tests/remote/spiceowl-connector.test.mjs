@@ -16,11 +16,13 @@ import {
   normalizeSpiceOwlWaveformCatalog,
 } from '../../apps/web/remote/spiceowl-adapter.js';
 import {
+  buildChipDockContextPrefix,
   mapSpiceOwlEventToCoDesign,
   mapSpiceOwlUiPatchToCoDesign,
   mountSpiceOwlAiPanel,
   shortBackendName,
 } from '../../apps/web/remote/spiceowl-ai.js';
+import { createLiveCoDesignSync } from '../../modules/workspace/live-sync.js';
 
 function makePopupFixture({ baseUrl = SPICEOWL_DEFAULT_BASE, blocked = false } = {}) {
   let listener = null;
@@ -532,4 +534,152 @@ test('mountSpiceOwlAiPanel offers ACP/MCP mode toggle without standalone MCP ins
   assert.ok(calls.some(c => c.path === '/api/mcp/uninstall' && c.body?.backend === 'codex'));
 
   panel.destroy();
+});
+
+test('mapSpiceOwlUiPatchToCoDesign extracts full library_open RNL payload, chipdock_action, ui_configure netlist, and direct_run_updated state', () => {
+  const libPatch = mapSpiceOwlUiPatchToCoDesign({
+    revision: 7,
+    kind: 'library_open',
+    payload: {
+      host_id: 'thu-qing',
+      ssh_target: 'thu-qing',
+      mode: 'schematic',
+      payload: {
+        text: '// @RNL(type="header") { @VERSION("0.3") }\nsimulator lang=spectre\nR1 (a b) resistor r=1k\n',
+        file_name: 'tb_const_gain_amplifier.scs',
+        lib_name: '2026_PIPETISAR_RESEARCH4',
+        cell_name: 'tb_const_gain_amplifier',
+        view_name: 'schematic',
+        remote_path: '/eda/2026_PIPELINE_28/tb_const_gain_amplifier/schematic',
+        support_files: { 'amp.scs': 'subckt amp in out\nends amp\n' },
+        rnl_applied: true,
+        rnl_stats: { cells: 1, placed: 12, wires: 18 },
+        maestro_applied: true,
+      },
+    },
+  });
+  assert.equal(libPatch?.kind, 'schematic_edit');
+  assert.equal(libPatch?.meta?.reload_circuitgit_entry, undefined);
+  assert.equal(libPatch?.meta?.import_rnl?.cell_name, 'tb_const_gain_amplifier');
+  assert.equal(libPatch?.meta?.import_rnl?.lib_name, '2026_PIPETISAR_RESEARCH4');
+  assert.equal(libPatch?.meta?.import_rnl?.rnl_applied, true);
+  assert.equal(libPatch?.meta?.import_rnl?.ssh_target, 'thu-qing');
+  assert.ok(libPatch?.meta?.import_rnl?.text.includes('@RNL'));
+
+  // tool/result for spiceowl_library_open must NOT trigger stale reload_circuitgit_entry
+  const toolEv = mapSpiceOwlEventToCoDesign({
+    method: 'tool/result',
+    params: { tool: 'spiceowl_library_open', success: true, result: { cell_name: 'tb_const_gain_amplifier' } },
+  });
+  assert.equal(toolEv?.kind, 'step_note');
+  assert.equal(toolEv?.meta?.reload_circuitgit_entry, undefined);
+
+  // chipdock_action maps switch_project/load_rnl/edit_design_vars -> schematic_edit,
+  // open_waveforms -> waveform_focus, and focus_panel/set_dc_annotation/sync_to_sim -> workbench_action
+  const swPatch = mapSpiceOwlUiPatchToCoDesign({
+    kind: 'chipdock_action',
+    payload: { operation: 'switch_project', project: '1g-adc' },
+  });
+  assert.equal(swPatch?.kind, 'schematic_edit');
+  assert.equal(swPatch?.meta?.chipdock_action?.project, '1g-adc');
+
+  const varPatch = mapSpiceOwlUiPatchToCoDesign({
+    kind: 'chipdock_action',
+    payload: { operation: 'edit_design_vars', edits: [{ name: 'W1', value: '16u' }] },
+  });
+  assert.equal(varPatch?.kind, 'schematic_edit');
+  assert.equal(varPatch?.changes?.[0]?.param, 'W1');
+
+  const wfPatch = mapSpiceOwlUiPatchToCoDesign({
+    kind: 'chipdock_action',
+    payload: { operation: 'open_waveforms', run_id: 'run-42', compare_prev: true },
+  });
+  assert.equal(wfPatch?.kind, 'waveform_focus');
+  assert.equal(wfPatch?.waveforms?.run_id, 'run-42');
+
+  const dcPatch = mapSpiceOwlUiPatchToCoDesign({
+    kind: 'chipdock_action',
+    payload: { operation: 'set_dc_annotation', enabled: true, preset: 'compact' },
+  });
+  assert.equal(dcPatch?.kind, 'workbench_action');
+  assert.equal(dcPatch?.meta?.chipdock_action?.preset, 'compact');
+
+  // ui_configure with netlist_text routes to schematic_edit apply_netlist
+  const cfgNet = mapSpiceOwlUiPatchToCoDesign({
+    kind: 'ui_configure',
+    payload: { netlist_text: 'simulator lang=spectre\nR1 (in out) resistor r=2k\n', cell_name: 'amp' },
+  });
+  assert.equal(cfgNet?.kind, 'schematic_edit');
+  assert.ok(cfgNet?.meta?.apply_netlist?.netlist_text.includes('r=2k'));
+
+  // direct_run_updated respects `state` + `collection_phase === 'complete'`
+  const runDone = mapSpiceOwlUiPatchToCoDesign({
+    kind: 'direct_run_updated',
+    payload: { run_id: 'tb_amp-01', state: 'completed', collection_phase: 'complete' },
+  });
+  assert.equal(runDone?.kind, 'sim_run_done');
+  assert.equal(runDone?.waveforms?.run_id, 'tb_amp-01');
+});
+
+test('createLiveCoDesignSync dispatches workbench_action even while human is editing, while keeping schematic_edit conflict guard', () => {
+  const wbEvents = [];
+  const schEvents = [];
+  const sync = createLiveCoDesignSync({ isHumanEditing: () => true });
+  sync.onWorkbenchAction(ev => wbEvents.push(ev));
+  sync.onSchematicStep(ev => schEvents.push(ev));
+
+  sync.pushStep({ actor: 'ai', kind: 'workbench_action', title: '开启 DC 标注', meta: { chipdock_action: { operation: 'set_dc_annotation', enabled: true } } });
+  assert.equal(wbEvents.length, 1);
+
+  sync.pushStep({ actor: 'ai', kind: 'schematic_edit', title: '切换项目', meta: { chipdock_action: { operation: 'switch_project', project: '1g-adc' } } });
+  assert.equal(schEvents.length, 0);
+  assert.ok(sync.getState().pendingConflict);
+  sync.applyPendingConflict();
+  assert.equal(schEvents.length, 1);
+  sync.destroy();
+});
+
+test('buildChipDockContextPrefix includes active circuit, design variables, built-in projects, and chipdock_workbench hint', () => {
+  const prefix = buildChipDockContextPrefix(
+    { label: '5T-OTA · 五管跨导运放', meta: 'ngspice-47 实跑' },
+    {
+      active: { label: '5T-OTA · 五管跨导运放', fileName: 'five-t-ota.scs', origin: 'reference' },
+      designVariables: [{ name: 'VDD', value: '1.8' }, { name: 'W1', value: '20u' }],
+      builtinProjects: [{ project: '5t-ota', label: '5T-OTA' }, { project: '1g-adc', label: '1G 12-bit ADC' }],
+    },
+  );
+  assert.ok(prefix.includes('5T-OTA'));
+  assert.ok(prefix.includes('VDD=1.8'));
+  assert.ok(prefix.includes('chipdock_workbench'));
+  assert.ok(prefix.includes('chipdock-workbench-ops'));
+});
+
+test('spiceowlConnector.listSshAliases returns hosts array compatible with project-import modal', async () => {
+  const storageMap = new Map();
+  const storage = { getItem: k => storageMap.get(k) || null, setItem: (k, v) => storageMap.set(k, v), removeItem: k => storageMap.delete(k) };
+  const jsonResp = (obj) => ({
+    ok: true,
+    status: 200,
+    headers: { get: () => 'application/json' },
+    json: async () => obj,
+    text: async () => JSON.stringify(obj),
+  });
+  const fetcher = async (url) => {
+    if (String(url).endsWith('/health')) {
+      return jsonResp({ ok: true, product: 'spiceowl', version: '0.3.0a1', port: 8765, capabilities: { ssh_setup: true, embed: true } });
+    }
+    if (String(url).includes('/api/v1/discovery')) {
+      return jsonResp({ ok: true });
+    }
+    if (String(url).includes('/api/wizard/status')) {
+      return jsonResp({ ssh_aliases: [{ alias: 'thu-qing', hostname: '10.0.0.1' }, { alias: 'thu-ming', hostname: '10.0.0.2' }] });
+    }
+    throw Error('unexpected ' + url);
+  };
+  saveSpiceOwlSession({ baseUrl: SPICEOWL_DEFAULT_BASE, token: 'tok_' + 'x'.repeat(32), version: '0.3.0a1', capabilities: { ssh_setup: true, embed: true } }, storage);
+  const mgr = createSpiceOwlConnectorManager({ fetcher, storage, win: { location: { origin: 'https://chipdock-dev.github.io' } } });
+  await mgr.tryRestoreSession();
+  const res = await mgr.listSshAliases();
+  assert.deepEqual(res.hosts.map(h => h.alias), ['thu-qing', 'thu-ming']);
+  assert.deepEqual(res.aliases.map(h => h.alias), ['thu-qing', 'thu-ming']);
 });

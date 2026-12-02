@@ -179,6 +179,7 @@ export function createLiveCoDesignSync({
   const schematicListeners = new Set();
   const simulationListeners = new Set();
   const waveformListeners = new Set();
+  const workbenchListeners = new Set();
 
   function snapshotState() {
     const active = activeStepSeq !== null
@@ -230,6 +231,12 @@ export function createLiveCoDesignSync({
     } else if (ev.kind === 'waveform_focus') {
       if (followAI || replay) {
         for (const fn of waveformListeners) {
+          try { fn(ev, { replay }); } catch {}
+        }
+      }
+    } else if (ev.kind === 'workbench_action') {
+      if (followAI || replay) {
+        for (const fn of workbenchListeners) {
           try { fn(ev, { replay }); } catch {}
         }
       }
@@ -288,7 +295,7 @@ export function createLiveCoDesignSync({
         } catch {}
       };
       source.onmessage = handleMessage;
-      for (const kind of ['schematic_edit', 'sim_config_edit', 'sim_run_start', 'sim_run_done', 'waveform_focus', 'step_note']) {
+      for (const kind of ['schematic_edit', 'sim_config_edit', 'sim_run_start', 'sim_run_done', 'waveform_focus', 'workbench_action', 'step_note']) {
         source.addEventListener?.(kind, handleMessage);
       }
       source.onerror = () => {
@@ -391,6 +398,10 @@ export function createLiveCoDesignSync({
       waveformListeners.add(fn);
       return () => waveformListeners.delete(fn);
     },
+    onWorkbenchAction(fn) {
+      workbenchListeners.add(fn);
+      return () => workbenchListeners.delete(fn);
+    },
     destroy() {
       disposed = true;
       clearTimeout(pollTimer);
@@ -403,6 +414,7 @@ export function createLiveCoDesignSync({
       schematicListeners.clear();
       simulationListeners.clear();
       waveformListeners.clear();
+      workbenchListeners.clear();
     },
   });
 }

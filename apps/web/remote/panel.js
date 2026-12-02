@@ -181,6 +181,7 @@ export function mountRemoteNode(host) {
         spiceOwlAi=mountSpiceOwlAiPanel(spiceOwlAiHost,{
           connector:host.spiceowlConnector,
           getActiveCircuit:()=>host.getSpiceOwlCircuit?.()||null,
+          getWorkbenchContext:()=>host.getWorkbenchContext?.()||null,
           notify:host.notify,
           onDisconnectConnector:()=>host.spiceowlConnector.disconnect(),
           onCoDesignEvent:ev=>host.onLiveCoDesignEvent?.(ev),

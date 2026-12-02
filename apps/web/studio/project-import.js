@@ -308,7 +308,8 @@ export function createProjectImporter({
     render();
     try{
       const data=await onboarding.listSshAliases();
-      sshAliases=(data?.hosts||[]).map(h=>h.alias).filter(Boolean);
+      const rawHosts=Array.isArray(data?.hosts)?data.hosts:(Array.isArray(data?.aliases)?data.aliases:[]);
+      sshAliases=rawHosts.map(h=>typeof h==='string'?h:h?.alias).filter(Boolean);
       sshAliasesLoaded=true;
       if(!sshTarget&&sshAliases.length)sshTarget=sshAliases[0];
       if(autoBrowse&&sshTarget)void browseSsh(sshPath||'~');
@@ -321,10 +322,14 @@ export function createProjectImporter({
   }
 
   function hasSshImportCapability(){
-    return onboarding?.getState?.()?.capabilities?.simulation_onboarding_ssh_import===true;
+    const caps=onboarding?.getState?.()?.capabilities;
+    if(!caps||typeof caps!=='object')return false;
+    return caps.simulation_onboarding_ssh_import===true||caps.ssh_import===true||caps.embed===true;
   }
   function hasSshSetupCapability(){
-    return onboarding?.getState?.()?.capabilities?.local_ssh_setup===true;
+    const caps=onboarding?.getState?.()?.capabilities;
+    if(!caps||typeof caps!=='object')return false;
+    return caps.local_ssh_setup===true||caps.ssh_setup===true;
   }
   async function launchSshSetupWizard(){
     if(!onboarding||!getConnected())return;

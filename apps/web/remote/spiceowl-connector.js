@@ -546,7 +546,9 @@ export function createSpiceOwlConnectorManager({
     async listSshAliases() {
       const c = requireClient();
       const wiz = await c.request('/api/wizard/status', { timeout: 15000 });
-      return { aliases: Array.isArray(wiz?.ssh_aliases) ? wiz.ssh_aliases : [] };
+      const raw = Array.isArray(wiz?.ssh_aliases) ? wiz.ssh_aliases : [];
+      const hosts = raw.map(item => (typeof item === 'string' ? { alias: item } : item)).filter(h => h?.alias);
+      return { hosts, aliases: hosts };
     },
     async browseRemoteNetlists(args) {
       const c = requireClient();

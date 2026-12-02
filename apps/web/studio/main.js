@@ -740,6 +740,10 @@ export async function mountStudio({ui:providedUI}={}){
       liveActivityStrip=mountLiveActivityStrip(document.querySelector('body > .statusbar'),liveSync);
       liveSync.onSchematicStep(ev=>{
         schematicOverlay.showChanges(ev.changes||[],{title:ev.title});
+        if(ev.meta?.import_rnl?.text){
+          void importSpiceOwlRnl(ev.meta.import_rnl).catch(()=>{});
+          return;
+        }
         if(state.active&&!state.dirty&&!schematicEditor?.isDirty?.()){
           void loadProject(projectId(state.active)).catch(()=>{});
         }
