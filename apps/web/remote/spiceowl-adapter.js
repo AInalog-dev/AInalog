@@ -84,11 +84,13 @@ export function normalizeSpiceOwlWaveformCatalog(runId, idx) {
       let quantity = 'voltage';
       if (sig && typeof sig === 'object') {
         name = String(sig.name || '');
-        unit = String(sig.unit || (name.toLowerCase().includes(':i') || name.startsWith('I(') ? 'A' : 'V'));
+        const looksCurrent = /^I\(/i.test(name) || /:(?:i|ids?|d|s|g|b|p|n|1|2)$/i.test(name);
+        unit = String(sig.unit || (looksCurrent ? 'A' : 'V'));
         quantity = unit.toUpperCase() === 'A' ? 'current' : 'voltage';
       } else {
         name = String(sig || '');
-        unit = name.startsWith('I(') || name.endsWith(':p') || name.endsWith(':n') ? 'A' : 'V';
+        const looksCurrent = /^I\(/i.test(name) || /:(?:i|ids?|d|s|g|b|p|n|1|2)$/i.test(name);
+        unit = looksCurrent ? 'A' : 'V';
         quantity = unit === 'A' ? 'current' : 'voltage';
       }
       if (!name) continue;
@@ -350,6 +352,13 @@ export function createSpiceOwlAdapter({
       const client = directClient();
       if (!client) throw Error('请先连接本机 SpiceOwl Connector。');
       return client.request(`/api/direct/runs/${encodeURIComponent(runId)}`, { method: 'GET', timeout: 20000 });
+    },
+    async runInputs(runId) {
+      const client = directClient();
+      if (client) {
+        return client.request(`/api/direct/runs/${encodeURIComponent(runId)}/inputs`, { method: 'GET', timeout: 20000 });
+      }
+      return callLegacy('direct-read', { method: 'POST', body: { operation: 'inputs', arguments: { run_id: runId } }, timeout: 20000 });
     },
     async generateFastReport(runId) {
       const client = directClient();

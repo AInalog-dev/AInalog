@@ -81,6 +81,7 @@ export function mountMultiStripView(container, {
   onDcAnnotationChange = null,
   initialDcConfig = null,
   onViewChange = null,
+  onToggleProbe = null,
 } = {}) {
   const doc = container.ownerDocument;
   const win = doc.defaultView || globalThis.window;
@@ -103,6 +104,9 @@ export function mountMultiStripView(container, {
   let dcConfig = initialDcConfig ? { ...initialDcConfig } : createDcAnnotationConfig('compact');
   let cursorA = null;
   let cursorB = null;
+  let plotMode = 'none';
+  let probedNode = '';
+  let probedDevice = '';
   let disposed = false;
   let densityMode = 'compact';
   let inspectorPref = null; // null = auto (open when expanded && width >= 840)
@@ -110,6 +114,8 @@ export function mountMultiStripView(container, {
   let inspectorBody = null;
   let inspectorBtn = null;
   let clearBBtn = null;
+  let vProbeBtn = null;
+  let iProbeBtn = null;
   let dcControl = null;
   let resizeObserver = null;
   let densityObserver = null;
@@ -396,9 +402,12 @@ export function mountMultiStripView(container, {
     // Primary current traces
     (strip.traces || []).forEach((tr, idx) => {
       if (!tr.points?.length) return;
+      const isProbed = Boolean(probedNode && tr.node && tr.node.toLowerCase() === probedNode.toLowerCase());
+      const hasAnyProbed = Boolean(probedNode && (strip.traces || []).some(t => t.node && t.node.toLowerCase() === probedNode.toLowerCase()));
       c.save();
       c.strokeStyle = tr.color || STRIP_COLORS[idx % STRIP_COLORS.length];
-      c.lineWidth = 1.85;
+      c.lineWidth = isProbed ? 2.8 : (hasAnyProbed ? 1.45 : 1.85);
+      if (hasAnyProbed && !isProbed) c.globalAlpha = 0.52;
       c.lineJoin = 'round';
       c.lineCap = 'round';
       c.beginPath();
@@ -734,6 +743,24 @@ export function mountMultiStripView(container, {
     annLabel.append(annInput, doc.createTextNode('标注光标 A'));
     toggles.append(annLabel);
 
+    if (typeof onToggleProbe === 'function') {
+      vProbeBtn = el('button', 'cd-ms-tool-btn' + (plotMode === 'voltage' ? ' is-active' : ''), '电压探针');
+      vProbeBtn.type = 'button';
+      vProbeBtn.dataset.action = 'probe-voltage';
+      vProbeBtn.title = '点击原理图节点查看 TRAN 电压波形（Esc 退出）';
+      vProbeBtn.setAttribute('aria-pressed', String(plotMode === 'voltage'));
+      vProbeBtn.onclick = () => onToggleProbe('voltage');
+
+      iProbeBtn = el('button', 'cd-ms-tool-btn' + (plotMode === 'current' ? ' is-active' : ''), '电流探针');
+      iProbeBtn.type = 'button';
+      iProbeBtn.dataset.action = 'probe-current';
+      iProbeBtn.title = '点击原理图器件查看电流与工作点（Esc 退出）';
+      iProbeBtn.setAttribute('aria-pressed', String(plotMode === 'current'));
+      iProbeBtn.onclick = () => onToggleProbe('current');
+
+      toggles.append(vProbeBtn, iProbeBtn);
+    }
+
     clearBBtn = el('button', 'cd-ms-tool-btn', '清除 B');
     clearBBtn.type = 'button';
     clearBBtn.hidden = !Number.isFinite(cursorB);
@@ -804,6 +831,10 @@ export function mountMultiStripView(container, {
       view.rows.forEach((row, idx) => {
         const dev = devList[idx];
         const tr = tbody.insertRow();
+        const rowDevId = normalizeInstanceId(row.device || dev?.id || '');
+        if (probedDevice && rowDevId && rowDevId.toLowerCase() === probedDevice.toLowerCase()) {
+          tr.className = 'is-probed';
+        }
         const cells = [
           row.device,
           row.type,
@@ -851,10 +882,11 @@ export function mountMultiStripView(container, {
       const valueNodes = [];
       (strip.traces || []).forEach((tr, ti) => {
         const color = tr.color || STRIP_COLORS[ti % STRIP_COLORS.length];
-        const leg = el('span', 'cd-ms-legend-item');
+        const isProbed = Boolean(probedNode && tr.node && tr.node.toLowerCase() === probedNode.toLowerCase());
+        const leg = el('span', 'cd-ms-legend-item' + (isProbed ? ' is-probed' : ''));
         const swatch = el('span', 'cd-ms-swatch');
         swatch.style.background = color;
-        const nameSpan = el('span', 'cd-ms-tr-name', tr.label);
+        const nameSpan = el('span', 'cd-ms-tr-name', isProbed ? `★ ${tr.label}` : tr.label);
         const valSpan = el('span', 'cd-ms-tr-val', '—');
         valueNodes.push(valSpan);
         leg.append(swatch, nameSpan, valSpan);
@@ -957,6 +989,91 @@ export function mountMultiStripView(container, {
       comparePrev = Boolean(enabled);
       render();
     },
+    setPlotMode(nextMode) {
+      plotMode = nextMode === 'voltage' || nextMode === 'current' ? nextMode : 'none';
+      if (vProbeBtn) {
+        vProbeBtn.classList.toggle('is-active', plotMode === 'voltage');
+        vProbeBtn.setAttribute('aria-pressed', String(plotMode === 'voltage'));
+      }
+      if (iProbeBtn) {
+        iProbeBtn.classList.toggle('is-active', plotMode === 'current');
+        iProbeBtn.setAttribute('aria-pressed', String(plotMode === 'current'));
+      }
+    },
+    probeNode(nodeName) {
+      const target = String(nodeName || '').trim();
+      if (!target || !data?.views?.length) return { ok: false, reason: '当前无可用波形视图。' };
+      const targetLow = target.toLowerCase();
+      const tranView = data.views.find(v => v.id === 'tran_step' || v.id === 'tran' || /tran/i.test(v.id)) || data.views.find(v => v.kind !== 'op');
+      const availableTranNodes = [];
+      let matchedTrace = null;
+      if (tranView) {
+        for (const strip of tranView.strips || []) {
+          for (const tr of strip.traces || []) {
+            if (!tr.node) continue;
+            availableTranNodes.push(tr.node);
+            if (tr.node.toLowerCase() === targetLow) matchedTrace = { strip, trace: tr };
+          }
+        }
+      }
+      if (matchedTrace && tranView) {
+        probedNode = matchedTrace.trace.node;
+        probedDevice = '';
+        activeViewId = tranView.id;
+        render();
+        onViewChange?.(tranView.id);
+        const x = cursorA ?? defaultCursorFor(tranView);
+        const y = Number.isFinite(x) ? sampleSeries(matchedTrace.trace.points, x, tranView.x_scale === 'log') : null;
+        return {
+          ok: true,
+          mode: 'tran',
+          viewId: tranView.id,
+          node: matchedTrace.trace.node,
+          label: matchedTrace.trace.label,
+          value: y !== null ? fmtEng(y, matchedTrace.trace.unit || matchedTrace.strip.y_unit || 'V', 4) : null,
+          cursorX: Number.isFinite(x) ? fmtEng(x, tranView.x_unit || 's', 3) : null,
+        };
+      }
+      const dcEntry = Object.entries(data.dc_nodes || {}).find(([k]) => k.toLowerCase() === targetLow);
+      return {
+        ok: false,
+        node: target,
+        dcValue: dcEntry ? dcEntry[1] : null,
+        availableTranNodes,
+      };
+    },
+    probeDevice(deviceName) {
+      const target = normalizeInstanceId(deviceName || '');
+      if (!target || !data?.views?.length) return { ok: false, reason: '当前无可用器件工作点数据。' };
+      const opView = data.views.find(v => v.kind === 'op' && Array.isArray(v.rows));
+      if (!opView) return { ok: false, reason: '当前视图不含器件电流/工作点表。' };
+      const row = opView.rows.find(r => normalizeInstanceId(r.device || '').toLowerCase() === target.toLowerCase());
+      if (!row) {
+        return {
+          ok: false,
+          device: target,
+          availableDevices: opView.rows.map(r => normalizeInstanceId(r.device || '')).filter(Boolean),
+        };
+      }
+      probedDevice = normalizeInstanceId(row.device || target);
+      probedNode = '';
+      activeViewId = opView.id;
+      render();
+      onViewChange?.(opView.id);
+      return {
+        ok: true,
+        mode: 'dc_op',
+        viewId: opView.id,
+        device: probedDevice,
+        row,
+      };
+    },
+    clearProbe() {
+      probedNode = '';
+      probedDevice = '';
+      render();
+    },
+    getProbeState: () => ({ plotMode, probedNode, probedDevice }),
     setDensityForTest(width, height) {
       return densityObserver?.setSizeForTest?.(width, height) || densityMode;
     },

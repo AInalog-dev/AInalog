@@ -16,7 +16,7 @@ export function mount(host,{api=waveformAPI(),labels={}}={}){
   const css=document.createElement('link');css.rel='stylesheet';css.href=new URL('../../waveforms/panel.css',import.meta.url);document.head.append(css);
   let mode='none';
   const panel=mountWaveformPanel(root,{contextAdapter:host.context,api,labels,followSelection:false,manualSignals:true,initialTheme:readSavedTheme(),
-    probeAllowed:ctx=>slot.isVisible()&&mode!=='none'&&(mode==='voltage'?ctx?.selection?.kind==='net':['instance','terminal'].includes(ctx?.selection?.kind))});
+    probeAllowed:ctx=>slot.isVisible()&&(ctx?.directProbe===true||(mode!=='none'&&(mode==='voltage'?ctx?.selection?.kind==='net':['instance','terminal'].includes(ctx?.selection?.kind))))});
   root.classList.add('wf-minimal');
   const $=selector=>root.querySelector(selector),plot=$('.wf-plot'),body=$('.wf-body'),aside=body.querySelector('aside'),chart=plot.parentElement;
   const legend=$('.wf-legend');

@@ -180,3 +180,38 @@ test('logTicks, sampleSeries, and mountMultiStripView handle AC log frequency & 
   assert.ok(lastAnn?.nodes?.vinp && lastAnn?.nodes?.vout);
   ms.destroy();
 });
+
+test('mountMultiStripView probeNode switches to TRAN and highlights node, while probeDevice highlights DC OP transistor row', () => {
+  const doc = createMinimalDoc();
+  const host = doc.createElement('div');
+  const toggled = [];
+  const ms = mountMultiStripView(host, {
+    dataset: OTA_JSON,
+    onToggleProbe: kind => toggled.push(kind),
+  });
+  assert.equal(ms.getActiveViewId(), 'ac_bode');
+
+  // Probing a real TRAN node switches from AC Bode -> TRAN 阶跃 and highlights it
+  const voutRes = ms.probeNode('vout');
+  assert.equal(voutRes.ok, true);
+  assert.equal(voutRes.viewId, 'tran_step');
+  assert.equal(ms.getActiveViewId(), 'tran_step');
+  assert.equal(ms.getProbeState().probedNode, 'vout');
+
+  // Probing a DC-only node reports honest dcValue without fabricating a TRAN trace
+  const mirRes = ms.probeNode('n_mir');
+  assert.equal(mirRes.ok, false);
+  assert.equal(mirRes.dcValue, '1.056 V');
+  assert.deepEqual(mirRes.availableTranNodes, ['vinp', 'vout', 'tail']);
+
+  // Probing a MOS transistor switches to DC OP and highlights its row
+  const m5Res = ms.probeDevice('M5');
+  assert.equal(m5Res.ok, true);
+  assert.equal(m5Res.viewId, 'dc_op');
+  assert.equal(m5Res.device, 'M5');
+  assert.equal(ms.getProbeState().probedDevice, 'M5');
+
+  ms.setPlotMode('voltage');
+  assert.equal(ms.getProbeState().plotMode, 'voltage');
+  ms.destroy();
+});

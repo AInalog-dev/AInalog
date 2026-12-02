@@ -450,6 +450,26 @@
 }
 .cd-ms-op-table td.is-sat { color: var(--cd-ok-ink, #0f5f41); font-weight: 600; }
 .cd-ms-op-table td.is-warn { color: var(--cd-amber-ink, #8a4408); font-weight: 600; }
+.cd-ms-tool-btn.is-active {
+  background: var(--cd-accent-soft, #e7f6f0);
+  color: var(--cd-accent-ink, #115e48);
+  border-color: var(--cd-accent-line, #afd8c7);
+  font-weight: 600;
+}
+.cd-ms-legend-item.is-probed {
+  background: var(--cd-accent-soft, #e7f6f0);
+  border: 1px solid var(--cd-accent-line, #afd8c7);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+.cd-ms-legend-item.is-probed .cd-ms-tr-name {
+  color: var(--cd-accent-ink, #115e48);
+  font-weight: 700;
+}
+.cd-ms-op-table tr.is-probed td {
+  background: var(--cd-accent-soft, #e7f6f0);
+  font-weight: 600;
+}
 .cd-ms-note { margin: 8px 2px 0; font-size: 11px; color: var(--cd-ink-muted, #656d76); }
 .cd-ms-empty { display: grid; place-items: center; height: 100%; color: var(--cd-ink-muted, #656d76); font-size: 12px; }
 

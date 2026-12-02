@@ -118,7 +118,7 @@ export async function openOnboardingWaveforms(host,{intake,job}){
   };
   let disconnectedNotice=false;
   const unsubscribe=bridge.subscribe?.(()=>{if(!disposed&&!disconnectedNotice&&!isCurrent()){disconnectedNotice=true;host.notify('波形连接已断开或切换；保留已显示曲线，后续读取已停止。',{kind:'warning'});}});
-  const handle={controller:mounted.controller,scope,canProbe,probeStatus,probe(selection){if(!canProbe())return false;const ctx={...currentContext(),selection};mounted.controller.onSelection(ctx);return true;},destroy(){if(disposed)return;disposed=true;offHostContext?.();contextListeners.clear();unsubscribe?.();mounted.destroy();if(active.get(host)===handle)active.delete(host);}};
+  const handle={controller:mounted.controller,scope,canProbe,probeStatus,probe(selection,opts={}){if(!canProbe())return false;const ctx={...currentContext(),selection,directProbe:Boolean(opts?.direct)};mounted.controller.onSelection(ctx);return true;},destroy(){if(disposed)return;disposed=true;offHostContext?.();contextListeners.clear();unsubscribe?.();mounted.destroy();if(active.get(host)===handle)active.delete(host);}};
   active.set(host,handle);host.slots.waveforms.setVisible(true);mounted.controller.openWindow();
   // The first view offers the real saved signal list; when source hash matches,
   // schematic click-to-probe is also enabled without substituting RC reference data.

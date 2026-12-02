@@ -5,6 +5,12 @@
  */
 
 import { enrichDeviceOp, fmtVoltageCompact } from '../../../modules/waveforms/dc-annotation.js';
+import {
+  buildOnboardingProbeManifest,
+  normalizeOnboardingProbeContext,
+  verifyOnboardingSchematicMatch,
+} from '../../../modules/waveforms/onboarding-probe.js';
+import { sha256 } from '../core.js';
 
 const activeByHost = new WeakMap();
 const DC_DATASET_RE = /(?:^|[./_-])(?:dcop|dc_op|dcopinfo|op|dc)(?:$|[./_-])/i;
@@ -118,18 +124,52 @@ export async function openSpiceOwlRunWaveforms(host, adapter, runId, runMeta = n
   if (!runId) throw Error('缺少 SpiceOwl 运行编号。');
   if (!host.slots?.waveforms) throw Error('当前窗口没有可用的波形面板槽位。');
 
-  const catalog = await adapter.waveformCatalog(runId, { allowRemote: false });
+  const [catalog, runInputs] = await Promise.all([
+    adapter.waveformCatalog(runId, { allowRemote: false }),
+    typeof adapter.runInputs === 'function' ? adapter.runInputs(runId).catch(() => null) : Promise.resolve(null),
+  ]);
   const signals = Array.isArray(catalog?.signals) ? catalog.signals : [];
   if (!signals.length) {
     throw Error('该运行尚未收集本地波形数据，请先在 SpiceOwl 总览中收集结果。');
   }
   const byId = new Map(signals.map(s => [s.id, s]));
+  const runSourceText = typeof runInputs?.netlist_text === 'string' && runInputs.netlist_text.trim()
+    ? runInputs.netlist_text
+    : '';
+  const runSourceSha256 = runSourceText ? await sha256(runSourceText) : null;
   const runSummary = {
     run_id: runId,
-    project_id: runMeta?.project_name || 'spiceowl',
-    configuration: runMeta?.cell_name || runMeta?.simulator || 'SpiceOwl Direct',
-    state: runMeta?.status || 'collected',
+    project_id: runMeta?.project_name || runInputs?.run?.project_name || 'spiceowl',
+    configuration: runMeta?.cell_name || runInputs?.run?.cell_name || runMeta?.simulator || 'SpiceOwl Direct',
+    state: runMeta?.status || runInputs?.run?.state || 'collected',
   };
+  const scope = Object.freeze({
+    run_id: runId,
+    project_id: runSummary.project_id,
+    configuration: runSummary.configuration,
+    source_commit: null,
+    source_sha256: runSourceSha256,
+  });
+  const hasSchematicContext = typeof host.context?.getContext === 'function';
+  const buildManifest = () => {
+    if (!hasSchematicContext || !runSourceSha256) {
+      return {
+        schema: 'ic.waveform-map.v1',
+        run_id: runId,
+        status: 'unmapped',
+        objects: [],
+        reason: '已接入 SpiceOwl 直连仿真波形目录；该运行未提供可核验源码哈希，请从「+ 信号」列表选择曲线。',
+      };
+    }
+    const built = buildOnboardingProbeManifest({
+      scope,
+      catalog: { signals, datasets: Array.isArray(catalog?.datasets) ? catalog.datasets : [] },
+      hostContext: host.context.getContext(),
+      intake: null,
+    });
+    return { run_id: runId, ...built };
+  };
+  let latestMapping = buildManifest();
 
   const api = Object.freeze({
     jobs: async () => ({ jobs: [runSummary] }),
@@ -139,13 +179,10 @@ export async function openSpiceOwlRunWaveforms(host, adapter, runId, runMeta = n
       datasets: Array.isArray(catalog?.datasets) ? catalog.datasets : [],
       signals,
     }),
-    mapping: async () => ({
-      schema: 'ic.waveform-map.v1',
-      run_id: runId,
-      status: 'unmapped',
-      objects: [],
-      reason: '已接入 SpiceOwl 直连仿真波形目录；可从信号列表选择任意电压/电流曲线并叠加测量。',
-    }),
+    mapping: async () => {
+      latestMapping = buildManifest();
+      return latestMapping;
+    },
     waveform: async (_run, signalId, params = {}) => {
       const sig = byId.get(signalId);
       if (!sig) throw Error('未在 SpiceOwl 波形目录中找到该信号：' + signalId);
@@ -207,19 +244,37 @@ export async function openSpiceOwlRunWaveforms(host, adapter, runId, runMeta = n
   activeByHost.get(host)?.destroy?.();
 
   let controller = null;
+  let disposed = false;
+  const fallbackContext = {
+    version: 1,
+    mode: 'live',
+    project: { id: runSummary.project_id, sourceCommit: null },
+    run: { runId },
+    selection: null,
+    geometry: null,
+    file: null,
+  };
+  const currentContext = () => (hasSchematicContext && runSourceSha256
+    ? normalizeOnboardingProbeContext(scope, host.context.getContext())
+    : structuredClone(fallbackContext));
+  const contextListeners = new Set();
+  const offHostContext = hasSchematicContext && typeof host.context?.subscribe === 'function'
+    ? host.context.subscribe(() => {
+        if (disposed) return;
+        const next = currentContext();
+        for (const fn of contextListeners) {
+          try { fn(structuredClone(next)); } catch {}
+        }
+      })
+    : null;
   const scopedHost = {
     ...host,
     context: {
-      getContext: () => ({
-        version: 1,
-        mode: 'live',
-        project: { id: runSummary.project_id, sourceCommit: null },
-        run: { runId },
-        selection: null,
-        geometry: null,
-        file: null,
-      }),
-      subscribe: () => () => {},
+      getContext: () => structuredClone(currentContext()),
+      subscribe(fn) {
+        contextListeners.add(fn);
+        return () => contextListeners.delete(fn);
+      },
     },
     getRuns: () => [runSummary],
     refresh: async () => {},
@@ -247,11 +302,44 @@ export async function openSpiceOwlRunWaveforms(host, adapter, runId, runMeta = n
     },
   });
 
+  const canProbe = () => {
+    if (disposed || !hasSchematicContext || !runSourceSha256) return false;
+    const match = verifyOnboardingSchematicMatch(scope, host.context.getContext());
+    if (!match.ok) return false;
+    if (latestMapping?.status !== 'verified_binding' || !latestMapping?.objects?.length) {
+      latestMapping = buildManifest();
+    }
+    return latestMapping?.status === 'verified_binding' && latestMapping?.objects?.length > 0;
+  };
+  const probeStatus = () => {
+    if (!hasSchematicContext) return { ok: false, reason: '当前窗口未提供原理图上下文。' };
+    if (!runSourceSha256) return { ok: false, reason: '该 SpiceOwl 运行未提供可核验的原始源码哈希；请从「+ 信号」列表选择曲线。' };
+    const match = verifyOnboardingSchematicMatch(scope, host.context.getContext());
+    if (!match.ok) return match;
+    if (latestMapping?.status !== 'verified_binding' || !latestMapping?.objects?.length) {
+      latestMapping = buildManifest();
+    }
+    if (latestMapping?.status !== 'verified_binding' || !latestMapping?.objects?.length) {
+      return { ok: false, reason: latestMapping?.reason || '该运行暂无可映射到当前原理图的 TRAN 导出信号。' };
+    }
+    return { ok: true, entryId: match.entryId, mappedCount: latestMapping.objects.length };
+  };
+
   const handle = {
     controller: mounted.controller,
-    canProbe: () => false,
-    probeStatus: () => ({ ok: false, reason: 'SpiceOwl 直连运行波形请从信号列表点选添加。' }),
+    scope,
+    canProbe,
+    probeStatus,
+    probe(selection, opts = {}) {
+      if (!canProbe()) return false;
+      const ctx = { ...currentContext(), selection, directProbe: Boolean(opts?.direct) };
+      mounted.controller.onSelection(ctx);
+      return true;
+    },
     destroy() {
+      disposed = true;
+      offHostContext?.();
+      contextListeners.clear();
       mounted.destroy();
       host.setSchematicDcAnnotation?.(null);
       if (activeByHost.get(host) === handle) activeByHost.delete(host);
@@ -261,7 +349,12 @@ export async function openSpiceOwlRunWaveforms(host, adapter, runId, runMeta = n
   host.slots.waveforms.setVisible(true);
   mounted.controller.openWindow();
   host.slots.waveforms.element.querySelector('.wf-add-signals')?.click();
-  host.notify(`已打开 SpiceOwl 任务「${runId}」的波形（${signals.length} 个可用信号）。`, { kind: 'info' });
+  host.notify(
+    canProbe()
+      ? `已打开 SpiceOwl 任务「${runId}」的波形（${signals.length} 个信号），源码哈希完全匹配：支持电压/电流探针及右键节点直接绘图。`
+      : `已打开 SpiceOwl 任务「${runId}」的波形（${signals.length} 个可用信号）。`,
+    { kind: 'info' },
+  );
   void extractSpiceOwlRunDcData(adapter, runId, signals).then(dcData => {
     if (dcData && activeByHost.get(host) === handle) {
       mounted.setDcAnnotation?.(dcData);

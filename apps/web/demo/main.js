@@ -21,6 +21,8 @@ import {shell} from '../vendor/rnl-viewer/shell.js';
 import {sourceOpened} from '../vendor/rnl-viewer/pool.js';
 import {previewing} from '../vendor/rnl-viewer/solve.js';
 import {fit,view} from '../vendor/rnl-viewer/drawing.js';
+import {hitsAt} from '../vendor/rnl-viewer/hits.js';
+import {select as selectRnlObject} from '../vendor/rnl-viewer/selection.js';
 import {setPane,setSidebar} from '../vendor/rnl-viewer/panels.js';
 import {registerStudioCommand} from '../vendor/rnl-viewer/commands.js';
 import {setBackground} from '../vendor/rnl-viewer/background.js';
@@ -581,7 +583,12 @@ export async function mountStudio({ui:providedUI}={}) {
           dataset:otaResults,
           onCursorChange:ann=>schematicOverlay.setAnnotations(ann),
           onDcAnnotationChange:({data,config})=>schematicOverlay.setDcAnnotation(data,config),
+          onToggleProbe:kind=>{
+            if(mode===kind){setMode('none');ui.notify('已退出探针。');}
+            else{setMode(kind);ui.notify(kind==='voltage'?'电压探针：点击原理图节点查看 TRAN 波形（或直接右键节点绘图）；Esc 退出。':'电流探针：点击原理图器件查看电流与工作点；Esc 退出。');}
+          },
         });
+        multiStripMount.setPlotMode?.(mode);
         waveformMount=multiStripMount;
         return;
       }
@@ -599,19 +606,83 @@ export async function mountStudio({ui:providedUI}={}) {
   ui.slots.waveforms.onVisibility?.(showWaves);showWaves(ui.slots.waveforms.isVisible());
 
   const canOnboardingProbe=()=>onboardingWaves&&Boolean(waveformMount?.canProbe?.());
+  const canReferenceProbe=()=>referenceActive()&&!onboardingWaves&&Boolean(multiStripMount||plotController||otaResults?.views?.length);
   function setMode(value){
-    if(value!=='none'&&!canOnboardingProbe()&&(!referenceActive()||onboardingWaves)){
+    if(value!=='none'&&!canOnboardingProbe()&&!canReferenceProbe()){
       const reason=onboardingWaves?waveformMount?.probeStatus?.()?.reason:null;
-      throw Error(reason||'当前波形未建立电路节点映射，请从信号列表添加曲线。');
+      throw Error(reason||'当前波形未建立电路节点映射，请先打开对应仿真波形或从「+ 信号」列表添加曲线。');
     }
-    mode=value;plotController?.setPlotMode(value);if(onboardingWaves)waveformMount?.controller?.setPlotMode?.(value);
+    mode=value;
+    plotController?.setPlotMode(value);
+    multiStripMount?.setPlotMode?.(value);
+    if(onboardingWaves)waveformMount?.controller?.setPlotMode?.(value);
+    const canvasEl=document.getElementById('canvas');
+    if(canvasEl)canvasEl.style.cursor=value==='none'?'':'crosshair';
     $('studio-plot-state').hidden=value==='none';
-    $('studio-plot-state').textContent=value==='voltage'?'电压探针 · Esc退出':value==='current'?'电流探针 · Esc退出':'';
+    $('studio-plot-state').textContent=value==='voltage'?'电压探针 · 点击节点 (Esc退出)':value==='current'?'电流探针 · 点击器件 (Esc退出)':'';
   }
-  for(const [value,label] of [['voltage','电压探针：点击节点'],['current','电流探针：点击器件']])register({id:'plot.'+value,menu:'plot',label,enabled:()=>(referenceActive()&&!onboardingWaves&&Boolean(plotController))||canOnboardingProbe(),run:async()=>{
-    if(canOnboardingProbe()){ui.slots.waveforms.setVisible(true);waveformMount.controller.openWindow();setMode(value);ui.notify(value==='voltage'?'远端波形电压探针：点击原理图节点；Esc 退出。':'远端波形电流探针：点击原理图器件；Esc 退出。');return;}
-    if(!referenceActive()||onboardingWaves)throw Error('当前波形未建立电路节点映射。');
-    ui.slots.waveforms.setVisible(true);await mountReferenceWaves();if(!referenceActive()||!plotController)return;plotController.openWindow();setMode(value);ui.notify(label);
+  async function probeSchematicObject(object,probeKind,{direct=false}={}){
+    if(!object)return false;
+    const expected=probeKind==='voltage'?'net':'instance';
+    if(object.kind!==expected)return false;
+    if(onboardingWaves){
+      if(dirtyPaths().length||unappliedPaths().length){ui.notify('当前原理图有未保存修改；远端波形探针已暂停。',{kind:'warning'});return false;}
+      const status=waveformMount?.probeStatus?.();
+      if(!status?.ok){ui.notify(status?.reason||'当前画布与远端仿真源版本不一致；请先打开原仿真原理图或从「+ 信号」列表选择曲线。',{kind:'warning'});return false;}
+      ui.slots.waveforms.setVisible(true);
+      waveformMount.controller?.openWindow?.();
+      const scope=doc?.levels?.find(l=>l.host===object.level)?.kind==='file'?'(top)':(object.level_title||'(top)');
+      const selection={kind:object.kind,name:object.name,scope,viewerSourcePath:context.file?.path||doc?.path||'',nativeEntryId:status.entryId,occurrencePath:[],terminalName:null};
+      context.selection=selection;emit();
+      const ok=waveformMount.probe(selection,{direct});
+      if(ok){
+        ui.notify(probeKind==='voltage'?`已向波形窗口添加节点电压 V(${object.name})。`:`已查询器件 ${object.name} 的端口电流信号。`);
+      }
+      return ok;
+    }
+    if(referenceActive()){
+      if(doc?.path!==PATH||dirtyPaths().length||unappliedPaths().length){ui.notify('示例源已修改或已切换文档；请重置示例后使用参考探针。',{kind:'warning'});return false;}
+      ui.slots.waveforms.setVisible(true);
+      await mountReferenceWaves();
+      if(multiStripMount){
+        if(probeKind==='voltage'){
+          const res=multiStripMount.probeNode(object.name);
+          if(res?.ok){
+            ui.notify(`已在 TRAN 阶跃中显示并高亮 ${res.label}${res.value?`（光标 A = ${res.value}${res.cursorX?` @ ${res.cursorX}`:''}）`:''}。`);
+            return true;
+          }
+          if(res?.dcValue){
+            ui.notify(`节点 ${object.name} 静态工作点为 ${res.dcValue}；当前 5T-OTA 静态参考集包含 ${(res.availableTranNodes||['vinp','vout','tail']).map(n=>`V(${n})`).join('、')} 的 TRAN 波形（连接 SpiceOwl 实跑后可探针全部节点）。`,{kind:'warning'});
+          }else{
+            ui.notify(`当前 5T-OTA 静态参考集包含 V(vinp)、V(vout)、V(tail) 的 TRAN 波形；请点击这些节点或运行 SpiceOwl 仿真后探针任意节点。`,{kind:'warning'});
+          }
+          return false;
+        }
+        const res=multiStripMount.probeDevice(object.name);
+        if(res?.ok){
+          ui.notify(`器件 ${res.device}：Id = ${res.row.id_uA} µA · gm = ${res.row.gm_uS} µS · ${res.row.region}（已在直流工作点表高亮）。`);
+          return true;
+        }
+        ui.notify(`当前 5T-OTA 参考工作点包含 ${(res?.availableDevices||['M1','M2','M3','M4','M5','Mb']).join(' / ')}；请点击晶体管或运行 SpiceOwl 仿真后探针器件电流。`,{kind:'warning'});
+        return false;
+      }
+      if(plotController){
+        if(probeKind==='voltage'&&!['vinp','vout'].includes(object.name)||probeKind==='current'&&object.name!=='M5'){ui.notify('此参考视图提供 V(vinp)、V(vout) 与 I(M5:d)。');return false;}
+        context.selection={kind:probeKind==='current'?'terminal':'net',name:object.name,terminalName:probeKind==='current'?'d':null,
+          scope:'(top)',viewerSourcePath:PATH,nativeEntryId:'five-t-ota',occurrencePath:[]};emit();plotController.onSelection(contextAdapter.getContext());
+        return true;
+      }
+    }
+    ui.notify('当前原理图尚未关联仿真波形：请先在右侧「仿真 → 总览」打开一次 SpiceOwl 仿真波形，之后即可点选或右键节点直接绘制 TRAN 波形。',{kind:'warning'});
+    return false;
+  }
+  for(const [value,label] of [['voltage','电压探针：点击节点'],['current','电流探针：点击器件']])register({id:'plot.'+value,menu:'plot',label,enabled:()=>canReferenceProbe()||canOnboardingProbe(),run:async()=>{
+    if(canOnboardingProbe()){ui.slots.waveforms.setVisible(true);waveformMount.controller.openWindow();setMode(value);ui.notify(value==='voltage'?'远端波形电压探针：点击原理图节点（或直接右键节点绘图）；Esc 退出。':'远端波形电流探针：点击原理图器件（或直接右键器件绘图）；Esc 退出。');return;}
+    if(!canReferenceProbe())throw Error('当前波形未建立电路节点映射。');
+    ui.slots.waveforms.setVisible(true);await mountReferenceWaves();
+    if(plotController)plotController.openWindow();
+    setMode(value);
+    ui.notify(value==='voltage'?'电压探针已开启：点击节点（如 vinp / vout / tail）在 TRAN 中高亮查看，或随时右键节点直接绘图；Esc 退出。':'电流探针已开启：点击晶体管（M1–M5 / Mb）查看电流与工作点；Esc 退出。');
   },checked:()=>mode===value});
   register({id:'plot.exit',menu:'plot',label:'退出探针 (Esc)',run:()=>setMode('none')});
   register({id:'window.reset',menu:'window',label:'恢复默认布局',run:()=>ui.resetLayout()});
@@ -622,27 +693,132 @@ export async function mountStudio({ui:providedUI}={}) {
   register({id:'simulation.environment',menu:'simulation',label:'连接服务器与匹配 PDK',run:showEnvironment});
   register({id:'simulation.runs',menu:'simulation',label:'运行记录与波形',run:showRuns});
   register({id:'window.help.demo',menu:'help',label:'ChipDock 演示与本地使用',run:()=>showGuide()});
-  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&mode!=='none'){setMode('none');ui.notify('已退出探针。');}});
-  window.addEventListener('viewer-selection',()=>{
-    if(mode==='none')return;
-    if(onboardingWaves){
-      if(dirtyPaths().length||unappliedPaths().length){ui.notify('当前原理图有未保存修改；远端波形探针已暂停。',{kind:'warning'});return;}
-      const status=waveformMount?.probeStatus?.();
-      if(!status?.ok){ui.notify(status?.reason||'当前画布与远端仿真源版本不一致；已暂停点选探针。',{kind:'warning'});return;}
-      const object=doc?.objects[selected];if(!object)return;
-      const expected=mode==='voltage'?'net':'instance';if(object.kind!==expected)return;
-      const scope=doc.levels?.find(l=>l.host===object.level)?.kind==='file'?'(top)':(object.level_title||'(top)');
-      const selection={kind:object.kind,name:object.name,scope,viewerSourcePath:context.file?.path||doc.path,nativeEntryId:status.entryId,occurrencePath:[],terminalName:null};
-      context.selection=selection;emit();waveformMount.probe(selection);
-      return;
+  let suppressSelectionProbe=false;
+  let activeCtxMenu=null;
+  const closeCtxMenu=()=>{if(activeCtxMenu){activeCtxMenu.remove();activeCtxMenu=null;}};
+  document.addEventListener('pointerdown',e=>{if(activeCtxMenu&&!activeCtxMenu.contains(e.target))closeCtxMenu();},true);
+  window.addEventListener('blur',closeCtxMenu);
+  window.addEventListener('pagehide',closeCtxMenu,{once:true});
+  document.addEventListener('keydown',e=>{
+    if(e.key==='Escape'){
+      if(activeCtxMenu){closeCtxMenu();return;}
+      if(mode!=='none'){setMode('none');ui.notify('已退出探针。');}
     }
-    if(doc?.path!==PATH||dirtyPaths().length||unappliedPaths().length){ui.notify('示例源已修改或已切换文档；请重置示例后使用参考探针。',{kind:'warning'});return;}
-    const object=doc?.objects[selected];if(!object)return;
-    const kind=mode==='voltage'?'net':'instance';if(object.kind!==kind)return;
-    if(mode==='voltage'&&!['vinp','vout'].includes(object.name)||mode==='current'&&object.name!=='M5'){ui.notify('此参考视图提供 V(vinp)、V(vout) 与 I(M5:d)。');return;}
-    context.selection={kind:mode==='current'?'terminal':'net',name:object.name,terminalName:mode==='current'?'d':null,
-      scope:'(top)',viewerSourcePath:PATH,nativeEntryId:'five-t-ota',occurrencePath:[]};emit();plotController?.onSelection(contextAdapter.getContext());
   });
+  window.addEventListener('viewer-selection',()=>{
+    if(mode==='none'||suppressSelectionProbe)return;
+    const object=doc?.objects[selected];if(!object)return;
+    void probeSchematicObject(object,mode,{direct:false});
+  });
+  const canvasHost=document.getElementById('canvas');
+  if(canvasHost){
+    const openSchematicContextMenu=(clientX,clientY)=>{
+      if(!doc||!doc.levels?.length)return;
+      closeCtxMenu();
+      const rect=canvasHost.getBoundingClientRect();
+      const hitRes=hitsAt(doc.levels[current],view,{x:clientX-rect.left,y:clientY-rect.top});
+      let targetIdx=null;
+      for(const h of hitRes.hits||[]){
+        const idx=h.objects?.[0];
+        const obj=idx!==undefined?doc.objects[idx]:null;
+        if(obj&&(obj.kind==='net'||obj.kind==='instance')){targetIdx=idx;break;}
+      }
+      if(targetIdx===null&&selected!==null&&selected!==undefined){
+        const curObj=doc.objects[selected];
+        if(curObj&&(curObj.kind==='net'||curObj.kind==='instance'))targetIdx=selected;
+      }
+      if(targetIdx!==null){
+        suppressSelectionProbe=true;
+        try{selectRnlObject(targetIdx,'drawing');}catch{}
+        finally{suppressSelectionProbe=false;}
+      }
+      const targetObj=targetIdx!==null?doc.objects[targetIdx]:null;
+      const menu=document.createElement('div');
+      menu.className='cg-sch-ctx-menu';
+      menu.setAttribute('role','menu');
+      const addBtn=(label,action,{primary=false,disabled=false,hint=''}={})=>{
+        const b=document.createElement('button');
+        b.type='button';
+        b.className='cg-sch-ctx-item'+(primary?' is-primary':'');
+        b.setAttribute('role','menuitem');
+        b.disabled=disabled;
+        const txt=document.createElement('span');txt.textContent=label;
+        b.append(txt);
+        if(hint){const sm=document.createElement('small');sm.textContent=hint;b.append(sm);}
+        b.onclick=()=>{closeCtxMenu();void action();};
+        menu.append(b);
+      };
+      const addSep=()=>{const s=document.createElement('div');s.className='cg-sch-ctx-sep';menu.append(s);};
+      const canProbeNow=canReferenceProbe()||canOnboardingProbe();
+
+      if(targetObj?.kind==='net'){
+        const head=document.createElement('div');head.className='cg-sch-ctx-head';
+        const lbl=document.createElement('span');lbl.textContent='网络节点';
+        const code=document.createElement('code');code.textContent=targetObj.name;
+        head.append(lbl,code);menu.append(head);
+        addBtn(`绘制 V(${targetObj.name}) TRAN 波形`,()=>probeSchematicObject(targetObj,'voltage',{direct:true}),{primary:true,hint:'Plot'});
+        addBtn(mode==='voltage'?'退出电压探针模式':'开启连续电压探针',()=>{
+          if(mode==='voltage'){setMode('none');ui.notify('已退出探针。');}
+          else{try{setMode('voltage');ui.notify('电压探针已开启：点击任意节点绘图；Esc 退出。');}catch(err){ui.notify(err.message,{kind:'warning'});}}
+        },{disabled:!canProbeNow&&mode!=='voltage'});
+        addSep();
+        addBtn('适配原理图视图',()=>fit(),{hint:'F'});
+      }else if(targetObj?.kind==='instance'){
+        const head=document.createElement('div');head.className='cg-sch-ctx-head';
+        const lbl=document.createElement('span');lbl.textContent='电路器件';
+        const code=document.createElement('code');code.textContent=targetObj.name;
+        head.append(lbl,code);menu.append(head);
+        addBtn(`绘制 I(${targetObj.name}) 电流 / 工作点`,()=>probeSchematicObject(targetObj,'current',{direct:true}),{primary:true,hint:'Plot'});
+        addBtn(mode==='current'?'退出电流探针模式':'开启连续电流探针',()=>{
+          if(mode==='current'){setMode('none');ui.notify('已退出探针。');}
+          else{try{setMode('current');ui.notify('电流探针已开启：点击器件查看电流；Esc 退出。');}catch(err){ui.notify(err.message,{kind:'warning'});}}
+        },{disabled:!canProbeNow&&mode!=='current'});
+        addSep();
+        addBtn('适配原理图视图',()=>fit(),{hint:'F'});
+      }else{
+        const head=document.createElement('div');head.className='cg-sch-ctx-head';
+        head.textContent='原理图探针与视图';menu.append(head);
+        addBtn('开启电压探针（点击节点）',()=>{try{setMode('voltage');ui.notify('电压探针已开启：点击节点查看 TRAN 波形；Esc 退出。');}catch(err){ui.notify(err.message,{kind:'warning'});}},{disabled:!canProbeNow});
+        addBtn('开启电流探针（点击器件）',()=>{try{setMode('current');ui.notify('电流探针已开启：点击器件查看电流与工作点；Esc 退出。');}catch(err){ui.notify(err.message,{kind:'warning'});}},{disabled:!canProbeNow});
+        if(mode!=='none')addBtn('退出探针模式',()=>{setMode('none');ui.notify('已退出探针。');},{hint:'Esc'});
+        addSep();
+        addBtn('适配原理图视图',()=>fit(),{hint:'F'});
+      }
+
+      document.body.append(menu);
+      const mw=menu.offsetWidth||220,mh=menu.offsetHeight||160;
+      const x=Math.max(8,Math.min(clientX,window.innerWidth-mw-8));
+      const y=Math.max(8,Math.min(clientY,window.innerHeight-mh-8));
+      menu.style.left=x+'px';
+      menu.style.top=y+'px';
+      activeCtxMenu=menu;
+    };
+    let rightPress=null;
+    canvasHost.addEventListener('pointerdown',e=>{
+      if(e.button===2){
+        closeCtxMenu();
+        rightPress={id:e.pointerId,x:e.clientX,y:e.clientY,moved:false};
+      }
+    });
+    canvasHost.addEventListener('pointermove',e=>{
+      if(rightPress&&e.pointerId===rightPress.id&&!rightPress.moved){
+        if(Math.hypot(e.clientX-rightPress.x,e.clientY-rightPress.y)>5)rightPress.moved=true;
+      }
+    });
+    canvasHost.addEventListener('pointerup',e=>{
+      if(rightPress&&e.pointerId===rightPress.id){
+        const cleanClick=e.button===2&&!rightPress.moved;
+        rightPress=null;
+        if(cleanClick)openSchematicContextMenu(e.clientX,e.clientY);
+      }
+    });
+    canvasHost.addEventListener('pointercancel',e=>{if(rightPress&&e.pointerId===rightPress.id)rightPress=null;});
+    canvasHost.addEventListener('contextmenu',e=>{
+      e.preventDefault();
+      // Support Ctrl+Click on macOS (button 0 with ctrlKey) as a clean context menu trigger.
+      if(e.ctrlKey&&!rightPress)openSchematicContextMenu(e.clientX,e.clientY);
+    });
+  }
   function showSource(){
     if(schematicEditor){schematicEditor.openSourceEditor();return;}
     const area=document.createElement('textarea');area.readOnly=true;area.value=activeLibrary?activeLibrary.bundle.text:importedProject?importedProject.text:source;dialog(activeLibrary?activeLibrary.cell.name+' · '+formatViewLabel(activeLibrary.view):importedProject?importedProject.label:'当前网表源码',area);
