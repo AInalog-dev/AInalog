@@ -146,12 +146,14 @@ export async function mountStudio({ui:providedUI}={}) {
   };
   host.onboardingSync=createOnboardingSync({bridge:host.onboarding,getSource:host.getOnboardingSource,openWaveforms:host.openOnboardingWaveforms});
   host.spiceowl=createSpiceOwlAdapter({spiceowlConnector:host.spiceowlConnector,onboarding:host.onboarding,win:window});
-  const openExternalLoopback=url=>{
+  const openExternalLoopback=(url,{popup=false,allowOpener=false,name='spiceowl_window'}={})=>{
     try{
       const u=new URL(url);
       if(u.protocol!=='http:'||!['127.0.0.1','localhost'].includes(u.hostname))throw Error('仅允许打开本机 SpiceOwl 页面。');
-      const opened=window.open(u.href,'_blank','noopener');
-      if(opened)opened.opener=null;
+      const features=popup?'width=940,height=740,resizable=yes,scrollbars=yes':(allowOpener?'':'noopener');
+      const opened=window.open(u.href,popup?name:'_blank',features);
+      if(!opened){ui.notify('浏览器拦截了弹出窗口，请允许本页弹出窗口后重试。',{kind:'warning'});return;}
+      if(!allowOpener)opened.opener=null;
     }catch(e){ui.notify(e?.message||'无法打开独立窗口',{kind:'warning'});}
   };
   const buildSpiceOwlCircuit=()=>{

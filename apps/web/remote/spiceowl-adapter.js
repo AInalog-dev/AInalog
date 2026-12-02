@@ -302,6 +302,72 @@ export function createSpiceOwlAdapter({
       if (parentOrigin()) body.parent_origin = parentOrigin();
       return callLegacy('watch-toggle', { method: 'POST', body, timeout: 20000 });
     },
+    async quickConnectHost(alias) {
+      const client = directClient();
+      if (!client) throw Error('请先连接本机 SpiceOwl Connector。');
+      return client.request('/api/wizard/quick-connect', { method: 'POST', body: { alias }, timeout: 45000 });
+    },
+    async disconnectHost(alias) {
+      const client = directClient();
+      if (!client) throw Error('请先连接本机 SpiceOwl Connector。');
+      return client.request('/api/wizard/disconnect', { method: 'POST', body: { alias }, timeout: 20000 });
+    },
+    sshSetupUrl(alias = '') {
+      const client = directClient();
+      if (!client) return '';
+      const q = new URLSearchParams();
+      if (parentOrigin()) q.set('origin', parentOrigin());
+      if (alias) q.set('alias', alias);
+      if (client.token) q.set('token', client.token);
+      return `${client.baseUrl.replace(/\/$/, '')}/ssh/setup?${q.toString()}`;
+    },
+    async probeHost(hostId) {
+      const client = directClient();
+      if (!client) throw Error('请先连接本机 SpiceOwl Connector。');
+      return client.request(`/api/hosts/${encodeURIComponent(hostId)}/probe`, { method: 'POST', body: {}, timeout: 35000 });
+    },
+    async scanResources(hostIds = null) {
+      const client = directClient();
+      if (!client) throw Error('请先连接本机 SpiceOwl Connector。');
+      const body = Array.isArray(hostIds) && hostIds.length ? { host_ids: hostIds } : {};
+      return client.request('/api/hosts/scan', { method: 'POST', body, timeout: 45000 });
+    },
+    async submitRun(payload) {
+      const client = directClient();
+      if (!client) throw Error('请先连接本机 SpiceOwl Connector。');
+      return client.request('/api/direct/submit', { method: 'POST', body: payload || {}, timeout: 90000 });
+    },
+    async runAction(runId, op) {
+      const client = directClient();
+      if (!client) throw Error('请先连接本机 SpiceOwl Connector。');
+      return client.request(`/api/direct/runs/${encodeURIComponent(runId)}/${encodeURIComponent(op)}`, {
+        method: 'POST',
+        body: {},
+        timeout: 60000,
+      });
+    },
+    async inspectRun(runId) {
+      const client = directClient();
+      if (!client) throw Error('请先连接本机 SpiceOwl Connector。');
+      return client.request(`/api/direct/runs/${encodeURIComponent(runId)}`, { method: 'GET', timeout: 20000 });
+    },
+    async generateFastReport(runId) {
+      const client = directClient();
+      if (!client) throw Error('请先连接本机 SpiceOwl Connector。');
+      return client.request(`/api/direct/runs/${encodeURIComponent(runId)}/ai-report/instant`, {
+        method: 'POST',
+        body: {},
+        timeout: 45000,
+      });
+    },
+    aiReportUrl(runId) {
+      const client = directClient();
+      if (!client || !runId) return '';
+      const q = new URLSearchParams();
+      if (client.token) q.set('token', client.token);
+      const qs = q.toString();
+      return `${client.baseUrl.replace(/\/$/, '')}/api/direct/runs/${encodeURIComponent(runId)}/ai-report.html${qs ? '?' + qs : ''}`;
+    },
     directRead(operation, args = {}) {
       return callLegacy('direct-read', { method: 'POST', body: { operation, arguments: args }, timeout: 45000 });
     },

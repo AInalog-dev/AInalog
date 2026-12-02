@@ -18,6 +18,7 @@ import {
 import {
   mapSpiceOwlEventToCoDesign,
   mapSpiceOwlUiPatchToCoDesign,
+  mountSpiceOwlAiPanel,
 } from '../../apps/web/remote/spiceowl-ai.js';
 
 function makePopupFixture({ baseUrl = SPICEOWL_DEFAULT_BASE, blocked = false } = {}) {
@@ -269,4 +270,138 @@ test('mapSpiceOwlEventToCoDesign and mapSpiceOwlUiPatchToCoDesign translate live
   });
   assert.equal(donePatch?.kind, 'sim_run_done');
   assert.equal(donePatch?.waveforms?.run_id, 'run-99');
+});
+
+test('mountSpiceOwlAiPanel offers ACP/MCP mode toggle without standalone MCP install button and sends { backend } on connect', async () => {
+  function makeNode(tag, doc) {
+    const classes = new Set();
+    const attrs = new Map();
+    const n = {
+      tagName: String(tag).toUpperCase(),
+      ownerDocument: doc,
+      children: [],
+      parentNode: null,
+      dataset: {},
+      hidden: false,
+      disabled: false,
+      value: '',
+      textContent: '',
+      innerHTML: '',
+      type: '',
+      title: '',
+      placeholder: '',
+      rows: 2,
+      options: [],
+      classList: {
+        add(...xs) { xs.forEach(x => classes.add(x)); },
+        remove(...xs) { xs.forEach(x => classes.delete(x)); },
+        toggle(x, f) { if (f === undefined ? !classes.has(x) : f) classes.add(x); else classes.delete(x); },
+        contains(x) { return classes.has(x); },
+      },
+      get className() { return [...classes].join(' '); },
+      set className(v) { classes.clear(); String(v || '').split(/\s+/).filter(Boolean).forEach(x => classes.add(x)); },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k) ?? null; },
+      append(...items) {
+        for (const it of items) {
+          if (!it) continue;
+          it.parentNode = n;
+          n.children.push(it);
+          if (n.tagName === 'SELECT' && it.tagName === 'OPTION') n.options.push(it);
+        }
+      },
+      replaceChildren(...items) {
+        n.children = [];
+        if (n.tagName === 'SELECT') n.options = [];
+        n.append(...items);
+      },
+      remove() { n.parentNode = null; },
+      addEventListener() {},
+      removeEventListener() {},
+      click() { if (typeof n.onclick === 'function') n.onclick({ target: n }); },
+      queryAll(pred, out = []) {
+        if (pred(n)) out.push(n);
+        for (const c of n.children) if (typeof c.queryAll === 'function') c.queryAll(pred, out);
+        return out;
+      },
+    };
+    return n;
+  }
+  const win = { location: { origin: 'https://chipdock-dev.github.io' } };
+  const doc = {
+    defaultView: win,
+    createElement(tag) { return makeNode(tag, doc); },
+  };
+  const container = doc.createElement('div');
+  const calls = [];
+  let configured = false;
+  const makeMcpPayload = () => ({
+    schema: 'spiceowl.mcp-setup.v1',
+    enabled: true,
+    mcp_url: 'http://127.0.0.1:8765/mcp',
+    tool_count: 18,
+    clients: {
+      codex: {
+        configured,
+        can_install: true,
+        can_launch_app: true,
+        desktop_app_name: 'Codex',
+        config_path: '~/.codex/config.toml',
+        config_snippet: '[mcp_servers.spiceowl]\nurl = "http://127.0.0.1:8765/mcp"',
+      },
+    },
+  });
+  const connector = {
+    getClient: () => ({
+      baseUrl: 'http://127.0.0.1:8765',
+      sseUrl: p => 'http://127.0.0.1:8765' + p,
+      async request(path, opts = {}) {
+        calls.push({ path, method: opts.method || 'GET', body: opts.body || null });
+        if (path === '/api/codex/status') return { connected: true, state: 'ready', active_backend: 'codex' };
+        if (path === '/api/codex/backends') return { active_backend: 'codex', backends: [{ id: 'codex', label: 'Codex', installed: true }] };
+        if (path === '/api/mcp/status') return makeMcpPayload();
+        if (path === '/api/mcp/install') {
+          assert.deepEqual(opts.body, { backend: 'codex' });
+          configured = true;
+          return { ok: true, setup: makeMcpPayload() };
+        }
+        if (path === '/api/mcp/uninstall') {
+          assert.deepEqual(opts.body, { backend: 'codex' });
+          configured = false;
+          return { ok: true, setup: makeMcpPayload() };
+        }
+        return {};
+      },
+    }),
+  };
+
+  const panel = mountSpiceOwlAiPanel(container, { connector });
+  const flush = () => new Promise(r => setTimeout(r, 0));
+  await flush();
+
+  // Default is ACP and there is NO standalone "安装 MCP" button
+  assert.equal(panel.getConnectMode(), 'acp');
+  assert.equal(container.queryAll(n => n.tagName === 'BUTTON' && /安装\s*MCP/.test(n.textContent)).length, 0);
+
+  // Switch to MCP protocol mode right from header toggle
+  const mcpBtn = container.queryAll(n => n.dataset?.mode === 'mcp')[0];
+  assert.ok(mcpBtn);
+  mcpBtn.click();
+  assert.equal(panel.getConnectMode(), 'mcp');
+
+  // One-click connect sends exact { backend: 'codex' } to /api/mcp/install
+  const connectMcpBtn = container.queryAll(n => n.dataset?.action === 'mcp-connect')[0];
+  assert.ok(connectMcpBtn);
+  connectMcpBtn.click();
+  await flush();
+  assert.ok(calls.some(c => c.path === '/api/mcp/install' && c.body?.backend === 'codex'));
+
+  // Disconnect sends exact { backend: 'codex' } to /api/mcp/uninstall
+  const disconnectMcpBtn = container.queryAll(n => n.dataset?.action === 'mcp-disconnect')[0];
+  assert.ok(disconnectMcpBtn);
+  disconnectMcpBtn.click();
+  await flush();
+  assert.ok(calls.some(c => c.path === '/api/mcp/uninstall' && c.body?.backend === 'codex'));
+
+  panel.destroy();
 });

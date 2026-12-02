@@ -162,6 +162,27 @@ export function mountSpiceOwlAiPanel(container, {
   backendSelect.className = 'cg-so-ai-backend';
   backendSelect.setAttribute('aria-label', '选择本机 AI 后端');
 
+  const protoToggle = doc.createElement('div');
+  protoToggle.className = 'cg-so-ai-proto';
+  protoToggle.setAttribute('role', 'group');
+  protoToggle.setAttribute('aria-label', 'AI 连接协议');
+
+  const acpModeBtn = doc.createElement('button');
+  acpModeBtn.type = 'button';
+  acpModeBtn.className = 'cg-so-ai-proto-btn is-active';
+  acpModeBtn.dataset.mode = 'acp';
+  acpModeBtn.textContent = 'ACP';
+  acpModeBtn.title = '网页内对话：自动挂载全部仿真 MCP 工具，无需任何额外配置';
+
+  const mcpModeBtn = doc.createElement('button');
+  mcpModeBtn.type = 'button';
+  mcpModeBtn.className = 'cg-so-ai-proto-btn';
+  mcpModeBtn.dataset.mode = 'mcp';
+  mcpModeBtn.textContent = 'MCP';
+  mcpModeBtn.title = '接入外部客户端（Codex / Claude / Cursor 等），通过本地 MCP 端点直连并实时联动';
+
+  protoToggle.append(acpModeBtn, mcpModeBtn);
+
   const statusPill = doc.createElement('span');
   statusPill.className = 'cg-so-ai-pill';
   statusPill.textContent = '就绪';
@@ -171,19 +192,13 @@ export function mountSpiceOwlAiPanel(container, {
   connectBtn.className = 'cg-so-ai-btn';
   connectBtn.textContent = '启动 Agent';
 
-  const mcpBtn = doc.createElement('button');
-  mcpBtn.type = 'button';
-  mcpBtn.className = 'cg-so-ai-btn';
-  mcpBtn.textContent = 'MCP';
-  mcpBtn.title = '查看或安装 SpiceOwl 持久化 MCP 服务';
-
   const disconnectBtn = doc.createElement('button');
   disconnectBtn.type = 'button';
   disconnectBtn.className = 'cg-so-ai-btn cg-so-ai-btn-ghost';
   disconnectBtn.textContent = '断开';
   disconnectBtn.title = '断开本机 SpiceOwl Connector';
 
-  head.append(backendSelect, statusPill, connectBtn, mcpBtn, disconnectBtn);
+  head.append(backendSelect, protoToggle, statusPill, connectBtn, disconnectBtn);
 
   const note = doc.createElement('p');
   note.className = 'cg-so-ai-note';
@@ -198,6 +213,10 @@ export function mountSpiceOwlAiPanel(container, {
 
   const chatCol = doc.createElement('div');
   chatCol.className = 'cg-so-ai-chat-col';
+
+  const mcpView = doc.createElement('div');
+  mcpView.className = 'cg-so-ai-mcp-view';
+  mcpView.hidden = true;
 
   const transcript = doc.createElement('div');
   transcript.className = 'cg-so-ai-transcript';
@@ -229,7 +248,7 @@ export function mountSpiceOwlAiPanel(container, {
 
   formActions.append(contextTag, stopBtn, sendBtn);
   form.append(input, formActions);
-  chatCol.append(transcript, form);
+  chatCol.append(mcpView, transcript, form);
 
   // Expanded workstation inspector sidebar (hidden in compact mode or when shrunk small)
   const aside = doc.createElement('aside');
@@ -243,10 +262,12 @@ export function mountSpiceOwlAiPanel(container, {
 
   let destroyed = false;
   let busy = false;
+  let connectMode = 'acp';
   let densityMode = 'compact';
   let backends = [];
   let status = { connected: false, state: 'disconnected', thread_id: null, turn_id: null, active_backend: null, permission_mode: 'manual' };
-  let mcpInstalled = false;
+  let mcpSetup = null;
+  let mcpPatchTimer = null;
   let cursor = 0;
   let uiPatchRevision = 0;
   let stream = null;
@@ -256,6 +277,34 @@ export function mountSpiceOwlAiPanel(container, {
   const approvals = new Map();
 
   const client = () => connector?.getClient?.() || null;
+
+  function activeBackendId() {
+    return backendSelect.value || status?.active_backend || backends.find(b => b.installed)?.id || backends[0]?.id || 'codex';
+  }
+
+  function currentMcpClient() {
+    const clients = mcpSetup?.clients && typeof mcpSetup.clients === 'object' ? mcpSetup.clients : null;
+    if (!clients) return null;
+    const bid = activeBackendId();
+    return clients[bid] || Object.values(clients)[0] || null;
+  }
+
+  function syncMcpPoller() {
+    const shouldPoll = !destroyed && connectMode === 'mcp' && Boolean(client());
+    if (shouldPoll && !mcpPatchTimer && typeof setInterval === 'function') {
+      mcpPatchTimer = setInterval(() => {
+        if (destroyed || connectMode !== 'mcp' || !client()) {
+          clearInterval(mcpPatchTimer);
+          mcpPatchTimer = null;
+          return;
+        }
+        void syncUiPatches();
+      }, 3000);
+    } else if (!shouldPoll && mcpPatchTimer) {
+      clearInterval(mcpPatchTimer);
+      mcpPatchTimer = null;
+    }
+  }
 
   function setNote(text, isError = false) {
     note.textContent = text || '';
@@ -270,6 +319,111 @@ export function mountSpiceOwlAiPanel(container, {
 
   function isRunning() {
     return ['starting', 'running', 'awaiting_approval'].includes(status?.state);
+  }
+
+  function renderMcpView() {
+    const isMcp = connectMode === 'mcp';
+    mcpView.hidden = !isMcp;
+    transcript.hidden = isMcp;
+    form.hidden = isMcp;
+    if (!isMcp) return;
+    mcpView.replaceChildren();
+    const el = (tag, cls, text) => {
+      const n = doc.createElement(tag);
+      if (cls) n.className = cls;
+      if (text !== undefined) n.textContent = text;
+      return n;
+    };
+    const bid = activeBackendId();
+    const bLabel = shortBackendName(backends.find(b => b.id === bid) || { id: bid });
+    const card = el('section', 'cg-so-ai-mcp-card');
+    if (!mcpSetup) {
+      card.append(el('p', 'cg-so-ai-mcp-note', `正在读取本地 MCP 服务与 ${bLabel} 连接状态…`));
+      mcpView.append(card);
+      return;
+    }
+    if (mcpSetup.enabled === false) {
+      card.append(
+        el('strong', 'cg-so-ai-mcp-title', '本地 MCP 入口未启用'),
+        el('p', 'cg-so-ai-mcp-note', '当前连接器模式不支持外部 MCP 接入；切回「ACP」即可直接在网页内与 Agent 协同设计。'),
+      );
+      mcpView.append(card);
+      return;
+    }
+    const info = currentMcpClient();
+    const configured = Boolean(info?.configured);
+    const top = el('div', 'cg-so-ai-mcp-head');
+    const mcpPill = el('span', 'cg-so-ai-pill', configured ? '已接入' : '待连接');
+    mcpPill.dataset.state = configured ? 'ok' : 'idle';
+    top.append(
+      el('strong', 'cg-so-ai-mcp-title', `MCP 直连 · ${bLabel}`),
+      mcpPill,
+    );
+    card.append(top);
+
+    const ep = el('div', 'cg-so-ai-mcp-ep');
+    ep.append(
+      el('code', '', mcpSetup.mcp_url || `${client()?.baseUrl || 'http://127.0.0.1:8765'}/mcp`),
+      el('span', '', ` · ${Number(mcpSetup.tool_count || 0)} 个仿真工具 · 网页实时联动`),
+    );
+    card.append(ep);
+
+    card.append(el(
+      'p',
+      'cg-so-ai-mcp-note',
+      'ACP 模式下网页内置工具已自动就绪；切到 MCP 模式是让外部原生客户端主动连入本机端点，只需一键登记本地地址，无需安装额外软件。',
+    ));
+
+    const actions = el('div', 'cg-so-ai-mcp-actions');
+    if (info?.can_install !== false) {
+      const linkBtn = el('button', 'cg-so-ai-send', busy ? '连接中…' : (configured ? `重新连接 ${bLabel}` : `一键连接 ${bLabel}`));
+      linkBtn.type = 'button';
+      linkBtn.dataset.action = 'mcp-connect';
+      linkBtn.disabled = busy;
+      linkBtn.onclick = () => { void connectExternalMcp(); };
+      actions.append(linkBtn);
+    }
+    if (configured && info?.can_install !== false) {
+      const unlinkBtn = el('button', 'cg-so-ai-btn', '断开接入');
+      unlinkBtn.type = 'button';
+      unlinkBtn.dataset.action = 'mcp-disconnect';
+      unlinkBtn.disabled = busy;
+      unlinkBtn.onclick = () => { void disconnectExternalMcp(); };
+      actions.append(unlinkBtn);
+    }
+    if (info?.can_launch_app) {
+      const appBtn = el('button', 'cg-so-ai-btn', `打开 ${info.desktop_app_name || bLabel}`);
+      appBtn.type = 'button';
+      appBtn.dataset.action = 'mcp-launch';
+      appBtn.disabled = busy;
+      appBtn.onclick = () => { void launchExternalMcpApp(); };
+      actions.append(appBtn);
+    }
+    const copyBtn = el('button', 'cg-so-ai-btn', '复制端点配置');
+    copyBtn.type = 'button';
+    copyBtn.dataset.action = 'mcp-copy';
+    copyBtn.onclick = () => {
+      const snippet = info?.config_snippet || mcpSetup.mcp_url || '';
+      if (snippet && win?.navigator?.clipboard?.writeText) {
+        void win.navigator.clipboard.writeText(snippet)
+          .then(() => notify(`已复制 ${bLabel} 的本地 MCP 端点配置。`))
+          .catch(() => notify('复制失败，请展开下方配置手动复制。', { kind: 'warning' }));
+      } else {
+        notify('请展开下方配置片段查看本地 MCP 端点。');
+      }
+    };
+    actions.append(copyBtn);
+    card.append(actions);
+
+    if (info?.config_snippet || info?.config_path) {
+      const det = el('details', 'cg-so-ai-ext-mcp');
+      det.append(el('summary', '', info.config_path ? `客户端配置 (${info.config_path})` : '查看本地 MCP 端点配置'));
+      if (info.config_snippet) det.append(el('pre', 'cg-so-ai-mcp-pre', info.config_snippet));
+      if (info.starter_prompt) det.append(el('pre', 'cg-so-ai-mcp-pre', info.starter_prompt));
+      card.append(det);
+    }
+
+    mcpView.append(card);
   }
 
   function renderAside() {
@@ -287,19 +441,22 @@ export function mountSpiceOwlAiPanel(container, {
     const ctxSec = el('section', 'cg-so-ai-aside-sec');
     ctxSec.append(el('h4', 'cg-so-ai-aside-title', '协同上下文'));
     const active = getActiveCircuit?.();
+    const mcpInfo = currentMcpClient();
     ctxSec.append(
       el('div', 'cg-so-ai-aside-kv', `电路：${active?.label || '当前画布'}`),
       el('div', 'cg-so-ai-aside-kv', `连接器：${client()?.baseUrl || '127.0.0.1:8765'}`),
-      el('div', 'cg-so-ai-aside-kv', `MCP 网关：${mcpInstalled ? '已持久化安装' : '未安装（点顶栏 MCP 一键安装）'}`),
+      el('div', 'cg-so-ai-aside-kv', connectMode === 'mcp'
+        ? `通道：MCP 外部客户端（${mcpInfo?.configured ? '已接入' : '待一键连接'}）`
+        : '通道：ACP 网页直连（内置 MCP 工具已自动挂载）'),
     );
     aside.append(ctxSec);
 
-    // 2. Installed ACP Backends
+    // 2. Installed Agent Backends
     if (backends.length) {
       const bkSec = el('section', 'cg-so-ai-aside-sec');
-      bkSec.append(el('h4', 'cg-so-ai-aside-title', '本机 ACP Agent 后端'));
+      bkSec.append(el('h4', 'cg-so-ai-aside-title', '本机 AI Agent 后端'));
       const list = el('div', 'cg-so-ai-aside-list');
-      const curId = status?.active_backend || backendSelect.value;
+      const curId = activeBackendId();
       for (const row of backends) {
         const b = el('button', 'cg-so-ai-aside-item' + (row.id === curId ? ' is-active' : ''));
         b.type = 'button';
@@ -309,7 +466,7 @@ export function mountSpiceOwlAiPanel(container, {
         );
         b.onclick = () => {
           backendSelect.value = row.id;
-          renderAside();
+          renderHeader();
         };
         list.append(b);
       }
@@ -338,28 +495,44 @@ export function mountSpiceOwlAiPanel(container, {
   }
 
   function renderHeader() {
+    const isMcp = connectMode === 'mcp';
+    acpModeBtn.classList.toggle('is-active', !isMcp);
+    acpModeBtn.setAttribute('aria-pressed', String(!isMcp));
+    mcpModeBtn.classList.toggle('is-active', isMcp);
+    mcpModeBtn.setAttribute('aria-pressed', String(isMcp));
+
     const connected = Boolean(status?.connected);
     const activeId = status?.active_backend || status?.backend || backendSelect.value || '';
-    if (activeId && [...backendSelect.options].some(o => o.value === activeId)) {
+    if (!isMcp && activeId && [...backendSelect.options].some(o => o.value === activeId)) {
       backendSelect.value = activeId;
     }
-    const stateText = status?.state === 'awaiting_approval'
-      ? '待批准'
-      : isRunning()
-        ? '执行中…'
-        : connected
-          ? 'Agent 已连接'
-          : '待启动';
-    statusPill.textContent = stateText;
-    statusPill.dataset.state = status?.state === 'awaiting_approval' ? 'warn' : connected ? 'ok' : 'idle';
-    connectBtn.textContent = connected ? '重启 Agent' : '启动 Agent';
-    connectBtn.disabled = busy;
-    mcpBtn.textContent = mcpInstalled ? 'MCP ✓' : '安装 MCP';
-    mcpBtn.classList.toggle('is-active', mcpInstalled);
-    stopBtn.hidden = !isRunning();
+
+    if (isMcp) {
+      const mcpInfo = currentMcpClient();
+      const mcpReady = Boolean(mcpInfo?.configured);
+      statusPill.textContent = mcpReady ? 'MCP 已接入' : 'MCP 待连接';
+      statusPill.dataset.state = mcpReady ? 'ok' : 'idle';
+      connectBtn.textContent = mcpReady ? '重新连接' : '一键连接';
+      connectBtn.disabled = busy;
+    } else {
+      const stateText = status?.state === 'awaiting_approval'
+        ? '待批准'
+        : isRunning()
+          ? '执行中…'
+          : connected
+            ? 'Agent 已连接'
+            : '待启动';
+      statusPill.textContent = stateText;
+      statusPill.dataset.state = status?.state === 'awaiting_approval' ? 'warn' : connected ? 'ok' : 'idle';
+      connectBtn.textContent = connected ? '重启 Agent' : '启动 Agent';
+      connectBtn.disabled = busy;
+    }
+    stopBtn.hidden = isMcp || !isRunning();
     sendBtn.disabled = busy || isRunning();
     updateContextTag();
+    renderMcpView();
     renderAside();
+    syncMcpPoller();
   }
 
   function upsertItem(id, role, patch = {}) {
@@ -590,10 +763,9 @@ export function mountSpiceOwlAiPanel(container, {
         backends = bk.backends;
         backendSelect.replaceChildren();
         for (const row of backends) {
-          const opt = new Option(
-            shortBackendName(row) + (row.installed ? '' : '（未检测到）'),
-            row.id,
-          );
+          const opt = doc.createElement('option');
+          opt.value = row.id;
+          opt.textContent = shortBackendName(row) + (row.installed ? '' : '（未检测到）');
           backendSelect.append(opt);
         }
         const preferred = bk.active_backend || bk.recommended || backends.find(b => b.installed)?.id || backends[0]?.id;
@@ -610,8 +782,7 @@ export function mountSpiceOwlAiPanel(container, {
         }
       }
       if (mcp && typeof mcp === 'object') {
-        const targets = Array.isArray(mcp.targets) ? mcp.targets : [];
-        mcpInstalled = Boolean(mcp.installed || targets.some(t => t?.installed));
+        mcpSetup = mcp;
       }
       renderHeader();
     } catch (err) {
@@ -638,8 +809,90 @@ export function mountSpiceOwlAiPanel(container, {
     return status.thread_id;
   }
 
+  async function connectExternalMcp() {
+    const c = client();
+    if (!c || busy) return;
+    busy = true;
+    setNote('');
+    renderHeader();
+    try {
+      const backend = activeBackendId();
+      const res = await c.request('/api/mcp/install', { method: 'POST', body: { backend }, timeout: 20000 });
+      if (res?.setup && typeof res.setup === 'object') mcpSetup = res.setup;
+      else await refreshStatus();
+      setNote('');
+      notify(`已将本地 MCP 端点接入 ${shortBackendName(backends.find(b => b.id === backend) || { id: backend })}。`);
+    } catch (err) {
+      setNote(err?.message || 'MCP 端点连接失败。', true);
+    } finally {
+      busy = false;
+      renderHeader();
+    }
+  }
+
+  async function disconnectExternalMcp() {
+    const c = client();
+    if (!c || busy) return;
+    busy = true;
+    setNote('');
+    renderHeader();
+    try {
+      const backend = activeBackendId();
+      const res = await c.request('/api/mcp/uninstall', { method: 'POST', body: { backend }, timeout: 20000 });
+      if (res?.setup && typeof res.setup === 'object') mcpSetup = res.setup;
+      else await refreshStatus();
+      setNote('');
+      notify(`已移除 ${backend} 的本地 MCP 端点接入。`);
+    } catch (err) {
+      setNote(err?.message || '移除 MCP 接入失败。', true);
+    } finally {
+      busy = false;
+      renderHeader();
+    }
+  }
+
+  async function launchExternalMcpApp() {
+    const c = client();
+    if (!c || busy) return;
+    busy = true;
+    renderHeader();
+    try {
+      const backend = activeBackendId();
+      await c.request('/api/mcp/launch', { method: 'POST', body: { backend }, timeout: 15000 });
+      notify(`已唤起 ${shortBackendName(backends.find(b => b.id === backend) || { id: backend })} 客户端。`);
+    } catch (err) {
+      setNote(err?.message || '唤起外部客户端失败。', true);
+    } finally {
+      busy = false;
+      renderHeader();
+    }
+  }
+
+  acpModeBtn.onclick = () => {
+    if (connectMode === 'acp') return;
+    connectMode = 'acp';
+    setNote('');
+    renderHeader();
+  };
+
+  mcpModeBtn.onclick = () => {
+    if (connectMode === 'mcp') return;
+    connectMode = 'mcp';
+    setNote('');
+    renderHeader();
+    if (!mcpSetup) void refreshStatus();
+  };
+
+  backendSelect.onchange = () => {
+    renderHeader();
+  };
+
   connectBtn.onclick = async () => {
     if (busy || destroyed) return;
+    if (connectMode === 'mcp') {
+      await connectExternalMcp();
+      return;
+    }
     busy = true;
     setNote('正在启动本机 Agent…');
     renderHeader();
@@ -654,25 +907,6 @@ export function mountSpiceOwlAiPanel(container, {
       notify('已通过 SpiceOwl Connector 启动本机 AI Agent。');
     } catch (err) {
       setNote(err?.message || '启动 Agent 失败', true);
-    } finally {
-      busy = false;
-      renderHeader();
-    }
-  };
-
-  mcpBtn.onclick = async () => {
-    const c = client();
-    if (!c || busy) return;
-    busy = true;
-    renderHeader();
-    try {
-      const backend = backendSelect.value || 'codex';
-      await c.request('/api/mcp/install', { method: 'POST', body: { backend }, timeout: 20000 });
-      await refreshStatus();
-      setNote('');
-      notify(`已为 ${backend} 配置 SpiceOwl 持久化 MCP 网关。`);
-    } catch (err) {
-      setNote(err?.message || 'MCP 配置失败，可在 SpiceOwl 面板中检查状态。', true);
     } finally {
       busy = false;
       renderHeader();
@@ -763,6 +997,10 @@ export function mountSpiceOwlAiPanel(container, {
     queueDraft(request) {
       const prompt = typeof request?.prompt === 'string' ? request.prompt.trim() : '';
       if (prompt) {
+        if (connectMode !== 'acp') {
+          connectMode = 'acp';
+          renderHeader();
+        }
         input.value = input.value.trim() ? `${input.value.trim()}\n\n${prompt}` : prompt;
         input.focus();
       }
@@ -771,12 +1009,21 @@ export function mountSpiceOwlAiPanel(container, {
       input.focus();
     },
     refresh: refreshStatus,
+    setConnectMode(next) {
+      connectMode = next === 'mcp' ? 'mcp' : 'acp';
+      renderHeader();
+    },
+    getConnectMode: () => connectMode,
     setDensityForTest(width, height) {
       return densityObserver.setSizeForTest(width, height);
     },
     getDensity: () => densityMode,
     destroy() {
       destroyed = true;
+      if (mcpPatchTimer) {
+        clearInterval(mcpPatchTimer);
+        mcpPatchTimer = null;
+      }
       offLive?.();
       densityObserver.destroy();
       closeStream();

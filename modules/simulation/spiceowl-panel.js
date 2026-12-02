@@ -150,6 +150,23 @@ export function mountSpiceOwlPanel(container, {
     loading: false,
     syncing: false,
     togglingWatch: false,
+    busyHost: '',
+    scanningHosts: false,
+    submittingRun: false,
+    busyRunId: '',
+    expandedHostId: '',
+    expandedRunId: '',
+    runDetails: new Map(),
+    hostBanner: null,
+    simDraft: {
+      host_id: '',
+      simulator: 'spectre',
+      backend: 'ssh_direct',
+      cpus: 2,
+      memory_gib: 8,
+      queue: '',
+      partition: '',
+    },
     summary: null,
     error: '',
     density: 'compact',
@@ -497,10 +514,19 @@ export function mountSpiceOwlPanel(container, {
   }
 
   function onWindowMessage(event) {
-    if (disposed || !iframe || event.source !== iframe.contentWindow) return;
-    if (!state.iframeOrigin || event.origin !== state.iframeOrigin) return;
+    if (disposed) return;
     const msg = event.data;
     if (!msg || typeof msg !== 'object') return;
+
+    // Dedicated /ssh/setup popup posts back from the loopback SpiceOwl origin when SSH config is saved.
+    if (msg.type === 'spiceowl.ssh.updated' && state.iframeOrigin && event.origin === state.iframeOrigin) {
+      state.hostBanner = { kind: 'ok', text: 'SSH 配置已更新，正在刷新服务器状态…' };
+      void refresh({ silent: true });
+      return;
+    }
+
+    if (!iframe || event.source !== iframe.contentWindow) return;
+    if (!state.iframeOrigin || event.origin !== state.iframeOrigin) return;
 
     if (msg.type === 'spiceowl.circuitgit.close') {
       collapse();
@@ -561,6 +587,243 @@ export function mountSpiceOwlPanel(container, {
   win?.addEventListener?.('message', onWindowMessage);
   doc?.addEventListener?.('keydown', onKeyDown);
 
+  function openSshWizard(alias = '') {
+    const url = adapter?.sshSetupUrl?.(alias) || (
+      state.iframeBaseUrl ? `${state.iframeBaseUrl.replace(/\/$/, '')}/ssh/setup${alias ? `?alias=${encodeURIComponent(alias)}` : ''}` : ''
+    );
+    if (!url) {
+      notify('SpiceOwl 连接器尚未就绪，请先连接本机。', { kind: 'warning' });
+      return;
+    }
+    if (typeof openExternalUrl === 'function') {
+      openExternalUrl(url, { popup: true, allowOpener: true, name: 'spiceowl_ssh_setup' });
+    } else {
+      notify('请在浏览器中打开 SSH 配置向导：' + url);
+    }
+  }
+
+  async function toggleHostAlias(alias, isConnected) {
+    if (!alias || state.busyHost) return;
+    state.busyHost = alias;
+    state.hostBanner = null;
+    render();
+    try {
+      if (isConnected) {
+        if (typeof adapter?.disconnectHost !== 'function') {
+          notify('当前连接模式不支持原地断开主机。', { kind: 'warning' });
+          return;
+        }
+        await adapter.disconnectHost(alias);
+        if (disposed) return;
+        state.hostBanner = { kind: 'info', text: `已断开 ${alias}（保留本机 SSH 配置，再次点击可重连）。` };
+        notify(`已断开服务器 ${alias}。`);
+      } else {
+        if (typeof adapter?.quickConnectHost !== 'function') {
+          openSshWizard(alias);
+          return;
+        }
+        const res = await adapter.quickConnectHost(alias);
+        if (disposed) return;
+        if (res?.ok !== false && res?.host) {
+          state.simDraft.host_id = res.host.host_id || alias;
+          state.hostBanner = { kind: 'ok', text: `已验证并连接 ${alias}。` };
+          notify(`已连通服务器 ${alias}。`);
+        } else {
+          const failStep = (res?.diagnosis?.steps || []).find(st => !st.ok);
+          state.hostBanner = {
+            kind: 'warn',
+            alias,
+            text: failStep?.detail || `${alias} 尚未免密连通，可在 SSH 向导中一键修复。`,
+          };
+        }
+      }
+      await refresh({ silent: true });
+    } catch (error) {
+      if (!disposed) {
+        state.hostBanner = { kind: 'warn', alias, text: error?.message || `操作 ${alias} 失败。` };
+        notify(`操作服务器 ${alias} 失败：` + (error?.message || error), { kind: 'warning' });
+      }
+    } finally {
+      if (!disposed) {
+        state.busyHost = '';
+        render();
+      }
+    }
+  }
+
+  async function scanPoolResources(hostIds = null) {
+    if (state.scanningHosts || typeof adapter?.scanResources !== 'function') return;
+    state.scanningHosts = true;
+    render();
+    try {
+      await adapter.scanResources(hostIds);
+      if (disposed) return;
+      await refresh({ silent: true });
+      notify(hostIds?.length ? `已刷新 ${hostIds.join(', ')} 资源状态。` : '已刷新全部服务器池资源状态。');
+    } catch (error) {
+      if (!disposed) notify('扫描服务器资源失败：' + (error?.message || error), { kind: 'warning' });
+    } finally {
+      if (!disposed) {
+        state.scanningHosts = false;
+        render();
+      }
+    }
+  }
+
+  async function probeSingleHost(hostId) {
+    if (!hostId || state.busyHost || typeof adapter?.probeHost !== 'function') return;
+    state.busyHost = hostId;
+    render();
+    try {
+      await adapter.probeHost(hostId);
+      if (disposed) return;
+      await refresh({ silent: true });
+      notify(`已完成主机 ${hostId} 连通性与工具校验。`);
+    } catch (error) {
+      if (!disposed) notify(`校验主机 ${hostId} 失败：` + (error?.message || error), { kind: 'warning' });
+    } finally {
+      if (!disposed) {
+        state.busyHost = '';
+        render();
+      }
+    }
+  }
+
+  async function submitDirectSimulation() {
+    if (state.submittingRun || typeof adapter?.submitRun !== 'function') return;
+    const circuit = getActiveCircuit?.();
+    const entry = circuit?.entryPayload;
+    if (!entry?.netlist_text) {
+      notify('当前画布暂无可仿真的网表源码，请先打开电路库或导入网表。', { kind: 'warning' });
+      return;
+    }
+    const hosts = Array.isArray(state.summary?.hosts) ? state.summary.hosts : [];
+    const targetHostId = state.simDraft.host_id || hosts.find(h => h.verified || h.status === 'ready')?.host_id || hosts[0]?.host_id || '';
+    if (!targetHostId) {
+      notify('请先在「连接」页签连通至少一台 EDA 服务器。', { kind: 'warning' });
+      state.activePage = 'quickstart';
+      render();
+      return;
+    }
+    state.submittingRun = true;
+    render();
+    try {
+      const cellSlug = String(entry.cell_name || entry.project_name || 'circuit')
+        .replace(/[^A-Za-z0-9_-]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 32) || 'circuit';
+      const simKind = state.simDraft.simulator || 'spectre';
+      const payload = {
+        run_key: `cd-${cellSlug}-${Date.now().toString(36)}`,
+        host_id: targetHostId,
+        simulator: simKind,
+        backend: state.simDraft.backend || 'ssh_direct',
+        cpus: Math.max(1, Math.min(64, Math.round(Number(state.simDraft.cpus) || 2))),
+        memory_gib: Math.max(1, Math.min(512, Number(state.simDraft.memory_gib) || 8)),
+        output_format: simKind === 'ngspice' ? 'psfascii' : 'psfbin',
+        netlist_text: entry.netlist_text,
+        source_origin: 'circuitgit',
+      };
+      if (entry.support_files && Object.keys(entry.support_files).length) payload.support_files = entry.support_files;
+      if (entry.project_name) payload.project_name = entry.project_name;
+      if (entry.library_name) payload.library_name = entry.library_name;
+      if (entry.cell_name) payload.cell_name = entry.cell_name;
+      if (entry.view_name) payload.view_name = entry.view_name;
+      if (payload.backend === 'lsf' && state.simDraft.queue.trim()) {
+        payload.scheduler = { queue: state.simDraft.queue.trim() };
+      } else if (payload.backend === 'slurm' && state.simDraft.partition.trim()) {
+        payload.scheduler = { partition: state.simDraft.partition.trim() };
+      }
+      const res = await adapter.submitRun(payload);
+      if (disposed) return;
+      const runId = res?.run?.run_id || '';
+      notify(`已提交远端仿真${runId ? `（${runId}）` : ''}至 ${targetHostId}。`);
+      state.activePage = 'overview';
+      if (runId) state.expandedRunId = runId;
+      await refresh({ silent: true });
+    } catch (error) {
+      if (!disposed) notify('提交仿真失败：' + (error?.message || error), { kind: 'error' });
+    } finally {
+      if (!disposed) {
+        state.submittingRun = false;
+        render();
+      }
+    }
+  }
+
+  async function openRunReportDirectly(run) {
+    if (!run?.run_id) return;
+    if (state.busyRunId) return;
+    const directUrl = adapter?.aiReportUrl?.(run.run_id) || '';
+    if (run.has_ai_report && directUrl && typeof openExternalUrl === 'function') {
+      openExternalUrl(directUrl);
+      return;
+    }
+    if (typeof adapter?.generateFastReport === 'function') {
+      state.busyRunId = run.run_id;
+      render();
+      try {
+        await adapter.generateFastReport(run.run_id);
+        if (disposed) return;
+        await refresh({ silent: true });
+        const readyUrl = adapter?.aiReportUrl?.(run.run_id) || '';
+        if (readyUrl && typeof openExternalUrl === 'function') {
+          openExternalUrl(readyUrl);
+        }
+        notify(`已为 ${run.cell_name || run.run_id} 生成快速分析报告。`);
+      } catch (error) {
+        if (!disposed) notify('生成分析报告失败：' + (error?.message || error), { kind: 'warning' });
+      } finally {
+        if (!disposed) {
+          state.busyRunId = '';
+          render();
+        }
+      }
+      return;
+    }
+    void expand({ page: 'overview', runId: run.run_id, openReport: true });
+  }
+
+  async function performRunAction(runId, op, label) {
+    if (!runId || state.busyRunId || typeof adapter?.runAction !== 'function') return;
+    state.busyRunId = runId;
+    render();
+    try {
+      await adapter.runAction(runId, op);
+      if (disposed) return;
+      state.runDetails.delete(runId);
+      await refresh({ silent: true });
+      notify(`已执行「${label}」(${runId})。`);
+    } catch (error) {
+      if (!disposed) notify(`${label}失败：` + (error?.message || error), { kind: 'warning' });
+    } finally {
+      if (!disposed) {
+        state.busyRunId = '';
+        render();
+      }
+    }
+  }
+
+  async function toggleRunDetails(runId) {
+    if (!runId) return;
+    if (state.expandedRunId === runId) {
+      state.expandedRunId = '';
+      render();
+      return;
+    }
+    state.expandedRunId = runId;
+    render();
+    if (!state.runDetails.has(runId) && typeof adapter?.inspectRun === 'function') {
+      try {
+        const detail = await adapter.inspectRun(runId);
+        if (!disposed && detail) {
+          state.runDetails.set(runId, detail);
+          render();
+        }
+      } catch {}
+    }
+  }
+
   function renderCircuitCard({ compact = true } = {}) {
     const circuit = getActiveCircuit?.();
     const card = el('section', 'cg-so-card cg-so-circuit');
@@ -585,7 +848,8 @@ export function mountSpiceOwlPanel(container, {
     syncBtn.type = 'button';
     syncBtn.dataset.action = 'sync-circuit';
     syncBtn.disabled = state.syncing || !circuit?.entryPayload?.netlist_text;
-    syncBtn.onclick = () => { void syncActiveCircuit({ openAfter: true }); };
+    // Sync directly in place inside the compact panel instead of jumping into the full overlay.
+    syncBtn.onclick = () => { void syncActiveCircuit({ openAfter: false }); };
     bar.append(syncBtn);
 
     const actions = typeof circuitActions === 'function' ? circuitActions() : circuitActions;
@@ -726,62 +990,145 @@ export function mountSpiceOwlPanel(container, {
       body.append(card);
       body.append(renderCircuitCard({ compact: true }));
     } else if (activePage === 'quickstart') {
-      // Mini Mirror of Tab 1: 首页与连接 (EDA Host quick-connect chips + active circuit sync)
+      // Mini Mirror of Tab 1: 首页与连接 — direct in-place quick-connect/disconnect & SSH setup popup
       const hosts = Array.isArray(s?.hosts) ? s.hosts : [];
+      const aliases = Array.isArray(s?.ssh_aliases) ? s.ssh_aliases : [];
+      const isHostReady = h => Boolean(
+        h?.verified || ['ready', 'verified', 'ok', 'connected'].includes(String(h?.status || '').toLowerCase()),
+      );
+      const jumpTargets = new Set(
+        aliases.flatMap(a => String(a?.proxy_jump || '').split(',').map(x => x.trim()).filter(Boolean)),
+      );
+      const entries = [];
+      const seenAliases = new Set();
+      for (const a of aliases) {
+        const alias = String(a?.alias || '').trim();
+        if (!alias || seenAliases.has(alias)) continue;
+        seenAliases.add(alias);
+        const norm = alias.replace(/[^A-Za-z0-9_-]/g, '-');
+        const matched = hosts.find(h => (
+          h.host_id === alias
+          || h.host_id === norm
+          || h.ssh_target === alias
+          || (a.registered_host_id && h.host_id === a.registered_host_id)
+        ));
+        const connected = Boolean(a.verified === true || (matched && isHostReady(matched)));
+        const isJumpOnly = !connected && jumpTargets.has(alias);
+        entries.push({
+          alias,
+          label: alias,
+          sub: a.hostname ? `${a.user ? `${a.user}@` : ''}${a.hostname}` : (matched?.ssh_target || ''),
+          connected,
+          isJumpOnly,
+        });
+      }
+      for (const h of hosts) {
+        const alias = String(h.ssh_target || h.host_id || '').trim();
+        if (!alias || seenAliases.has(alias)) continue;
+        seenAliases.add(alias);
+        entries.push({
+          alias,
+          label: h.label || h.host_id || alias,
+          sub: h.ssh_target && h.ssh_target !== h.label ? h.ssh_target : '',
+          connected: isHostReady(h),
+          isJumpOnly: false,
+        });
+      }
+      entries.sort((a, b) => {
+        if (a.isJumpOnly !== b.isJumpOnly) return a.isJumpOnly ? 1 : -1;
+        if (a.connected !== b.connected) return a.connected ? -1 : 1;
+        return 0;
+      });
+      const readyCount = entries.filter(e => e.connected).length;
+
       const hostCard = el('section', 'cg-so-card');
       const hHead = el('div', 'cg-so-head');
+      const addSshBtn = el('button', 'cg-so-quiet', '+ 添加 SSH ↗');
+      addSshBtn.type = 'button';
+      addSshBtn.dataset.action = 'ssh-wizard';
+      addSshBtn.title = '打开 SSH 服务器配置向导（独立弹窗，不跳大面板）';
+      addSshBtn.onclick = () => { openSshWizard(); };
       hHead.append(
-        el('strong', 'cg-so-subhead', `EDA 服务器 (${hosts.length})`),
-        (() => {
-          const b = el('button', 'cg-so-quiet', '+ 管理 / 添加 ⤢');
-          b.type = 'button';
-          b.onclick = () => { void expand({ page: 'quickstart' }); };
-          return b;
-        })(),
+        el('strong', 'cg-so-subhead', `EDA 服务器 (${readyCount}/${entries.length})`),
+        addSshBtn,
       );
       hostCard.append(hHead);
-      if (hosts.length) {
+      if (entries.length) {
         const chips = el('div', 'cg-so-host-chips');
-        for (const h of hosts.slice(0, 8)) {
-          const ok = ['ready', 'verified', 'ok', 'connected'].includes(String(h.status || '').toLowerCase());
-          const chip = el('button', `cg-so-host-chip ${ok ? 'is-ok' : ''}`);
+        for (const item of entries.slice(0, 12)) {
+          const isBusy = state.busyHost === item.alias;
+          const cls = `cg-so-host-chip${item.connected ? ' is-ok' : (item.isJumpOnly ? ' is-jump' : '')}${isBusy ? ' is-busy' : ''}`;
+          const chip = el('button', cls);
           chip.type = 'button';
-          chip.title = `${h.label || h.host_id}${h.ssh_target ? ` (${h.ssh_target})` : ''} · 点击展开连接设置`;
+          chip.dataset.action = 'host-toggle';
+          chip.dataset.alias = item.alias;
+          chip.dataset.connected = String(item.connected);
+          chip.disabled = Boolean(state.busyHost);
+          chip.title = item.connected
+            ? `${item.label}${item.sub ? ` (${item.sub})` : ''} · 已连接，点击原地断开`
+            : item.isJumpOnly
+              ? `${item.label}${item.sub ? ` (${item.sub})` : ''} · 跳板机节点，点击也可直连`
+              : `${item.label}${item.sub ? ` (${item.sub})` : ''} · 未连接，点击原地验证并连接`;
           chip.append(
-            el('span', 'cg-so-host-mark', ok ? '✓' : '○'),
-            el('span', 'cg-so-host-name', h.label || h.host_id || h.ssh_target),
+            el('span', 'cg-so-host-mark', isBusy ? '…' : (item.connected ? '✓' : '○')),
+            el('span', 'cg-so-host-name', item.label),
           );
-          chip.onclick = () => { void expand({ page: 'quickstart' }); };
+          chip.onclick = () => { void toggleHostAlias(item.alias, item.connected); };
           chips.append(chip);
         }
         hostCard.append(chips);
       } else {
-        hostCard.append(el('p', 'cg-so-note', '尚未登记 SSH 服务器，点击右上角「+ 管理 / 添加」配置。'));
+        hostCard.append(el('p', 'cg-so-note', '未检测到 SSH 别名或已连接服务器，点击「+ 添加 SSH ↗」直接配置。'));
+      }
+      if (state.hostBanner?.text) {
+        const bCls = state.hostBanner.kind === 'warn'
+          ? 'cg-so-warn cg-so-host-banner'
+          : state.hostBanner.kind === 'ok'
+            ? 'cg-so-host-banner is-ok'
+            : 'cg-so-host-banner';
+        const banner = el('div', bCls);
+        banner.append(el('span', '', state.hostBanner.text));
+        if (state.hostBanner.kind === 'warn' && state.hostBanner.alias) {
+          const fixBtn = el('button', 'cg-so-primary', '向导修复 ↗');
+          fixBtn.type = 'button';
+          fixBtn.dataset.action = 'ssh-wizard-fix';
+          fixBtn.onclick = () => { openSshWizard(state.hostBanner.alias); };
+          banner.append(fixBtn);
+        }
+        hostCard.append(banner);
       }
       body.append(hostCard);
       body.append(renderCircuitCard({ compact: true }));
     } else if (activePage === 'hosts') {
-      // Mini Mirror of Tab 2: 服务器池资源 (Live host status list with CPU/RAM/tools)
+      // Mini Mirror of Tab 2: 服务器池资源 — live scan, single-host probe & direct sim selection in place
       const hosts = Array.isArray(s?.hosts) ? s.hosts : [];
       const poolCard = el('section', 'cg-so-card');
       const pHead = el('div', 'cg-so-head');
+      const scanBtn = el('button', 'cg-so-quiet', state.scanningHosts ? '扫描中…' : '扫描资源');
+      scanBtn.type = 'button';
+      scanBtn.dataset.action = 'scan-hosts';
+      scanBtn.disabled = state.scanningHosts || !hosts.length;
+      scanBtn.title = '原地扫描全部服务器 CPU / 内存与 EDA 工具状态';
+      scanBtn.onclick = () => { void scanPoolResources(); };
       pHead.append(
         el('strong', 'cg-so-subhead', `服务器池 (${hosts.length})`),
-        (() => {
-          const b = el('button', 'cg-so-quiet', '展开资源监控 ⤢');
-          b.type = 'button';
-          b.onclick = () => { void expand({ page: 'hosts' }); };
-          return b;
-        })(),
+        scanBtn,
       );
       poolCard.append(pHead);
       if (hosts.length) {
         const list = el('div', 'cg-so-host-list');
         for (const h of hosts) {
-          const ok = ['ready', 'verified', 'ok', 'connected'].includes(String(h.status || '').toLowerCase());
-          const row = el('div', 'cg-so-host-row');
-          const top = el('div', 'cg-so-head');
-          const left = el('div', 'cg-so-row');
+          const ok = Boolean(h.verified || ['ready', 'verified', 'ok', 'connected'].includes(String(h.status || '').toLowerCase()));
+          const expanded = state.expandedHostId === h.host_id;
+          const row = el('div', `cg-so-host-row${expanded ? ' is-open' : ''}`);
+          row.dataset.hostId = h.host_id || '';
+
+          const topBtn = el('button', 'cg-so-host-head-btn');
+          topBtn.type = 'button';
+          topBtn.dataset.action = 'host-expand';
+          topBtn.dataset.hostId = h.host_id || '';
+          topBtn.setAttribute('aria-expanded', String(expanded));
+          const left = el('span', 'cg-so-row');
           left.append(
             el('span', `cg-so-dot ${ok ? 'is-ok' : ''}`, ''),
             el('strong', 'cg-so-run-title', h.label || h.host_id),
@@ -790,89 +1137,319 @@ export function mountSpiceOwlPanel(container, {
           if (typeof h.cpu_pct === 'number') statBits.push(`CPU ${Math.round(h.cpu_pct)}%`);
           if (typeof h.ram_pct === 'number') statBits.push(`RAM ${Math.round(h.ram_pct)}%`);
           if (!statBits.length) statBits.push(ok ? '已就绪' : '待探测');
-          top.append(left, el('span', `cg-so-pill ${ok ? 'is-ok' : ''}`, statBits.join(' · ')));
-          row.append(top);
-          const metaParts = [h.ssh_target, ...(Array.isArray(h.simulators) ? h.simulators.slice(0, 3) : [])].filter(Boolean);
+          const right = el('span', 'cg-so-row');
+          right.append(
+            el('span', `cg-so-pill ${ok ? 'is-ok' : ''}`, statBits.join(' · ')),
+            el('span', 'cg-so-caret', expanded ? '▾' : '▸'),
+          );
+          topBtn.append(left, right);
+          topBtn.onclick = () => {
+            state.expandedHostId = expanded ? '' : h.host_id;
+            render();
+          };
+          row.append(topBtn);
+
+          const metaParts = [h.ssh_target, ...(Array.isArray(h.simulators) ? h.simulators.slice(0, 4) : [])].filter(Boolean);
           if (metaParts.length) row.append(el('div', 'cg-so-run-meta', metaParts.join(' · ')));
+
+          if (expanded) {
+            const detail = el('div', 'cg-so-host-detail');
+            const isBusy = state.busyHost === h.host_id || state.scanningHosts;
+            const probeBtn = el('button', '', state.busyHost === h.host_id ? '检测中…' : '测连通');
+            probeBtn.type = 'button';
+            probeBtn.dataset.action = 'host-probe';
+            probeBtn.disabled = isBusy;
+            probeBtn.onclick = () => { void probeSingleHost(h.host_id); };
+
+            const oneScanBtn = el('button', '', '扫资源');
+            oneScanBtn.type = 'button';
+            oneScanBtn.dataset.action = 'host-scan';
+            oneScanBtn.disabled = isBusy;
+            oneScanBtn.onclick = () => { void scanPoolResources([h.host_id]); };
+
+            const useBtn = el('button', 'cg-so-primary', '用此机仿真');
+            useBtn.type = 'button';
+            useBtn.dataset.action = 'host-use-sim';
+            useBtn.onclick = () => {
+              state.simDraft.host_id = h.host_id;
+              state.activePage = 'direct';
+              render();
+            };
+            detail.append(probeBtn, oneScanBtn, useBtn);
+            row.append(detail);
+          }
           list.append(row);
         }
         poolCard.append(list);
       } else {
-        poolCard.append(el('p', 'cg-so-note', '暂无已登记节点，展开服务器池以添加或批量导入。'));
+        poolCard.append(el('p', 'cg-so-note', '暂无已连接节点，可先在「连接」页签点选主机或直接添加 SSH。'));
+        const addBtn = el('button', 'cg-so-primary', '+ 添加 SSH 服务器 ↗');
+        addBtn.type = 'button';
+        addBtn.dataset.action = 'ssh-wizard';
+        addBtn.onclick = () => { openSshWizard(); };
+        poolCard.append(addBtn);
       }
       body.append(poolCard);
     } else if (activePage === 'direct') {
-      // Mini Mirror of Tab 3: Agent 辅助仿真 (Active circuit sync + launch setup + night watch)
+      // Mini Mirror of Tab 3: 仿真 — active circuit sync + in-place remote simulation submit
       body.append(renderCircuitCard({ compact: false }));
+      const hosts = Array.isArray(s?.hosts) ? s.hosts : [];
+      if (!state.simDraft.host_id && hosts.length) {
+        const preferred = hosts.find(h => h.verified || h.status === 'ready') || hosts[0];
+        if (preferred?.host_id) state.simDraft.host_id = preferred.host_id;
+      }
+      const circuit = getActiveCircuit?.();
       const simCard = el('section', 'cg-so-card');
       const sHead = el('div', 'cg-so-head');
+      const watchOn = Boolean(s?.watch?.enabled);
+      const watchTag = el('button', `cg-so-watch-chip ${watchOn ? 'is-on' : ''}`, watchOn ? '值守运行中' : '值守未开启');
+      watchTag.type = 'button';
+      watchTag.disabled = state.togglingWatch;
+      watchTag.title = '原地切换夜间值守';
+      watchTag.onclick = () => { void toggleNightWatch(); };
       sHead.append(
-        el('strong', 'cg-so-subhead', 'Agent 辅助仿真与值守'),
-        el('span', `cg-so-pill ${s?.watch?.enabled ? 'is-ok' : ''}`, s?.watch?.enabled ? '值守运行中' : '值守未开启'),
+        el('strong', 'cg-so-subhead', '远端仿真提交'),
+        watchTag,
       );
       simCard.append(sHead);
-      const summaryLine = [
-        `可用服务器 ${s?.hosts_count || 0} 台`,
-        `活跃任务 ${s?.active_runs_count || 0}`,
-        s?.watch?.rules_count ? `守夜规则 ${s.watch.rules_count} 条` : '',
-      ].filter(Boolean).join(' · ');
-      simCard.append(el('p', 'cg-so-note', summaryLine));
-      const openDirectBtn = el('button', 'cg-so-primary cg-so-expand-btn', '展开仿真配置与网表编辑 ⤢');
-      openDirectBtn.type = 'button';
-      openDirectBtn.onclick = () => { void expand({ page: 'direct', tab: 'setup' }); };
-      simCard.append(openDirectBtn);
+
+      const form = el('div', 'cg-so-sim-form');
+
+      // Row 1: Target Host
+      const hostField = el('label', 'cg-so-field');
+      hostField.append(el('span', 'cg-so-field-label', '目标服务器'));
+      const hostSel = el('select', 'cg-so-select');
+      hostSel.dataset.field = 'host_id';
+      if (hosts.length) {
+        for (const h of hosts) {
+          const opt = el('option', '', `${h.label || h.host_id}${h.verified || h.status === 'ready' ? ' · 就绪' : ''}`);
+          opt.value = h.host_id;
+          if (h.host_id === state.simDraft.host_id) opt.selected = true;
+          hostSel.append(opt);
+        }
+        hostSel.value = state.simDraft.host_id || hosts[0].host_id;
+      } else {
+        const opt = el('option', '', '尚未连接服务器（请先在「连接」页签点选）');
+        opt.value = '';
+        hostSel.append(opt);
+        hostSel.disabled = true;
+      }
+      hostSel.onchange = () => { state.simDraft.host_id = hostSel.value; };
+      hostField.append(hostSel);
+      form.append(hostField);
+
+      // Row 2: Simulator + Backend
+      const grid1 = el('div', 'cg-so-field-grid');
+      const simField = el('label', 'cg-so-field');
+      simField.append(el('span', 'cg-so-field-label', '仿真器'));
+      const simSel = el('select', 'cg-so-select');
+      simSel.dataset.field = 'simulator';
+      for (const [val, lbl] of [['spectre', 'Spectre'], ['ngspice', 'ngspice']]) {
+        const opt = el('option', '', lbl);
+        opt.value = val;
+        if (val === state.simDraft.simulator) opt.selected = true;
+        simSel.append(opt);
+      }
+      simSel.value = state.simDraft.simulator;
+      simSel.onchange = () => { state.simDraft.simulator = simSel.value; };
+      simField.append(simSel);
+
+      const bkField = el('label', 'cg-so-field');
+      bkField.append(el('span', 'cg-so-field-label', '调度后端'));
+      const bkSel = el('select', 'cg-so-select');
+      bkSel.dataset.field = 'backend';
+      for (const [val, lbl] of [['ssh_direct', 'SSH 直连'], ['lsf', 'LSF 队列'], ['slurm', 'Slurm 分区']]) {
+        const opt = el('option', '', lbl);
+        opt.value = val;
+        if (val === state.simDraft.backend) opt.selected = true;
+        bkSel.append(opt);
+      }
+      bkSel.value = state.simDraft.backend;
+      bkSel.onchange = () => {
+        state.simDraft.backend = bkSel.value;
+        render();
+      };
+      bkField.append(bkSel);
+      grid1.append(simField, bkField);
+      form.append(grid1);
+
+      // Row 3: CPUs + Memory
+      const grid2 = el('div', 'cg-so-field-grid');
+      const cpuField = el('label', 'cg-so-field');
+      cpuField.append(el('span', 'cg-so-field-label', '核数 (CPU)'));
+      const cpuInp = el('input', 'cg-so-input');
+      cpuInp.type = 'number';
+      cpuInp.min = '1';
+      cpuInp.max = '64';
+      cpuInp.value = String(state.simDraft.cpus || 2);
+      cpuInp.dataset.field = 'cpus';
+      cpuInp.onchange = () => { state.simDraft.cpus = Number(cpuInp.value) || 2; };
+      cpuField.append(cpuInp);
+
+      const memField = el('label', 'cg-so-field');
+      memField.append(el('span', 'cg-so-field-label', '内存 (GiB)'));
+      const memInp = el('input', 'cg-so-input');
+      memInp.type = 'number';
+      memInp.min = '1';
+      memInp.max = '512';
+      memInp.value = String(state.simDraft.memory_gib || 8);
+      memInp.dataset.field = 'memory_gib';
+      memInp.onchange = () => { state.simDraft.memory_gib = Number(memInp.value) || 8; };
+      memField.append(memInp);
+      grid2.append(cpuField, memField);
+      form.append(grid2);
+
+      if (state.simDraft.backend === 'lsf' || state.simDraft.backend === 'slurm') {
+        const isLsf = state.simDraft.backend === 'lsf';
+        const qField = el('label', 'cg-so-field');
+        qField.append(el('span', 'cg-so-field-label', isLsf ? 'LSF 队列（可选）' : 'Slurm 分区（可选）'));
+        const qInp = el('input', 'cg-so-input');
+        qInp.type = 'text';
+        qInp.placeholder = isLsf ? '如 normal / analog' : '如 compute';
+        qInp.value = isLsf ? state.simDraft.queue : state.simDraft.partition;
+        qInp.dataset.field = isLsf ? 'queue' : 'partition';
+        qInp.onchange = () => {
+          if (isLsf) state.simDraft.queue = qInp.value;
+          else state.simDraft.partition = qInp.value;
+        };
+        qField.append(qInp);
+        form.append(qField);
+      }
+
+      const submitBtn = el(
+        'button',
+        'cg-so-primary cg-so-expand-btn',
+        state.submittingRun ? '正在提交远端仿真…' : '提交远端仿真',
+      );
+      submitBtn.type = 'button';
+      submitBtn.dataset.action = 'submit-sim';
+      submitBtn.disabled = state.submittingRun || !circuit?.entryPayload?.netlist_text;
+      submitBtn.onclick = () => { void submitDirectSimulation(); };
+      form.append(submitBtn);
+
+      simCard.append(form);
       body.append(simCard);
     } else {
-      // Mini Mirror of Tab 4: 仿真总览 (Recent runs with clean Chinese status + report/waveforms)
-      const runs = Array.isArray(s?.runs) ? s.runs.slice(0, 6) : [];
+      // Mini Mirror of Tab 4: 仿真总览 — inline run details, direct standalone report, direct waveforms & run controls
+      const runs = Array.isArray(s?.runs) ? s.runs.slice(0, 8) : [];
       const runsCard = el('section', 'cg-so-card');
       const runsHead = el('div', 'cg-so-head');
+      const refRunsBtn = el('button', 'cg-so-quiet', state.loading ? '刷新中…' : '↻ 刷新');
+      refRunsBtn.type = 'button';
+      refRunsBtn.dataset.action = 'refresh-runs';
+      refRunsBtn.disabled = state.loading;
+      refRunsBtn.onclick = () => { void refresh(); };
       runsHead.append(
         el('strong', 'cg-so-subhead', `仿真任务 (${s?.total_runs_count || 0})`),
-        (() => {
-          const b = el('button', 'cg-so-quiet', '展开总览 ⤢');
-          b.type = 'button';
-          b.onclick = () => { void expand({ page: 'overview' }); };
-          return b;
-        })(),
+        refRunsBtn,
       );
       runsCard.append(runsHead);
 
       if (runs.length) {
         const list = el('div', 'cg-so-runs');
         for (const run of runs) {
-          const item = el('article', 'cg-so-run-item');
+          const expanded = state.expandedRunId === run.run_id;
+          const isBusy = state.busyRunId === run.run_id;
+          const item = el('article', `cg-so-run-item${expanded ? ' is-open' : ''}`);
           item.dataset.runId = run.run_id || '';
-          const rHead = el('div', 'cg-so-head');
-          rHead.append(
+
+          const rHeadBtn = el('button', 'cg-so-run-head-btn');
+          rHeadBtn.type = 'button';
+          rHeadBtn.dataset.action = 'run-toggle';
+          rHeadBtn.dataset.runId = run.run_id || '';
+          rHeadBtn.setAttribute('aria-expanded', String(expanded));
+          rHeadBtn.append(
             el('span', 'cg-so-run-title', run.cell_name || run.run_id || '仿真任务'),
-            el('span', `cg-so-pill ${runStatusKind(run.status)}`, RUN_STATUS_LABELS[run.status] || run.status || '未知'),
+            (() => {
+              const wrap = el('span', 'cg-so-row');
+              wrap.append(
+                el('span', `cg-so-pill ${runStatusKind(run.status)}`, RUN_STATUS_LABELS[run.status] || run.status || '未知'),
+                el('span', 'cg-so-caret', expanded ? '▾' : '▸'),
+              );
+              return wrap;
+            })(),
           );
+          rHeadBtn.onclick = () => { void toggleRunDetails(run.run_id); };
+          item.append(rHeadBtn);
+
           const metaBits = [run.simulator, run.host_id, shortTime(run.updated_at || run.created_at)].filter(Boolean);
-          item.append(rHead);
           if (metaBits.length) item.append(el('div', 'cg-so-run-meta', metaBits.join(' · ')));
 
+          if (expanded) {
+            const detailBox = el('div', 'cg-so-run-detail');
+            const detail = state.runDetails.get(run.run_id);
+            if (!detail) {
+              detailBox.append(el('span', 'cg-so-note', '正在读取任务详情…'));
+            } else {
+              const dRun = detail.run || run;
+              const dRep = detail.report || null;
+              const lines = [
+                `ID: ${dRun.run_id || run.run_id}`,
+                dRun.backend ? `后端: ${dRun.backend}` : '',
+                dRun.error_message || dRun.failure_reason ? `说明: ${dRun.error_message || dRun.failure_reason}` : '',
+                dRep?.summary ? `摘要: ${dRep.summary}` : (run.summary ? `摘要: ${run.summary}` : ''),
+              ].filter(Boolean);
+              for (const ln of lines) {
+                detailBox.append(el('div', 'cg-so-run-detail-line', ln));
+              }
+            }
+            item.append(detailBox);
+          }
+
           const btns = el('div', 'cg-so-run-actions');
-          const repBtn = el('button', run.has_ai_report ? 'cg-so-primary' : '', '报告');
+          const repLabel = isBusy
+            ? '处理中…'
+            : (run.has_ai_report ? '报告 ↗' : '生成报告');
+          const repBtn = el('button', run.has_ai_report ? 'cg-so-primary' : '', repLabel);
           repBtn.type = 'button';
-          repBtn.onclick = () => { void expand({ page: 'overview', runId: run.run_id, openReport: true }); };
+          repBtn.dataset.action = 'run-report';
+          repBtn.disabled = Boolean(state.busyRunId);
+          repBtn.title = run.has_ai_report
+            ? '直接在新窗口打开独立仿真分析报告页面'
+            : '原地生成快速分析报告并直接打开';
+          repBtn.onclick = () => { void openRunReportDirectly(run); };
           btns.append(repBtn);
 
           if (run.has_waveforms && typeof onOpenRunWaveforms === 'function') {
             const wfBtn = el('button', '', '波形');
             wfBtn.type = 'button';
+            wfBtn.dataset.action = 'run-waveforms';
             wfBtn.onclick = () => {
               void Promise.resolve(onOpenRunWaveforms(run.run_id, run))
                 .catch(err => notify('打开波形失败：' + (err?.message || err), { kind: 'error' }));
             };
             btns.append(wfBtn);
           }
+
+          if (run.active) {
+            const stBtn = el('button', '', '刷新');
+            stBtn.type = 'button';
+            stBtn.dataset.action = 'run-status';
+            stBtn.disabled = Boolean(state.busyRunId);
+            stBtn.onclick = () => { void performRunAction(run.run_id, 'status', '刷新状态'); };
+            btns.append(stBtn);
+
+            const cancelBtn = el('button', 'cg-so-danger', '停止');
+            cancelBtn.type = 'button';
+            cancelBtn.dataset.action = 'run-cancel';
+            cancelBtn.disabled = Boolean(state.busyRunId);
+            cancelBtn.onclick = () => { void performRunAction(run.run_id, 'cancel', '停止仿真'); };
+            btns.append(cancelBtn);
+          } else if (!run.has_waveforms && !['failed', 'simulator_failed', 'cancelled'].includes(run.status)) {
+            const colBtn = el('button', '', '收集');
+            colBtn.type = 'button';
+            colBtn.dataset.action = 'run-collect';
+            colBtn.disabled = Boolean(state.busyRunId);
+            colBtn.onclick = () => { void performRunAction(run.run_id, 'collect', '收集结果'); };
+            btns.append(colBtn);
+          }
+
           item.append(btns);
           list.append(item);
         }
         runsCard.append(list);
       } else {
-        runsCard.append(el('p', 'cg-so-note', '暂无仿真任务，可在「仿真」页签同步电路并提交运行。'));
+        runsCard.append(el('p', 'cg-so-note', '暂无仿真任务，可在「仿真」页签直接提交远端运行。'));
       }
       body.append(runsCard);
     }
