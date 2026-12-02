@@ -1,4 +1,5 @@
 import {stylesheet} from './styles.js';
+import {importWithRetry} from './import-retry.js';
 
 const TITLES={simulation:'仿真',ai:'AI',versions:'版本管理',waveforms:'波形',veriloga:'Verilog-A'};
 const node=(tag,cls,text)=>{const e=document.createElement(tag);e.className=cls;if(text)e.textContent=text;return e;};
@@ -10,7 +11,7 @@ export function createLayout(){
 async function buildLayout(){
   const docked=new URLSearchParams(location.search).get('layout')==='dockview'||document.body.classList.contains('workbench-entry');
   // Start the Dockview download alongside CSS, without constructing an intermediate layout.
-  const dock=docked?import('./dockview/layout.js'):null;
+  const dock=docked?importWithRetry(()=>import('./dockview/layout.js'),new URL('./dockview/layout.js',import.meta.url)):null;
   await Promise.all([stylesheet('./theme.css'),stylesheet('./style.css')]);
   const ui=createChrome();
   if(docked)return (await dock).mountDockview(ui);

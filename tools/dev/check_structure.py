@@ -53,7 +53,7 @@ def _check_undefined_names(text, rel):
     walk(table, mod_defs)
 
 def _check_subprocess_stdin(tree, rel):
-    if not (rel.startswith('tools/workbench/') or rel.startswith('apps/')) or rel in INTERACTIVE_CLI_SUBPROCESS_ALLOWLIST:
+    if not rel.startswith('apps/') or rel in INTERACTIVE_CLI_SUBPROCESS_ALLOWLIST:
         return
     for node in ast.walk(tree):
         if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):

@@ -10,9 +10,12 @@ from build_library_history import publish as publish_library_history
 
 ROOT = Path(__file__).resolve().parents[2]
 OUTPUT = ROOT / 'site'
-APP_ASSET_DIRS = ('studio', 'demo', 'remote', 'library', 'ai', 'modules')
+APP_ASSET_DIRS = ('studio', 'demo', 'remote', 'library', 'waveforms', 'modules')
 MODULE_IMPORT_RE = re.compile(
-    r"""((?:from\s+|import\s*\(|new\s+URL\(\s*)(['"]))(\.\.?/[^'"?\n]+\.(?:js|css))(\2)"""
+    r"""((?:from\s+|import\s*\(\s*|new\s+URL\(\s*|stylesheet\(\s*)(['"]))(\.\.?/[^'"?\n]+\.(?:js|css))(\2)"""
+)
+CSS_IMPORT_RE = re.compile(
+    r"""(@import\s+(?:url\(\s*)?(['"]))(\.\.?/[^'"?\n]+\.css)(\2)"""
 )
 
 
@@ -33,6 +36,11 @@ def stamp_pages_cache_buster(output, rev):
             updated = MODULE_IMPORT_RE.sub(replace_specifier, text)
             if updated != text:
                 js_file.write_text(updated, encoding='utf-8')
+        for css_file in root_dir.rglob('*.css'):
+            text = css_file.read_text(encoding='utf-8')
+            updated = CSS_IMPORT_RE.sub(replace_specifier, text)
+            if updated != text:
+                css_file.write_text(updated, encoding='utf-8')
 
     studio_html = output / 'studio/index.html'
     if studio_html.is_file():

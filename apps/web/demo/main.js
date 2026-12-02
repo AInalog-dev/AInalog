@@ -13,6 +13,7 @@ import {
 import {autoLayoutNetlist} from '../studio/rnl-autolayout/client.js';
 import {detectNetlistDialect} from '../studio/rnl-autolayout/prepare.js';
 import {whenVisible} from '../studio/lazy-slot.js';
+import {importWithRetry} from '../studio/import-retry.js';
 import {mountWorkflowLink} from '../studio/workflow-link.js';
 import {openSource,showBuilt,adoptSource,isLoading} from '../vendor/rnl-viewer/open.js';
 import {doc,current,selected} from '../vendor/rnl-viewer/state.js';
@@ -61,9 +62,18 @@ function dialog(title,content) {
   d.append(h,content,close);document.body.append(d);d.addEventListener('cancel',()=>d.remove(),{once:true});d.showModal();return d;
 }
 
-/** Static RC demo. A separate AI node connection starts only after explicit user authorization. */
+function ensureStylesheetLink(url){
+  const href=String(url);
+  const key=href.split(/[?#]/)[0];
+  const exists=[...document.querySelectorAll('link[rel="stylesheet"]')].some(item=>String(item.href||'').split(/[?#]/)[0]===key);
+  if(exists)return null;
+  const css=document.createElement('link');css.rel='stylesheet';css.href=href;document.head.append(css);
+  return css;
+}
+
+/** Static 5T-OTA workbench demo. A local SpiceOwl Connector session starts only after explicit user authorization. */
 export async function mountStudio({ui:providedUI}={}) {
-  const css=document.createElement('link');css.rel='stylesheet';css.href=new URL('./style.css',import.meta.url);document.head.append(css);
+  ensureStylesheetLink(new URL('./style.css',import.meta.url));
   const ui=providedUI||await createLayout();document.body.classList.add('circuitgit-demo');document.title='ChipDock';
   // Dockview can temporarily detach inactive tab containers. Resolve owned controls
   // within their panel roots, including while restoring a saved layout.
@@ -75,8 +85,8 @@ export async function mountStudio({ui:providedUI}={}) {
   $('studio-run').replaceChildren(new Option('ngspice-47 · v2 优化版','ota-5t-ngspice-v2'));$('studio-run').disabled=true;
   $('studio-identity').textContent='网页模式';$('studio-identity').className='demo-badge';
   const repository=document.createElement('a');repository.href=REPO;repository.target='_blank';repository.rel='noopener';repository.className='demo-link';repository.title='打开 ChipDock GitHub 仓库';repository.setAttribute('aria-label','GitHub');repository.innerHTML='<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>';$('studio-toolbar').append(repository);
-  const fav=document.createElement('link');fav.rel='icon';fav.type='image/svg+xml';fav.href=new URL('../branding/chipdock-small.svg',import.meta.url);document.head.append(fav);
-  const wfCss=document.createElement('link');wfCss.rel='stylesheet';wfCss.href=new URL('../../../modules/waveforms/style.css',import.meta.url);document.head.append(wfCss);
+  if(!document.querySelector('link[rel="icon"]')){const fav=document.createElement('link');fav.rel='icon';fav.type='image/svg+xml';fav.href=new URL('../branding/chipdock-small.svg',import.meta.url);document.head.append(fav);}
+  ensureStylesheetLink(new URL('../../../modules/waveforms/style.css',import.meta.url));
   const [baseText,otaResults]=await Promise.all([
     fetch(new URL('./five-t-ota.scs',import.meta.url)).then(r=>{if(!r.ok)throw Error('5T-OTA example unavailable');return r.text();}),
     fetch(new URL('./ota-results.json',import.meta.url)).then(r=>r.ok?r.json():null).catch(()=>null),
@@ -262,7 +272,7 @@ export async function mountStudio({ui:providedUI}={}) {
   spiceowlPage.dataset.page='spiceowl';
   simulationShell.append(spiceowlPage);
   ui.slots.simulation.element.replaceChildren(simulationShell);
-  const simulationStyle=document.createElement('link');simulationStyle.rel='stylesheet';simulationStyle.href=new URL('../../../modules/simulation/style.css',import.meta.url);document.head.append(simulationStyle);
+  ensureStylesheetLink(new URL('../../../modules/simulation/style.css',import.meta.url));
   const spiceowlPanel=mountSpiceOwlPanel(spiceowlPage,{
     adapter:host.spiceowl,
     getActiveCircuit:buildSpiceOwlCircuit,
@@ -291,17 +301,19 @@ export async function mountStudio({ui:providedUI}={}) {
   function showEnvironment(){showSpiceOwl({page:'direct'});}
   function showRuns(){showSpiceOwl({page:'overview'});}
   renderSimulationPage();
-  window.addEventListener('pagehide',()=>{liveActivityStrip?.destroy();liveSync?.destroy();schematicOverlay?.destroy();offConnectorState?.();spiceowlPanel?.destroy();host.spiceowl?.destroy();verilogaJump?.destroy();verilogaPanel?.destroy();importedLayoutActions?.destroy();projectImporter?.destroy();welcomeGuide?.destroy();workspaceHub?.destroy();aiLoader.dispose();},{once:true});
+  let libraryManager=null,verilogaPanel=null,verilogaJump=null,schematicSidebar=null,schematicEditor=null,importedLayoutActions=null,aiLoader=null,versionLoader=null;
+  let liveActivityStrip=null,liveSync=null,schematicOverlay=null;
+  window.addEventListener('pagehide',()=>{liveActivityStrip?.destroy();liveSync?.destroy();schematicOverlay?.destroy();offConnectorState?.();spiceowlPanel?.destroy();host.spiceowl?.destroy();verilogaJump?.destroy();verilogaPanel?.destroy();importedLayoutActions?.destroy();projectImporter?.destroy();welcomeGuide?.destroy();workspaceHub?.destroy();aiLoader?.dispose();versionLoader?.dispose();},{once:true});
   let waveModule=null,waveMountTask=null;
-  const schematicOverlay=mountSchematicLiveOverlay(document.getElementById('canvas')||document.getElementById('app'));
+  schematicOverlay=mountSchematicLiveOverlay(document.getElementById('canvas')||document.getElementById('app'));
   host.setSchematicDcAnnotation=(data,config)=>schematicOverlay.setDcAnnotation(data,config);
   host.setSchematicDcConfig=config=>schematicOverlay.setDcConfig(config);
   host.getSchematicDcState=()=>schematicOverlay.getDcState();
-  const liveSync=createLiveCoDesignSync({
+  liveSync=createLiveCoDesignSync({
     initialSteps:otaResults?.codesign_steps||[],
     isHumanEditing:()=>Boolean(dirtyPaths().length||unappliedPaths().length||schematicEditor?.isDirty?.()),
   });
-  const liveActivityStrip=mountLiveActivityStrip(document.querySelector('body > .statusbar'),liveSync);
+  liveActivityStrip=mountLiveActivityStrip(document.querySelector('body > .statusbar'),liveSync);
   host.liveSync=liveSync;
   host.onLiveCoDesignEvent=ev=>liveSync.ingest(ev);
   async function handleApplyNetlistPatch(patch){
@@ -564,7 +576,7 @@ export async function mountStudio({ui:providedUI}={}) {
         waveformMount=multiStripMount;
         return;
       }
-      waveModule ||= await import('../studio/dockview/waveforms.js');
+      waveModule ||= await importWithRetry(()=>import('../studio/dockview/waveforms.js'),new URL('../studio/dockview/waveforms.js',import.meta.url));
       if(!referenceActive()||waveformMount||onboardingWaves)return;
       waveformMount=waveModule.mount(host,{api,labels:{loaded:'已加载 5T-OTA 参考仿真数据。',
         catalog:'5T-OTA 仿真信号。',provenance:'ngspice-47 BSIM3v3 5T-OTA reference',
@@ -650,7 +662,6 @@ export async function mountStudio({ui:providedUI}={}) {
   function showGuide(){const e=document.createElement('div');e.className='demo-section';e.innerHTML=`<p><strong>ChipDock 网页工作台</strong>提供完整的原理图（RNL）、电路库、波形探针、远端 SSH 仿真（SpiceOwl）与 AI 助手（Codex / Claude / Gemini / ACP / MCP）协作体验。</p><p><strong>免安装功能</strong>：直接浏览电路库、查看与编辑原理图、点选参考波形并体验游标测量。</p><p><strong>复用本机 SpiceOwl Connector</strong>：ChipDock 直接复用 <strong>SpiceOwl Connector</strong>（<code>127.0.0.1:8765</code> / <code>spiceowl://start</code>），无需额外下载第二套连接器。装过 SpiceOwl 连接器的电脑点顶栏「连接本机」即可直接授权秒连。</p><p><a href="https://spiceowl-dev.github.io/spiceowl/workflow.html" target="_blank" rel="noopener">SpiceOwl Connector 安装与使用说明 ↗</a></p>`;dialog('ChipDock 使用说明',e);}
   $('studio-source-button').disabled=false;
   $('studio-source-button').onclick=showSource;
-  let libraryManager=null,verilogaPanel=null,verilogaJump=null,schematicSidebar=null,schematicEditor=null,importedLayoutActions=null;
   verilogaPanel=mountVerilogAPanel({
     slot:ui.slots.veriloga,
     loadLibraryFile:async(path,entry)=>{
@@ -1075,12 +1086,21 @@ export async function mountStudio({ui:providedUI}={}) {
     $('studio-native-note').textContent='已导入网表 · 在右侧仿真面板配置服务器与运行';emit();showEnvironment();
     if(snapshot)void sha256(snapshot.text).then(hash=>{if(doc===openedDoc&&context.file?.path===openedDoc.path){context={...context,file:{...context.file,currentTextSha256:hash}};emit();}});
   });
-  const aiLoader=whenVisible(ui.slots.ai,async()=>{
-    const {mountAiSlot}=await import('../remote/ai-slot.js');
+  const showSlotRetryError=(slot,label,retryFn,error)=>{
+    panelError(error);
+    const box=document.createElement('p');box.className='workbench-panel-error';box.setAttribute('role','alert');
+    box.textContent=`${label}加载失败：${error?.message||error}`;
+    const btn=document.createElement('button');btn.type='button';btn.textContent='重试';
+    btn.onclick=()=>{box.textContent=`正在重新加载${label}…`;void retryFn().catch(()=>{});};
+    box.append(document.createElement('br'),btn);
+    slot.element.replaceChildren(box);
+  };
+  aiLoader=whenVisible(ui.slots.ai,async()=>{
+    const {mountAiSlot}=await importWithRetry(()=>import('../remote/ai-slot.js'),new URL('../remote/ai-slot.js',import.meta.url));
     aiSlot=mountAiSlot(host);
     workspaceHub?.update();welcomeGuide?.update();
     return aiSlot;
-  },{onError:panelError});
+  },{onError:error=>showSlotRetryError(ui.slots.ai,'AI 面板',()=>aiLoader.retry(),error)});
   host.requestAgentAssistance=async request=>{
     ui.slots.ai.setVisible(true);
     const slotHandle=await aiLoader.ensure();
@@ -1104,7 +1124,6 @@ export async function mountStudio({ui:providedUI}={}) {
       builtinProjects:[
         {project:'5t-ota',libraryId:'basics',cellId:'five-t-ota',label:'5T-OTA · 五管跨导运放'},
         {project:'1g-adc',libraryId:'pipetisar-real',cellId:'TB_PIPE_RS9_N06',label:'1G 12-bit Pipeline-SAR ADC'},
-        {project:'rc-smoke',libraryId:'basics',cellId:'rc-smoke',label:'RC 低通滤波示例'},
       ],
     };
   };
@@ -1284,7 +1303,7 @@ export async function mountStudio({ui:providedUI}={}) {
     onOpenHub:()=>workspaceHub?.open(),
   });
   host.requireLocalConnector=feature=>workspaceHub?.requireConnector(feature);
-  const versionLoader=whenVisible(ui.slots.versions,async()=>{const {mountLibraryVersions}=await import('../library/versions.js');libraryVersions=mountLibraryVersions({element:ui.slots.versions.element,getSelection:libraryVersionSelection,subscribeSelection:fn=>contextAdapter.subscribe(fn),bridge:null,notify:ui.notify,onBrowse:()=>libraryManager.show(),onOpenWorking:null,deferLoad:true,onActivate:ensureVersionSelection});return libraryVersions;},{onError:panelError});
+  versionLoader=whenVisible(ui.slots.versions,async()=>{const {mountLibraryVersions}=await importWithRetry(()=>import('../library/versions.js'),new URL('../library/versions.js',import.meta.url));libraryVersions=mountLibraryVersions({element:ui.slots.versions.element,getSelection:libraryVersionSelection,subscribeSelection:fn=>contextAdapter.subscribe(fn),bridge:null,notify:ui.notify,onBrowse:()=>libraryManager.show(),onOpenWorking:null,deferLoad:true,onActivate:ensureVersionSelection});return libraryVersions;},{onError:error=>showSlotRetryError(ui.slots.versions,'版本面板',()=>versionLoader.retry(),error)});
   setPane('files');setBackground('light',{persist:false});
   await openSource(referenceSource(source),false);
   if(!doc||doc.failed||doc.diagnostics.some(d=>d.severity==='error'))throw Error('5T-OTA schematic failed to compile');

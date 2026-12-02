@@ -4,9 +4,9 @@
   "modules": [
     {
       "id": "schematic",
-      "entry": "modules/schematic/native-model.js",
-      "kind": "source-and-geometry-model",
-      "host_requirements": ["RNL renderer", "verified source identity"],
+      "entry": "modules/schematic/instance-properties.js",
+      "kind": "schematic-netlist-properties",
+      "host_requirements": ["RNL renderer", "netlist source text"],
       "limitation": "RNL renderer remains a single-document web adapter under apps/web/vendor"
     },
     {

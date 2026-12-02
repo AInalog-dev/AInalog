@@ -11,6 +11,7 @@ import {
   verifyOnboardingSchematicMatch,
 } from '../../../modules/waveforms/onboarding-probe.js';
 import { sha256 } from '../core.js';
+import { importWithRetry } from '../studio/import-retry.js';
 
 const activeByHost = new WeakMap();
 const DC_DATASET_RE = /(?:^|[./_-])(?:dcop|dc_op|dcopinfo|op|dc)(?:$|[./_-])/i;
@@ -237,7 +238,10 @@ export async function openSpiceOwlRunWaveforms(host, adapter, runId, runMeta = n
     },
   });
 
-  const waveModule = await import('../studio/dockview/waveforms.js');
+  const waveModule = await importWithRetry(
+    () => import('../studio/dockview/waveforms.js'),
+    new URL('../studio/dockview/waveforms.js', import.meta.url),
+  );
   if (typeof host.prepareOnboardingWaveformSlot === 'function') {
     await host.prepareOnboardingWaveformSlot({ runId, source: 'spiceowl' });
   }
