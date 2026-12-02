@@ -9,22 +9,38 @@ const ACTIVE_RUN_STATUSES = new Set(['prepared', 'staged', 'submitted', 'queued'
 
 function sanitizeHost(host) {
   const probe = host?.last_probe && typeof host.last_probe === 'object' ? host.last_probe : {};
-  const res = host?.last_resources && typeof host.last_resources === 'object' ? host.last_resources : {};
+  const resWrap = host?.last_resources && typeof host.last_resources === 'object' ? host.last_resources : {};
+  const res = resWrap.resources && typeof resWrap.resources === 'object' ? resWrap.resources : resWrap;
   const tools = Array.isArray(host?.tools) ? host.tools : [];
   const simulators = [];
   for (const item of tools) {
-    if (item && typeof item === 'object' && item.name) simulators.push(String(item.name));
+    if (item && typeof item === 'object' && (item.name || item.kind)) simulators.push(String(item.name || item.kind));
     else if (typeof item === 'string' && item) simulators.push(item);
+  }
+  const verified = Boolean(
+    probe?.identity?.verified
+    || resWrap?.identity?.verified
+    || probe?.transport === 'reachable'
+    || resWrap?.transport === 'reachable'
+    || ['ready', 'verified', 'ok', 'connected'].includes(String(probe.status || host?.status || '').toLowerCase()),
+  );
+  const cpuPct = typeof res.cpu_busy_percent === 'number'
+    ? res.cpu_busy_percent
+    : (typeof res.cpu_used_pct === 'number' ? res.cpu_used_pct : null);
+  let ramPct = typeof res.mem_used_pct === 'number' ? res.mem_used_pct : null;
+  if (ramPct === null && typeof res.memory_total_bytes === 'number' && res.memory_total_bytes > 0 && typeof res.memory_available_bytes === 'number') {
+    ramPct = Math.max(0, Math.min(100, (1 - res.memory_available_bytes / res.memory_total_bytes) * 100));
   }
   return {
     host_id: host?.host_id || '',
     label: host?.label || host?.host_id || host?.ssh_target || '',
     ssh_target: host?.ssh_target || '',
-    status: probe.status || host?.status || 'registered',
+    status: verified ? 'ready' : (probe.status || host?.status || 'registered'),
+    verified,
     simulators: simulators.slice(0, 8),
-    last_probed_at: host?.last_probed_at || probe.observed_at || null,
-    cpu_pct: typeof res.cpu_used_pct === 'number' ? res.cpu_used_pct : null,
-    ram_pct: typeof res.mem_used_pct === 'number' ? res.mem_used_pct : null,
+    last_probed_at: host?.last_probed_at || resWrap.observed_at || probe.observed_at || null,
+    cpu_pct: cpuPct,
+    ram_pct: ramPct,
     synthetic: Boolean(host?.synthetic),
   };
 }

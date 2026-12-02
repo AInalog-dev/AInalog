@@ -14,11 +14,13 @@
 
 import { observePanelDensity } from '../workspace/panel-density.js';
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
 const SPICEOWL_PAGES = [
-  { id: 'quickstart', label: '首页与 SSH' },
-  { id: 'hosts', label: '服务器池' },
-  { id: 'direct', label: 'Agent 仿真' },
-  { id: 'overview', label: '总览与报告' },
+  { id: 'quickstart', label: '首页与 SSH', short: '连接' },
+  { id: 'hosts', label: '服务器池', short: '服务器' },
+  { id: 'direct', label: 'Agent 仿真', short: '仿真' },
+  { id: 'overview', label: '总览与报告', short: '总览' },
 ];
 
 const RUN_STATUS_LABELS = {
@@ -30,6 +32,10 @@ const RUN_STATUS_LABELS = {
   collecting: '收集中',
   collected: '已收集',
   completed: '已完成',
+  simulator_complete_pending_measurements: '仿真完成',
+  simulator_failed: '仿真失败',
+  job_setup_failed: '配置失败',
+  input_hash_failure: '校验失败',
   failed: '失败',
   cancelled: '已取消',
   canceled: '已取消',
@@ -38,9 +44,46 @@ const RUN_STATUS_LABELS = {
 function runStatusKind(status) {
   const s = String(status || '').toLowerCase();
   if (['running', 'submitted', 'queued', 'collecting', 'staged'].includes(s)) return 'is-active';
-  if (['completed', 'collected'].includes(s)) return 'is-ok';
-  if (['failed', 'error'].includes(s)) return 'is-err';
+  if (['completed', 'collected', 'simulator_complete_pending_measurements'].includes(s)) return 'is-ok';
+  if (['failed', 'error', 'simulator_failed', 'job_setup_failed', 'input_hash_failure'].includes(s)) return 'is-err';
   return 'is-warn';
+}
+
+function makeNavIcon(doc, pageId) {
+  if (typeof doc?.createElementNS !== 'function') return null;
+  const svg = doc.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('class', 'cg-so-tab-icon');
+  svg.setAttribute('viewBox', '0 0 20 20');
+  svg.setAttribute('width', '13');
+  svg.setAttribute('height', '13');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.75');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  const add = (tag, attrs) => {
+    const n = doc.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+    svg.append(n);
+  };
+  if (pageId === 'quickstart') {
+    add('path', { d: 'M7.5 3v4.5M12.5 3v4.5M5.5 7.5h9v2.3a4.5 4.5 0 0 1-9 0V7.5ZM10 14.3V17' });
+  } else if (pageId === 'hosts') {
+    add('rect', { x: 3, y: 3.5, width: 14, height: 5, rx: 1.4 });
+    add('rect', { x: 3, y: 11.5, width: 14, height: 5, rx: 1.4 });
+    add('circle', { cx: 6.2, cy: 6, r: 0.9, fill: 'currentColor', stroke: 'none' });
+    add('circle', { cx: 6.2, cy: 14, r: 0.9, fill: 'currentColor', stroke: 'none' });
+    add('path', { d: 'M9.5 6h4.5M9.5 14h4.5' });
+  } else if (pageId === 'direct') {
+    add('rect', { x: 5.5, y: 5.5, width: 9, height: 9, rx: 1.6 });
+    add('rect', { x: 8.2, y: 8.2, width: 3.6, height: 3.6, rx: 0.6 });
+    add('path', { d: 'M8 2.6v2.9M12 2.6v2.9M8 14.5v2.9M12 14.5v2.9M2.6 8h2.9M2.6 12h2.9M14.5 8h2.9M14.5 12h2.9' });
+  } else {
+    add('rect', { x: 2.8, y: 3.5, width: 14.4, height: 13, rx: 2 });
+    add('path', { d: 'M5.2 11h2.1l1.6-4.2 2.2 6.2 1.6-3h2.1' });
+  }
+  return svg;
 }
 
 function shortTime(iso) {
@@ -583,28 +626,37 @@ export function mountSpiceOwlPanel(container, {
 
     root.replaceChildren();
     const s = state.summary;
-    const layoutWrap = isExpanded ? el('div', 'cg-so-expanded-grid') : root;
 
-    const hero = el('section', 'cg-so-card cg-so-hero');
-    const head = el('div', 'cg-so-head');
-    head.append(el('div', 'cg-so-brand', 'SpiceOwl 仿真'));
-    const headRight = el('div', 'cg-so-head-actions');
-
+    // 1. Compact Header Bar (Brand + Live Status + Night Watch toggle + Refresh + Expand Full)
+    const miniHead = el('header', 'cg-so-mini-head');
+    const headLeft = el('div', 'cg-so-row');
+    headLeft.append(el('strong', 'cg-so-brand', 'SpiceOwl'));
     if (!state.connected) {
-      headRight.append(el('span', 'cg-so-pill', '未连接'));
+      headLeft.append(el('span', 'cg-so-pill', '未连接'));
     } else if (state.loading && !s) {
-      headRight.append(el('span', 'cg-so-pill is-active', '唤醒中…'));
+      headLeft.append(el('span', 'cg-so-pill is-active', '连接中…'));
     } else if (s?.running) {
       const pillLabel = (s.active_runs_count || 0) > 0
         ? `运行中 · ${s.active_runs_count}`
         : `就绪${s.version ? ' v' + s.version : ''}`;
-      headRight.append(el('span', `cg-so-pill ${(s.active_runs_count || 0) > 0 ? 'is-active' : 'is-ok'}`, pillLabel));
+      headLeft.append(el('span', `cg-so-pill ${(s.active_runs_count || 0) > 0 ? 'is-active' : 'is-ok'}`, pillLabel));
     } else if (state.error) {
-      headRight.append(el('span', 'cg-so-pill is-err', '未就绪'));
+      headLeft.append(el('span', 'cg-so-pill is-err', '未就绪'));
     } else {
-      headRight.append(el('span', 'cg-so-pill', '待唤醒'));
+      headLeft.append(el('span', 'cg-so-pill', '待唤醒'));
     }
 
+    const headRight = el('div', 'cg-so-head-actions');
+    if (state.connected && s?.running) {
+      const watchEnabled = Boolean(s.watch?.enabled);
+      const watchBtn = el('button', `cg-so-watch-chip ${watchEnabled ? 'is-on' : ''}`, `值守: ${watchEnabled ? '开' : '关'}`);
+      watchBtn.type = 'button';
+      watchBtn.dataset.action = 'watch-toggle';
+      watchBtn.disabled = state.togglingWatch;
+      watchBtn.title = '切换夜间值守 (night_watch.py)';
+      watchBtn.onclick = () => { void toggleNightWatch(); };
+      headRight.append(watchBtn);
+    }
     if (state.connected) {
       const refBtn = el('button', 'cg-so-quiet cg-so-icon', '↻');
       refBtn.type = 'button';
@@ -612,139 +664,223 @@ export function mountSpiceOwlPanel(container, {
       refBtn.disabled = state.loading;
       refBtn.onclick = () => { void refresh(); };
       headRight.append(refBtn);
+
+      const expBtn = el('button', 'cg-so-quiet cg-so-icon', '⤢');
+      expBtn.type = 'button';
+      expBtn.dataset.action = 'expand';
+      expBtn.title = '展开完整 SpiceOwl 界面（放大或弹出窗口也会自动展开）';
+      expBtn.disabled = state.loading && !s;
+      expBtn.onclick = () => { void expand({ page: state.activePage || 'quickstart' }); };
+      headRight.append(expBtn);
     }
-    head.append(headRight);
-    hero.append(head);
+    miniHead.append(headLeft, headRight);
+    root.append(miniHead);
+
+    // 2. Compact 4-Tab Bar — 1:1 mirror of Full SpiceOwl's 4 sidebar workspaces
+    const miniTabs = el('nav', 'cg-so-mini-tabs');
+    miniTabs.setAttribute('aria-label', 'SpiceOwl 四栏导航');
+    const tabCounts = {
+      hosts: s?.running ? (s.hosts_count || 0) : null,
+      overview: s?.running ? (s.total_runs_count || 0) : null,
+    };
+    for (const page of SPICEOWL_PAGES) {
+      const active = (state.activePage || 'quickstart') === page.id;
+      const btn = el('button', 'cg-so-mini-tab' + (active ? ' is-active' : ''));
+      btn.type = 'button';
+      btn.dataset.page = page.id;
+      btn.dataset.shortcut = page.id;
+      btn.title = page.label;
+      btn.setAttribute('aria-pressed', String(active));
+      const ico = makeNavIcon(doc, page.id);
+      if (ico) btn.append(ico);
+      btn.append(el('span', 'cg-so-mini-tab-label', page.short || page.label));
+      if (tabCounts[page.id] !== null && tabCounts[page.id] !== undefined) {
+        btn.append(el('span', 'cg-so-mini-count', String(tabCounts[page.id])));
+      }
+      btn.onclick = () => {
+        state.activePage = page.id;
+        render();
+      };
+      miniTabs.append(btn);
+    }
+    root.append(miniTabs);
+
+    const body = el('div', 'cg-so-mini-body');
+    if (s?.note) body.append(el('p', 'cg-so-warn', s.note));
+    if (state.error) body.append(el('p', 'cg-so-error', state.error));
+
+    const activePage = state.activePage || 'quickstart';
 
     if (!state.connected) {
-      hero.append(el('p', 'cg-so-note',
-        isExpanded
-          ? '连接本机连接器后，本窗口将直接呈现完整的 SpiceOwl 仿真工作台，支持远端 SSH 集群、Virtuoso/Maestro 同步与 AI 诊断报告。'
-          : '连接本机后可管理远端 SSH 仿真、服务器池与夜间值守；放大或弹出本窗口可展开完整 SpiceOwl 界面。'));
-      if (isExpanded) {
-        const list = el('ul', 'cg-so-features');
-        for (const item of [
-          'SSH 连接与跳板机图形向导、服务器池 / FlexLM 许可监控',
-          'Maestro / Virtuoso OA 网表双向导入导出（保留 RNL 坐标布局）',
-          '可编程夜间值守 (night_watch.py) 与自动化异常恢复',
-          '仿真总览、AI 交互式分析报告与原理图点选探针波形',
-        ]) {
-          list.append(el('li', '', item));
-        }
-        hero.append(list);
-      }
-      const connBtn = el('button', 'cg-so-primary cg-so-expand-btn', '连接本机（SSH / SpiceOwl）');
+      const card = el('section', 'cg-so-card cg-so-hero');
+      const pageMeta = SPICEOWL_PAGES.find(p => p.id === activePage) || SPICEOWL_PAGES[0];
+      card.append(
+        el('strong', 'cg-so-subhead', pageMeta.label),
+        el('p', 'cg-so-note', '复用本机 SpiceOwl Connector（127.0.0.1:8765）即可在此查看 SSH 服务器池、提交远端仿真与查看总览报告；拉大或弹出窗口将自动展开完整 SpiceOwl 界面。'),
+      );
+      const connBtn = el('button', 'cg-so-primary cg-so-expand-btn', '连接本机 SpiceOwl');
       connBtn.type = 'button';
       connBtn.dataset.action = 'connect';
       connBtn.onclick = () => { onRequireConnector?.('SpiceOwl 远端 SSH 仿真工作台'); };
-      hero.append(connBtn);
-      layoutWrap.append(hero);
-      layoutWrap.append(renderCircuitCard({ compact: !isExpanded }));
-    } else {
-      const expandBtn = el('button', 'cg-so-primary cg-so-expand-btn', '展开完整 SpiceOwl 界面 ⤢');
-      expandBtn.type = 'button';
-      expandBtn.dataset.action = 'expand';
-      expandBtn.disabled = state.loading && !s;
-      expandBtn.onclick = () => { void expand({ page: state.activePage || 'quickstart' }); };
-      hero.append(expandBtn);
-
-      if (s?.running) {
-        const metrics = el('div', 'cg-so-compact-metrics');
-        const hostBtn = el('button', 'cg-so-metric-pill', `服务器 ${s.hosts_count || 0}`);
-        hostBtn.type = 'button';
-        hostBtn.dataset.shortcut = 'hosts';
-        hostBtn.onclick = () => { void expand({ page: 'hosts' }); };
-        const runsBtn = el('button', 'cg-so-metric-pill', `任务 ${s.total_runs_count || 0}`);
-        runsBtn.type = 'button';
-        runsBtn.dataset.shortcut = 'overview';
-        runsBtn.onclick = () => { void expand({ page: 'overview' }); };
-        const watchEnabled = Boolean(s.watch?.enabled);
-        const watchBtn = el('button', `cg-so-metric-pill ${watchEnabled ? 'is-on' : ''}`, `值守: ${watchEnabled ? '开' : '关'}`);
-        watchBtn.type = 'button';
-        watchBtn.dataset.action = 'watch-toggle';
-        watchBtn.disabled = state.togglingWatch;
-        watchBtn.title = '切换夜间值守 (night_watch.py)';
-        watchBtn.onclick = () => { void toggleNightWatch(); };
-        metrics.append(hostBtn, runsBtn, watchBtn);
-        hero.append(metrics);
+      card.append(connBtn);
+      body.append(card);
+      body.append(renderCircuitCard({ compact: true }));
+    } else if (activePage === 'quickstart') {
+      // Mini Mirror of Tab 1: 首页与连接 (EDA Host quick-connect chips + active circuit sync)
+      const hosts = Array.isArray(s?.hosts) ? s.hosts : [];
+      const hostCard = el('section', 'cg-so-card');
+      const hHead = el('div', 'cg-so-head');
+      hHead.append(
+        el('strong', 'cg-so-subhead', `EDA 服务器 (${hosts.length})`),
+        (() => {
+          const b = el('button', 'cg-so-quiet', '+ 管理 / 添加 ⤢');
+          b.type = 'button';
+          b.onclick = () => { void expand({ page: 'quickstart' }); };
+          return b;
+        })(),
+      );
+      hostCard.append(hHead);
+      if (hosts.length) {
+        const chips = el('div', 'cg-so-host-chips');
+        for (const h of hosts.slice(0, 8)) {
+          const ok = ['ready', 'verified', 'ok', 'connected'].includes(String(h.status || '').toLowerCase());
+          const chip = el('button', `cg-so-host-chip ${ok ? 'is-ok' : ''}`);
+          chip.type = 'button';
+          chip.title = `${h.label || h.host_id}${h.ssh_target ? ` (${h.ssh_target})` : ''} · 点击展开连接设置`;
+          chip.append(
+            el('span', 'cg-so-host-mark', ok ? '✓' : '○'),
+            el('span', 'cg-so-host-name', h.label || h.host_id || h.ssh_target),
+          );
+          chip.onclick = () => { void expand({ page: 'quickstart' }); };
+          chips.append(chip);
+        }
+        hostCard.append(chips);
       } else {
-        const grid = el('div', 'cg-so-shortcuts');
-        for (const page of SPICEOWL_PAGES) {
-          const btn = el('button', 'cg-so-shortcut', page.label);
-          btn.type = 'button';
-          btn.dataset.shortcut = page.id;
-          btn.onclick = () => { void expand({ page: page.id }); };
-          grid.append(btn);
-        }
-        hero.append(grid);
+        hostCard.append(el('p', 'cg-so-note', '尚未登记 SSH 服务器，点击右上角「+ 管理 / 添加」配置。'));
       }
+      body.append(hostCard);
+      body.append(renderCircuitCard({ compact: true }));
+    } else if (activePage === 'hosts') {
+      // Mini Mirror of Tab 2: 服务器池资源 (Live host status list with CPU/RAM/tools)
+      const hosts = Array.isArray(s?.hosts) ? s.hosts : [];
+      const poolCard = el('section', 'cg-so-card');
+      const pHead = el('div', 'cg-so-head');
+      pHead.append(
+        el('strong', 'cg-so-subhead', `服务器池 (${hosts.length})`),
+        (() => {
+          const b = el('button', 'cg-so-quiet', '展开资源监控 ⤢');
+          b.type = 'button';
+          b.onclick = () => { void expand({ page: 'hosts' }); };
+          return b;
+        })(),
+      );
+      poolCard.append(pHead);
+      if (hosts.length) {
+        const list = el('div', 'cg-so-host-list');
+        for (const h of hosts) {
+          const ok = ['ready', 'verified', 'ok', 'connected'].includes(String(h.status || '').toLowerCase());
+          const row = el('div', 'cg-so-host-row');
+          const top = el('div', 'cg-so-head');
+          const left = el('div', 'cg-so-row');
+          left.append(
+            el('span', `cg-so-dot ${ok ? 'is-ok' : ''}`, ''),
+            el('strong', 'cg-so-run-title', h.label || h.host_id),
+          );
+          const statBits = [];
+          if (typeof h.cpu_pct === 'number') statBits.push(`CPU ${Math.round(h.cpu_pct)}%`);
+          if (typeof h.ram_pct === 'number') statBits.push(`RAM ${Math.round(h.ram_pct)}%`);
+          if (!statBits.length) statBits.push(ok ? '已就绪' : '待探测');
+          top.append(left, el('span', `cg-so-pill ${ok ? 'is-ok' : ''}`, statBits.join(' · ')));
+          row.append(top);
+          const metaParts = [h.ssh_target, ...(Array.isArray(h.simulators) ? h.simulators.slice(0, 3) : [])].filter(Boolean);
+          if (metaParts.length) row.append(el('div', 'cg-so-run-meta', metaParts.join(' · ')));
+          list.append(row);
+        }
+        poolCard.append(list);
+      } else {
+        poolCard.append(el('p', 'cg-so-note', '暂无已登记节点，展开服务器池以添加或批量导入。'));
+      }
+      body.append(poolCard);
+    } else if (activePage === 'direct') {
+      // Mini Mirror of Tab 3: Agent 辅助仿真 (Active circuit sync + launch setup + night watch)
+      body.append(renderCircuitCard({ compact: false }));
+      const simCard = el('section', 'cg-so-card');
+      const sHead = el('div', 'cg-so-head');
+      sHead.append(
+        el('strong', 'cg-so-subhead', 'Agent 辅助仿真与值守'),
+        el('span', `cg-so-pill ${s?.watch?.enabled ? 'is-ok' : ''}`, s?.watch?.enabled ? '值守运行中' : '值守未开启'),
+      );
+      simCard.append(sHead);
+      const summaryLine = [
+        `可用服务器 ${s?.hosts_count || 0} 台`,
+        `活跃任务 ${s?.active_runs_count || 0}`,
+        s?.watch?.rules_count ? `守夜规则 ${s.watch.rules_count} 条` : '',
+      ].filter(Boolean).join(' · ');
+      simCard.append(el('p', 'cg-so-note', summaryLine));
+      const openDirectBtn = el('button', 'cg-so-primary cg-so-expand-btn', '展开仿真配置与网表编辑 ⤢');
+      openDirectBtn.type = 'button';
+      openDirectBtn.onclick = () => { void expand({ page: 'direct', tab: 'setup' }); };
+      simCard.append(openDirectBtn);
+      body.append(simCard);
+    } else {
+      // Mini Mirror of Tab 4: 仿真总览 (Recent runs with clean Chinese status + report/waveforms)
+      const runs = Array.isArray(s?.runs) ? s.runs.slice(0, 6) : [];
+      const runsCard = el('section', 'cg-so-card');
+      const runsHead = el('div', 'cg-so-head');
+      runsHead.append(
+        el('strong', 'cg-so-subhead', `仿真任务 (${s?.total_runs_count || 0})`),
+        (() => {
+          const b = el('button', 'cg-so-quiet', '展开总览 ⤢');
+          b.type = 'button';
+          b.onclick = () => { void expand({ page: 'overview' }); };
+          return b;
+        })(),
+      );
+      runsCard.append(runsHead);
 
-      if (s?.note) hero.append(el('p', 'cg-so-warn', s.note));
-      if (state.error) hero.append(el('p', 'cg-so-error', state.error));
-      layoutWrap.append(hero);
-      layoutWrap.append(renderCircuitCard({ compact: !isExpanded }));
+      if (runs.length) {
+        const list = el('div', 'cg-so-runs');
+        for (const run of runs) {
+          const item = el('article', 'cg-so-run-item');
+          item.dataset.runId = run.run_id || '';
+          const rHead = el('div', 'cg-so-head');
+          rHead.append(
+            el('span', 'cg-so-run-title', run.cell_name || run.run_id || '仿真任务'),
+            el('span', `cg-so-pill ${runStatusKind(run.status)}`, RUN_STATUS_LABELS[run.status] || run.status || '未知'),
+          );
+          const metaBits = [run.simulator, run.host_id, shortTime(run.updated_at || run.created_at)].filter(Boolean);
+          item.append(rHead);
+          if (metaBits.length) item.append(el('div', 'cg-so-run-meta', metaBits.join(' · ')));
 
-      // Concise recent runs preview in compact mode (top 3 runs)
-      if (s?.running) {
-        const runs = Array.isArray(s.runs) ? s.runs.slice(0, isExpanded ? 6 : 3) : [];
-        const runsCard = el('section', 'cg-so-card');
-        const runsHead = el('div', 'cg-so-head');
-        runsHead.append(
-          el('strong', 'cg-so-subhead', `最近任务 (${s.total_runs_count || 0})`),
-          (() => {
-            const b = el('button', 'cg-so-quiet', '全部 →');
-            b.type = 'button';
-            b.onclick = () => { void expand({ page: 'overview' }); };
-            return b;
-          })(),
-        );
-        runsCard.append(runsHead);
+          const btns = el('div', 'cg-so-run-actions');
+          const repBtn = el('button', run.has_ai_report ? 'cg-so-primary' : '', '报告');
+          repBtn.type = 'button';
+          repBtn.onclick = () => { void expand({ page: 'overview', runId: run.run_id, openReport: true }); };
+          btns.append(repBtn);
 
-        if (runs.length) {
-          const list = el('div', 'cg-so-runs');
-          for (const run of runs) {
-            const item = el('article', 'cg-so-run-item');
-            item.dataset.runId = run.run_id || '';
-            const rHead = el('div', 'cg-so-head');
-            rHead.append(
-              el('span', 'cg-so-run-title', run.cell_name || run.run_id || '仿真任务'),
-              el('span', `cg-so-pill ${runStatusKind(run.status)}`, RUN_STATUS_LABELS[run.status] || run.status || '未知'),
-            );
-            const metaBits = [run.simulator, run.host_id, shortTime(run.updated_at || run.created_at)].filter(Boolean);
-            item.append(rHead);
-            if (metaBits.length) item.append(el('div', 'cg-so-run-meta', metaBits.join(' · ')));
-
-            const btns = el('div', 'cg-so-run-actions');
-            const repBtn = el('button', run.has_ai_report ? 'cg-so-primary' : '', '报告');
-            repBtn.type = 'button';
-            repBtn.onclick = () => { void expand({ page: 'overview', runId: run.run_id, openReport: true }); };
-            btns.append(repBtn);
-
-            if (run.has_waveforms && typeof onOpenRunWaveforms === 'function') {
-              const wfBtn = el('button', '', '波形');
-              wfBtn.type = 'button';
-              wfBtn.onclick = () => {
-                void Promise.resolve(onOpenRunWaveforms(run.run_id, run))
-                  .catch(err => notify('打开波形失败：' + (err?.message || err), { kind: 'error' }));
-              };
-              btns.append(wfBtn);
-            }
-            item.append(btns);
-            list.append(item);
+          if (run.has_waveforms && typeof onOpenRunWaveforms === 'function') {
+            const wfBtn = el('button', '', '波形');
+            wfBtn.type = 'button';
+            wfBtn.onclick = () => {
+              void Promise.resolve(onOpenRunWaveforms(run.run_id, run))
+                .catch(err => notify('打开波形失败：' + (err?.message || err), { kind: 'error' }));
+            };
+            btns.append(wfBtn);
           }
-          runsCard.append(list);
-        } else {
-          runsCard.append(el('p', 'cg-so-note', '暂无任务，点击上方同步或展开 SpiceOwl 提交仿真。'));
+          item.append(btns);
+          list.append(item);
         }
-        layoutWrap.append(runsCard);
+        runsCard.append(list);
+      } else {
+        runsCard.append(el('p', 'cg-so-note', '暂无仿真任务，可在「仿真」页签同步电路并提交运行。'));
       }
+      body.append(runsCard);
     }
 
-    if (layoutWrap !== root) root.append(layoutWrap);
+    root.append(body);
 
     if (localBackendRoot) {
       const fold = el('details', 'cg-so-fold');
-      if (isExpanded) fold.open = true;
       fold.append(el('summary', '', '本地开源仿真 (ngspice / Xyce)'), localBackendRoot);
       root.append(fold);
     }
@@ -795,6 +931,12 @@ export function mountSpiceOwlPanel(container, {
     expand,
     collapse,
     syncActiveCircuit,
+    setPage(page) {
+      if (SPICEOWL_PAGES.some(p => p.id === page)) {
+        state.activePage = page;
+        render();
+      }
+    },
     render,
     setDensityForTest(width, height) {
       density.setSizeForTest(width, height);

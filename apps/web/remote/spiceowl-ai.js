@@ -667,8 +667,9 @@ export function mountSpiceOwlAiPanel(container, {
     renderHeader();
     try {
       const backend = backendSelect.value || 'codex';
-      await c.request('/api/mcp/install', { method: 'POST', body: { target: backend }, timeout: 20000 });
+      await c.request('/api/mcp/install', { method: 'POST', body: { backend }, timeout: 20000 });
       await refreshStatus();
+      setNote('');
       notify(`已为 ${backend} 配置 SpiceOwl 持久化 MCP 网关。`);
     } catch (err) {
       setNote(err?.message || 'MCP 配置失败，可在 SpiceOwl 面板中检查状态。', true);

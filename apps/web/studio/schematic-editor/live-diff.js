@@ -215,9 +215,17 @@ export function mountSchematicLiveOverlay(canvasHost, { getViewer = null } = {})
 
   function findActiveSvg() {
     for (const child of canvasHost.children || []) {
-      if (child.tagName && child.tagName.toLowerCase() === 'svg') return child;
+      if (
+        child.tagName &&
+        child.tagName.toLowerCase() === 'svg' &&
+        !child.classList?.contains?.('cg-ed-overlay') &&
+        child.getAttribute?.('aria-hidden') !== 'true' &&
+        parseViewBox(child)
+      ) {
+        return child;
+      }
     }
-    return canvasHost.querySelector?.(':scope > svg') || canvasHost.querySelector?.('svg') || null;
+    return null;
   }
 
   function attachSvgObserver() {
