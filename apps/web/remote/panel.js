@@ -183,6 +183,8 @@ export function mountRemoteNode(host) {
           getActiveCircuit:()=>host.getSpiceOwlCircuit?.()||null,
           notify:host.notify,
           onDisconnectConnector:()=>host.spiceowlConnector.disconnect(),
+          onCoDesignEvent:ev=>host.onLiveCoDesignEvent?.(ev),
+          liveSync:host.liveSync||null,
         });
         for(const draft of pendingDrafts.take())spiceOwlAi.queueDraft(draft);
       }

@@ -326,9 +326,10 @@ export function mountSpiceOwlPanel(container, {
       if (disposed || ticket !== refreshSeq) return null;
       state.summary = data || null;
       state.error = '';
-      if (data?.standalone_url) {
+      const rawEmbedBase = data?.standalone_url || data?.origin || data?.url || '';
+      if (rawEmbedBase) {
         try {
-          const parsed = new URL(data.standalone_url);
+          const parsed = new URL(rawEmbedBase);
           state.iframeOrigin = parsed.origin;
           state.iframeBaseUrl = parsed.origin + '/';
         } catch {}

@@ -1,13 +1,19 @@
 /**
  * Direct SpiceOwl Connector AI / ACP Agent panel for ChipDock Web.
  *
- * Talks directly to the paired SpiceOwl Connector (127.0.0.1:8765):
- * - GET  /api/codex/backends  (7-backend ACP discovery: Codex / Claude / Gemini / OpenCode / ...)
- * - GET  /api/codex/status
- * - POST /api/codex/connect | /thread | /message | /approval | /interrupt | /disconnect
- * - GET  /api/codex/events?after=...&token=...  (SSE live streaming)
- * - GET  /api/mcp/status, POST /api/mcp/install
+ * - Talks directly to the paired SpiceOwl Connector (127.0.0.1:8765):
+ *   /api/codex/backends, /status, /connect, /thread, /message, /approval,
+ *   /interrupt, /permission, /events (SSE), /ui-patches, and /api/mcp/*.
+ * - Adaptive container density via observePanelDensity (thresholds: 'ai'):
+ *   - compact (docked small or shrunk floating window): clean single-column chat.
+ *   - expanded (popped out / enlarged >= 620x420): 2-column AI Co-Design Workstation
+ *     with Agent/MCP/Context/Live-Steps inspector on the right; auto-degrades on shrink.
+ * - Real-time Co-Design Event Bridge: translates live SSE file edits, tool calls,
+ *   and ui/workspace_patch records into ChipDock liveSync events so the Schematic,
+ *   Simulation, and Waveform windows update step-by-step alongside the AI.
  */
+
+import { observePanelDensity } from '../../../modules/workspace/panel-density.js';
 
 const AGENT_LABELS = {
   codex: 'Codex',
@@ -33,17 +39,120 @@ function makeRequestKey() {
   }
 }
 
+export function mapSpiceOwlEventToCoDesign(ev) {
+  if (!ev || typeof ev.method !== 'string') return null;
+  const params = ev.params && typeof ev.params === 'object' ? ev.params : {};
+  if (ev.method === 'item/completed') {
+    const item = params.item || {};
+    if (item.type === 'fileChange') {
+      const rawChanges = Array.isArray(item.changes) ? item.changes : [];
+      const changes = rawChanges.slice(0, 6).map(ch => ({
+        action: ch?.kind === 'add' || ch?.kind === 'create' ? 'added' : ch?.kind === 'delete' ? 'removed' : 'modified',
+        target: String(ch?.path || ch?.file || 'netlist').split('/').pop(),
+      }));
+      return {
+        actor: 'ai',
+        kind: 'schematic_edit',
+        title: changes.length ? `AI 更新了 ${changes.map(c => c.target).slice(0, 2).join(', ')}` : 'AI 修改了电路源码',
+        changes,
+      };
+    }
+  }
+  if (ev.method === 'tool/result' && params.success === true) {
+    const tool = String(params.tool || '');
+    const res = params.result && typeof params.result === 'object' ? params.result : {};
+    if (tool === 'spiceowl_library_open' || tool.includes('circuitgit')) {
+      return {
+        actor: 'ai',
+        kind: 'schematic_edit',
+        title: `AI 同步了电路视图 (${tool})`,
+        changes: [{ action: 'modified', target: res.cell_name || res.file_name || 'circuit' }],
+        meta: { reload_circuitgit_entry: true },
+      };
+    }
+    if (tool === 'spiceowl_ui_configure' || tool.includes('watch') || tool.includes('prepare')) {
+      return {
+        actor: 'ai',
+        kind: 'sim_config_edit',
+        title: `AI 更新了仿真配置 (${tool})`,
+        sim: { backend: 'spiceowl', tool },
+      };
+    }
+    if (tool.includes('submit') || tool === 'spiceowl_direct_control') {
+      const runId = res.run_id || res.run?.run_id || null;
+      const runStatus = String(res.status || res.run?.status || '').toLowerCase();
+      if (runId && (runStatus === 'collected' || runStatus === 'completed')) {
+        return {
+          actor: 'ai',
+          kind: 'sim_run_done',
+          title: `AI 仿真完成并收集结果 (${runId})`,
+          sim: { backend: 'spiceowl', run_id: runId, status: runStatus },
+          waveforms: { run_id: runId, run: res.run || null },
+        };
+      }
+      return {
+        actor: 'ai',
+        kind: 'sim_run_start',
+        title: runId ? `AI 推进了仿真任务 (${runId})` : `AI 调用了仿真工具 (${tool})`,
+        sim: { backend: 'spiceowl', run_id: runId, status: runStatus || 'running' },
+      };
+    }
+  }
+  return null;
+}
+
+export function mapSpiceOwlUiPatchToCoDesign(patch) {
+  if (!patch || typeof patch !== 'object') return null;
+  const kind = String(patch.kind || patch.type || '');
+  const data = patch.payload && typeof patch.payload === 'object' ? patch.payload : patch;
+  if (kind === 'direct_run_updated') {
+    const runId = data.run_id || '';
+    const status = String(data.status || '').toLowerCase();
+    const done = status === 'collected' || status === 'completed' || Boolean(data.ai_report_ready || data.has_waveforms);
+    return {
+      actor: 'ai',
+      kind: done ? 'sim_run_done' : 'sim_run_start',
+      title: done
+        ? `SpiceOwl 仿真结果已就绪${runId ? ` (${runId})` : ''}`
+        : `SpiceOwl 仿真状态更新${runId ? ` (${runId})` : ''}`,
+      sim: { backend: 'spiceowl', run_id: runId, status: status || 'updated' },
+      ...(done && runId ? { waveforms: { run_id: runId, run: data.run || null } } : {}),
+    };
+  }
+  if (kind.includes('library') || kind.includes('circuit')) {
+    return {
+      actor: 'ai',
+      kind: 'schematic_edit',
+      title: 'AI 更新了工作区电路入口',
+      changes: [{ action: 'modified', target: data.cell_name || data.file_name || 'schematic' }],
+      meta: { reload_circuitgit_entry: true },
+    };
+  }
+  if (kind.includes('config') || kind.includes('watch')) {
+    return {
+      actor: 'ai',
+      kind: 'sim_config_edit',
+      title: 'AI 更新了 SpiceOwl 仿真/值守配置',
+      sim: { backend: 'spiceowl', kind },
+    };
+  }
+  return null;
+}
+
 export function mountSpiceOwlAiPanel(container, {
   connector,
   getActiveCircuit = () => null,
   notify = () => {},
   onDisconnectConnector = null,
+  onCoDesignEvent = null,
+  liveSync = null,
 } = {}) {
   const doc = container.ownerDocument;
   const win = doc.defaultView || globalThis.window;
 
   const root = doc.createElement('section');
   root.className = 'cg-so-ai';
+  root.dataset.density = 'compact';
   root.setAttribute('aria-label', 'ChipDock AI（复用 SpiceOwl Connector）');
 
   const head = doc.createElement('header');
@@ -84,6 +193,12 @@ export function mountSpiceOwlAiPanel(container, {
   approvalsBox.className = 'cg-so-ai-approvals';
   approvalsBox.hidden = true;
 
+  const bodyWrap = doc.createElement('div');
+  bodyWrap.className = 'cg-so-ai-main';
+
+  const chatCol = doc.createElement('div');
+  chatCol.className = 'cg-so-ai-chat-col';
+
   const transcript = doc.createElement('div');
   transcript.className = 'cg-so-ai-transcript';
 
@@ -114,18 +229,30 @@ export function mountSpiceOwlAiPanel(container, {
 
   formActions.append(contextTag, stopBtn, sendBtn);
   form.append(input, formActions);
-  root.append(head, note, approvalsBox, transcript, form);
+  chatCol.append(transcript, form);
+
+  // Expanded workstation inspector sidebar (hidden in compact mode or when shrunk small)
+  const aside = doc.createElement('aside');
+  aside.className = 'cg-so-ai-aside';
+  aside.setAttribute('aria-label', 'AI 协同状态与工具栏');
+  aside.hidden = true;
+
+  bodyWrap.append(chatCol, aside);
+  root.append(head, note, approvalsBox, bodyWrap);
   container.replaceChildren(root);
 
   let destroyed = false;
   let busy = false;
+  let densityMode = 'compact';
   let backends = [];
-  let status = { connected: false, state: 'disconnected', thread_id: null, turn_id: null, active_backend: null };
+  let status = { connected: false, state: 'disconnected', thread_id: null, turn_id: null, active_backend: null, permission_mode: 'manual' };
   let mcpInstalled = false;
   let cursor = 0;
+  let uiPatchRevision = 0;
   let stream = null;
   let reconnectTimer = null;
   let messages = [];
+  let liveSteps = [];
   const approvals = new Map();
 
   const client = () => connector?.getClient?.() || null;
@@ -143,6 +270,71 @@ export function mountSpiceOwlAiPanel(container, {
 
   function isRunning() {
     return ['starting', 'running', 'awaiting_approval'].includes(status?.state);
+  }
+
+  function renderAside() {
+    aside.hidden = densityMode !== 'expanded';
+    if (densityMode !== 'expanded') return;
+    aside.replaceChildren();
+    const el = (tag, cls, text) => {
+      const n = doc.createElement(tag);
+      if (cls) n.className = cls;
+      if (text !== undefined) n.textContent = text;
+      return n;
+    };
+
+    // 1. Active Circuit & Connector Context
+    const ctxSec = el('section', 'cg-so-ai-aside-sec');
+    ctxSec.append(el('h4', 'cg-so-ai-aside-title', '协同上下文'));
+    const active = getActiveCircuit?.();
+    ctxSec.append(
+      el('div', 'cg-so-ai-aside-kv', `电路：${active?.label || '当前画布'}`),
+      el('div', 'cg-so-ai-aside-kv', `连接器：${client()?.baseUrl || '127.0.0.1:8765'}`),
+      el('div', 'cg-so-ai-aside-kv', `MCP 网关：${mcpInstalled ? '已持久化安装' : '未安装（点顶栏 MCP 一键安装）'}`),
+    );
+    aside.append(ctxSec);
+
+    // 2. Installed ACP Backends
+    if (backends.length) {
+      const bkSec = el('section', 'cg-so-ai-aside-sec');
+      bkSec.append(el('h4', 'cg-so-ai-aside-title', '本机 ACP Agent 后端'));
+      const list = el('div', 'cg-so-ai-aside-list');
+      const curId = status?.active_backend || backendSelect.value;
+      for (const row of backends) {
+        const b = el('button', 'cg-so-ai-aside-item' + (row.id === curId ? ' is-active' : ''));
+        b.type = 'button';
+        b.append(
+          el('span', '', shortBackendName(row)),
+          el('span', 'cg-so-ai-aside-tag' + (row.installed ? ' is-ok' : ''), row.installed ? '已安装' : '未装'),
+        );
+        b.onclick = () => {
+          backendSelect.value = row.id;
+          renderAside();
+        };
+        list.append(b);
+      }
+      bkSec.append(list);
+      aside.append(bkSec);
+    }
+
+    // 3. Live Co-Design Steps Timeline
+    const stepSec = el('section', 'cg-so-ai-aside-sec');
+    stepSec.append(el('h4', 'cg-so-ai-aside-title', `实时协同步骤 (${liveSteps.length})`));
+    if (liveSteps.length) {
+      const list = el('div', 'cg-so-ai-aside-steps');
+      for (const st of [...liveSteps].slice(-6).reverse()) {
+        const row = el('div', 'cg-so-ai-aside-step');
+        row.append(
+          el('span', 'cg-so-ai-aside-seq', `#${st.seq}`),
+          el('span', 'cg-so-ai-aside-stitle', st.title || st.kind),
+        );
+        list.append(row);
+      }
+      stepSec.append(list);
+    } else {
+      stepSec.append(el('div', 'cg-so-ai-aside-kv', 'AI 改电路、配仿真或跑完波形后会实时记录在此，并同步更新原理图、仿真与波形窗口。'));
+    }
+    aside.append(stepSec);
   }
 
   function renderHeader() {
@@ -167,6 +359,7 @@ export function mountSpiceOwlAiPanel(container, {
     stopBtn.hidden = !isRunning();
     sendBtn.disabled = busy || isRunning();
     updateContextTag();
+    renderAside();
   }
 
   function upsertItem(id, role, patch = {}) {
@@ -185,7 +378,7 @@ export function mountSpiceOwlAiPanel(container, {
     if (!messages.length) {
       const empty = doc.createElement('div');
       empty.className = 'cg-so-ai-empty';
-      empty.innerHTML = '<strong>已复用本机 SpiceOwl Connector</strong><p>无需安装第二套连接器。直接发送消息即可自动拉起所选本机 Agent（Codex / Claude / Gemini 等），共享同一套 SSH 仿真、波形与 MCP 工具。</p>';
+      empty.innerHTML = '<strong>已复用本机 SpiceOwl Connector</strong><p>直接发送消息即可拉起本机 Agent（Codex / Claude / Gemini 等），每一步电路修改、仿真提交与波形收集都会实时联动原理图、仿真与波形窗口。</p>';
       transcript.append(empty);
       return;
     }
@@ -193,6 +386,7 @@ export function mountSpiceOwlAiPanel(container, {
       if (item.role === 'tool') {
         const det = doc.createElement('details');
         det.className = 'cg-so-ai-tool';
+        if (densityMode === 'expanded') det.open = true;
         const sum = doc.createElement('summary');
         sum.textContent = `${item.name || '工具调用'}${item.status ? ' · ' + item.status : ''}`;
         const pre = doc.createElement('pre');
@@ -262,12 +456,39 @@ export function mountSpiceOwlAiPanel(container, {
     }
   }
 
+  async function syncUiPatches(minRev = 0) {
+    const c = client();
+    if (!c || destroyed) return;
+    try {
+      const res = await c.request(`/api/codex/ui-patches?after=${uiPatchRevision}`, { timeout: 10000 });
+      if (destroyed || !res) return;
+      if (Number.isInteger(res.revision) && res.revision > uiPatchRevision) {
+        uiPatchRevision = res.revision;
+      }
+      for (const patch of Array.isArray(res.patches) ? res.patches : []) {
+        if (Number.isInteger(patch?.revision) && patch.revision > uiPatchRevision) {
+          uiPatchRevision = patch.revision;
+        }
+        const mapped = mapSpiceOwlUiPatchToCoDesign(patch);
+        if (mapped) onCoDesignEvent?.(mapped);
+      }
+      if (minRev > uiPatchRevision) uiPatchRevision = minRev;
+    } catch {}
+  }
+
   function handleEvent(ev) {
     if (!ev || typeof ev.method !== 'string') return;
     if (Number.isSafeInteger(ev.id) && ev.id > cursor) cursor = ev.id;
     const params = ev.params && typeof ev.params === 'object' ? ev.params : {};
     const turnId = ev.turn_id || params.turnId || params.turn_id || 't';
-    if (ev.method === 'bridge/user_message' && typeof params.text === 'string') {
+
+    const mapped = mapSpiceOwlEventToCoDesign(ev);
+    if (mapped) onCoDesignEvent?.(mapped);
+
+    if (ev.method === 'ui/workspace_patch') {
+      const rev = Number(params.revision) || 0;
+      void syncUiPatches(rev);
+    } else if (ev.method === 'bridge/user_message' && typeof params.text === 'string') {
       const id = 'user:' + (ev.request_key || params.request_key || ev.id);
       upsertItem(id, 'user', { text: params.text });
     } else if (ev.method === 'item/agentMessage/delta' && typeof params.delta === 'string') {
@@ -285,9 +506,12 @@ export function mountSpiceOwlAiPanel(container, {
           status: complete ? 'completed' : 'running',
         });
       } else if (item.id && item.type !== 'userMessage') {
+        const name = item.type === 'fileChange'
+          ? '编辑电路/源码文件'
+          : (item.name || item.tool || item.type || '工具调用');
         upsertItem(item.id, 'tool', {
-          name: item.name || item.tool || item.type || '工具调用',
-          text: typeof item.output === 'string' ? item.output : JSON.stringify(item.arguments ?? item.command ?? item, null, 2).slice(0, 4000),
+          name,
+          text: typeof item.output === 'string' ? item.output : JSON.stringify(item.changes ?? item.arguments ?? item.command ?? item, null, 2).slice(0, 4000),
           status: complete ? (item.status || 'completed') : 'running',
         });
       }
@@ -297,6 +521,9 @@ export function mountSpiceOwlAiPanel(container, {
         text: JSON.stringify(params.result ?? {}, null, 2).slice(0, 4000),
         status: params.success === true ? 'completed' : 'failed',
       });
+      if (params.success === true && ['spiceowl_library_open', 'spiceowl_ui_configure', 'spiceowl_direct_control'].includes(params.tool)) {
+        void syncUiPatches(Number(params.result?.revision) || 0);
+      }
     } else if (ev.method === 'approval/required' && typeof params.approval_id === 'string') {
       approvals.set(params.approval_id, { ...params, status: 'pending' });
       status = { ...status, state: 'awaiting_approval' };
@@ -506,6 +733,25 @@ export function mountSpiceOwlAiPanel(container, {
     }
   });
 
+  const densityTarget = container.closest?.('.studio-panel-ai') || container;
+  const densityObserver = observePanelDensity(densityTarget, {
+    target: root,
+    thresholds: 'ai',
+    onChange(next) {
+      if (densityMode !== next) {
+        densityMode = next;
+        renderAside();
+        renderTranscript();
+      }
+    },
+  });
+  densityMode = densityObserver.getMode();
+
+  const offLive = liveSync?.subscribe?.(snap => {
+    liveSteps = Array.isArray(snap?.steps) ? snap.steps : [];
+    if (densityMode === 'expanded') renderAside();
+  });
+
   renderTranscript();
   renderHeader();
   void refreshStatus().then(() => {
@@ -524,8 +770,14 @@ export function mountSpiceOwlAiPanel(container, {
       input.focus();
     },
     refresh: refreshStatus,
+    setDensityForTest(width, height) {
+      return densityObserver.setSizeForTest(width, height);
+    },
+    getDensity: () => densityMode,
     destroy() {
       destroyed = true;
+      offLive?.();
+      densityObserver.destroy();
       closeStream();
       root.remove();
     },

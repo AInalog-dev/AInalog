@@ -15,6 +15,10 @@ import {
   createSpiceOwlAdapter,
   normalizeSpiceOwlWaveformCatalog,
 } from '../../apps/web/remote/spiceowl-adapter.js';
+import {
+  mapSpiceOwlEventToCoDesign,
+  mapSpiceOwlUiPatchToCoDesign,
+} from '../../apps/web/remote/spiceowl-ai.js';
 
 function makePopupFixture({ baseUrl = SPICEOWL_DEFAULT_BASE, blocked = false } = {}) {
   let listener = null;
@@ -197,6 +201,7 @@ test('createSpiceOwlConnectorManager and createSpiceOwlAdapter route simulation,
   assert.equal(summary.ssh_alias_count, 1);
   assert.equal(summary.watch.enabled, true);
   assert.equal(summary.watch.unread_events, 1);
+  assert.equal(summary.standalone_url, 'http://127.0.0.1:8765');
   assert.match(summary.url, /^http:\/\/127\.0\.0\.1:8765\/\?embed=1&source=circuitgit&parent_origin=https%3A%2F%2Fchipdock-dev\.github\.io#direct$/);
 
   const synced = await adapter.syncCircuit({ file_name: 'five-t-ota.scs', netlist_text: 'simulator lang=spectre\n' });
@@ -242,4 +247,26 @@ test('normalizeSpiceOwlWaveformCatalog maps datasets cleanly', () => {
   assert.equal(cat.signals[0].analysis, 'ac');
   assert.equal(cat.signals[0].label, 'V(vout)');
   assert.equal(cat.signals[1].quantity, 'current');
+});
+
+test('mapSpiceOwlEventToCoDesign and mapSpiceOwlUiPatchToCoDesign translate live AI edits across schematic, simulation, and waveforms', () => {
+  const editEv = mapSpiceOwlEventToCoDesign({
+    method: 'item/completed',
+    params: { item: { type: 'fileChange', changes: [{ kind: 'edit', path: '/work/five-t-ota.scs' }] } },
+  });
+  assert.equal(editEv?.kind, 'schematic_edit');
+  assert.equal(editEv?.changes?.[0]?.target, 'five-t-ota.scs');
+
+  const cfgEv = mapSpiceOwlEventToCoDesign({
+    method: 'tool/result',
+    params: { tool: 'spiceowl_ui_configure', success: true, result: { ok: true } },
+  });
+  assert.equal(cfgEv?.kind, 'sim_config_edit');
+
+  const donePatch = mapSpiceOwlUiPatchToCoDesign({
+    kind: 'direct_run_updated',
+    payload: { run_id: 'run-99', status: 'collected', has_waveforms: true },
+  });
+  assert.equal(donePatch?.kind, 'sim_run_done');
+  assert.equal(donePatch?.waveforms?.run_id, 'run-99');
 });

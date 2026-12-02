@@ -14,6 +14,7 @@
  */
 
 import { niceTicks, logTicks, sampleAtTime } from './rendering.js';
+import { observePanelDensity } from '../workspace/panel-density.js';
 
 const STRIP_COLORS = ['#d62728', '#1d5fa7', '#0f7a54', '#b45309', '#7c3aed', '#0891b2'];
 
@@ -91,8 +92,12 @@ export function mountMultiStripView(container, {
   let cursorA = null;
   let cursorB = null;
   let disposed = false;
+  let densityMode = 'compact';
   const stripCanvases = [];
+  let inspectorBody = null;
+  let clearBBtn = null;
   let resizeObserver = null;
+  let densityObserver = null;
 
   function activeView() {
     if (!data?.views?.length) return null;
@@ -418,11 +423,138 @@ export function mountMultiStripView(container, {
     c.restore();
   }
 
+  function exportActiveCsv() {
+    const view = activeView();
+    if (!view || !view.strips?.length) return;
+    const rows = [];
+    const header = [view.x_label || 'x'];
+    const traces = [];
+    for (const strip of view.strips) {
+      for (const tr of strip.traces || []) {
+        traces.push({ strip, tr });
+        header.push(`${tr.label || tr.id} (${tr.unit || strip.y_unit || ''})`);
+      }
+    }
+    rows.push(header.join(','));
+    const refPts = traces[0]?.tr?.points || [];
+    const isLog = view.x_scale === 'log';
+    for (const [x] of refPts) {
+      const cols = [String(x)];
+      for (const { tr } of traces) {
+        const y = sampleSeries(tr.points, x, isLog);
+        cols.push(y === null ? '' : String(y));
+      }
+      rows.push(cols.join(','));
+    }
+    try {
+      const blob = new Blob([rows.join('\n') + '\n'], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = doc.createElement('a');
+      a.href = url;
+      a.download = `${data?.circuit_id || 'waveform'}-${view.id}.csv`;
+      doc.body?.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+    } catch {}
+  }
+
+  function updateInspector(view, xA) {
+    if (!inspectorBody || densityMode !== 'expanded') return;
+    inspectorBody.replaceChildren();
+    const isLog = view?.x_scale === 'log';
+
+    // Section 1: Exact Cursor A / B / Delta numeric table across all visible traces
+    if (view && view.kind !== 'op' && Array.isArray(view.strips) && view.strips.length) {
+      const sec = el('section', 'cd-ms-ins-sec');
+      sec.append(el('h4', 'cd-ms-ins-title', '游标精确读数'));
+      const tbl = doc.createElement('table');
+      tbl.className = 'cd-ms-ins-table';
+      const hdr = tbl.createTHead().insertRow();
+      for (const h of ['信号', '光标 A', ...(Number.isFinite(cursorB) ? ['光标 B', 'ΔY'] : ['基准/v1'])]) {
+        hdr.append(el('th', '', h));
+      }
+      const tb = tbl.createTBody();
+      const prevView = prevViewFor(view.id);
+      view.strips.forEach((strip, si) => {
+        const prevStrip = prevView?.strips?.[si] || null;
+        (strip.traces || []).forEach((tr, ti) => {
+          const unit = tr.unit || strip.y_unit || '';
+          const yA = Number.isFinite(xA) ? sampleSeries(tr.points, xA, isLog) : null;
+          const trRow = tb.insertRow();
+          const nameCell = trRow.insertCell();
+          const dot = el('span', 'cd-ms-ins-dot');
+          dot.style.background = tr.color || STRIP_COLORS[ti % STRIP_COLORS.length];
+          nameCell.append(dot, doc.createTextNode(tr.label || tr.id));
+          trRow.insertCell().textContent = fmtEng(yA, unit, 4);
+          if (Number.isFinite(cursorB)) {
+            const yB = sampleSeries(tr.points, cursorB, isLog);
+            trRow.insertCell().textContent = fmtEng(yB, unit, 4);
+            const dy = (yA !== null && yB !== null) ? (yB - yA) : null;
+            trRow.insertCell().textContent = dy === null ? '—' : ((dy >= 0 ? '+' : '') + fmtEng(dy, unit, 3));
+          } else {
+            const pTr = prevStrip?.traces?.[ti];
+            const yPrev = (pTr && Number.isFinite(xA)) ? sampleSeries(pTr.points, xA, isLog) : null;
+            trRow.insertCell().textContent = yPrev === null ? '—' : fmtEng(yPrev, unit, 4);
+          }
+        });
+      });
+      sec.append(tbl);
+      inspectorBody.append(sec);
+    }
+
+    // Section 2: Complete Spec Target & Iteration Comparison
+    if (Array.isArray(data?.specs) && data.specs.length) {
+      const sec = el('section', 'cd-ms-ins-sec');
+      sec.append(el('h4', 'cd-ms-ins-title', '指标达标对照'));
+      const tbl = doc.createElement('table');
+      tbl.className = 'cd-ms-ins-table';
+      const hdr = tbl.createTHead().insertRow();
+      for (const h of ['指标', '当前', '目标', '上一版']) hdr.append(el('th', '', h));
+      const tb = tbl.createTBody();
+      for (const sp of data.specs) {
+        const r = tb.insertRow();
+        r.insertCell().textContent = sp.label || '';
+        const vCell = r.insertCell();
+        vCell.textContent = sp.value || '—';
+        vCell.className = sp.pass === true ? 'is-sat' : sp.pass === false ? 'is-warn' : '';
+        r.insertCell().textContent = sp.target || '—';
+        r.insertCell().textContent = sp.prev || '—';
+      }
+      sec.append(tbl);
+      inspectorBody.append(sec);
+    }
+
+    // Section 3: DC Operating Point quick summary when viewing AC/TRAN/Noise
+    const opView = data?.views?.find(v => v.kind === 'op' && Array.isArray(v.rows));
+    if (opView && view?.kind !== 'op') {
+      const sec = el('section', 'cd-ms-ins-sec');
+      sec.append(el('h4', 'cd-ms-ins-title', '器件直流工作点'));
+      const tbl = doc.createElement('table');
+      tbl.className = 'cd-ms-ins-table';
+      const hdr = tbl.createTHead().insertRow();
+      for (const h of ['管', 'Id(µA)', 'gm(µS)', '区']) hdr.append(el('th', '', h));
+      const tb = tbl.createTBody();
+      for (const row of opView.rows) {
+        const r = tb.insertRow();
+        r.insertCell().textContent = row.device || '';
+        r.insertCell().textContent = String(row.id_uA ?? '—');
+        r.insertCell().textContent = String(row.gm_uS ?? '—');
+        const reg = r.insertCell();
+        reg.textContent = row.region || '—';
+        reg.className = row.region === 'SAT' ? 'is-sat' : 'is-warn';
+      }
+      sec.append(tbl);
+      inspectorBody.append(sec);
+    }
+  }
+
   function updateStripReadouts() {
     const view = activeView();
     if (!view) return;
     const isLog = view.x_scale === 'log';
     const xA = cursorA ?? defaultCursorFor(view);
+    if (clearBBtn) clearBBtn.hidden = !Number.isFinite(cursorB);
     const cursorLine = root.querySelector('.cd-ms-cursor-line');
     if (cursorLine) {
       const parts = [];
@@ -451,6 +583,7 @@ export function mountMultiStripView(container, {
       });
       drawStrip(canvas, strip, view, prevStrip);
     }
+    updateInspector(view, xA);
   }
 
   function render() {
@@ -505,13 +638,26 @@ export function mountMultiStripView(container, {
     annLabel.append(annInput, doc.createTextNode('原理图标注光标 A'));
     toggles.append(annLabel);
 
+    clearBBtn = el('button', 'cd-ms-tool-btn', '清除 B');
+    clearBBtn.type = 'button';
+    clearBBtn.hidden = !Number.isFinite(cursorB);
+    clearBBtn.onclick = () => { cursorB = null; updateStripReadouts(); };
+    toggles.append(clearBBtn);
+
+    if (view.kind !== 'op') {
+      const csvBtn = el('button', 'cd-ms-tool-btn', '导出 CSV');
+      csvBtn.type = 'button';
+      csvBtn.onclick = () => exportActiveCsv();
+      toggles.append(csvBtn);
+    }
+
     if (data.provenance_badge) {
       toggles.append(el('span', 'cd-ms-prov', data.provenance_badge));
     }
     bar.append(toggles);
     root.append(bar);
 
-    // 2. Crisp Specs Summary Strip (tabular engineering KPIs)
+    // 2. Crisp Specs Summary Strip (shown in expanded mode)
     if (Array.isArray(data.specs) && data.specs.length) {
       const specsBar = el('div', 'cd-ms-specs');
       for (const sp of data.specs) {
@@ -529,8 +675,13 @@ export function mountMultiStripView(container, {
       root.append(specsBar);
     }
 
-    // 3. View Body: either DC Operating-Point Table or Stacked Multi-Strip Plots
+    // 3. View Body: compact = pure waveforms; expanded = plots + right detailed analysis inspector
+    const workspace = el('div', 'cd-ms-workspace');
     const body = el('div', 'cd-ms-body');
+    inspectorBody = el('aside', 'cd-ms-inspector');
+    inspectorBody.setAttribute('aria-label', '详细测量与器件工作点');
+    inspectorBody.hidden = densityMode !== 'expanded';
+
     if (view.kind === 'op' && Array.isArray(view.rows)) {
       const tableWrap = el('div', 'cd-ms-op-wrap');
       const table = doc.createElement('table');
@@ -554,12 +705,14 @@ export function mountMultiStripView(container, {
       tableWrap.append(table);
       if (view.note) tableWrap.append(el('p', 'cd-ms-note', view.note));
       body.append(tableWrap);
-      root.append(body);
+      workspace.append(body, inspectorBody);
+      root.append(workspace);
+      updateInspector(view, cursorA);
       emitCursorAnnotation();
       return;
     }
 
-    // Cursor summary bar (just above strips, matching reference image)
+    // Cursor summary bar (shown in expanded mode)
     const cursorLine = el('div', 'cd-ms-cursor-line', '');
     body.append(cursorLine);
 
@@ -608,11 +761,26 @@ export function mountMultiStripView(container, {
     });
 
     body.append(stripsWrap);
-    root.append(body);
+    workspace.append(body, inspectorBody);
+    root.append(workspace);
 
     updateStripReadouts();
     emitCursorAnnotation();
   }
+
+  const densityTarget = container.closest?.('.studio-panel-waveforms') || container;
+  densityObserver = observePanelDensity(densityTarget, {
+    target: root,
+    thresholds: 'waveforms',
+    onChange(next) {
+      if (densityMode !== next) {
+        densityMode = next;
+        if (inspectorBody) inspectorBody.hidden = next !== 'expanded';
+        updateStripReadouts();
+      }
+    },
+  });
+  densityMode = densityObserver.getMode();
 
   const ResizeObs = win?.ResizeObserver || globalThis.ResizeObserver;
   if (typeof ResizeObs === 'function') {
@@ -651,10 +819,16 @@ export function mountMultiStripView(container, {
       comparePrev = Boolean(enabled);
       render();
     },
+    setDensityForTest(width, height) {
+      return densityObserver?.setSizeForTest?.(width, height) || densityMode;
+    },
+    getDensity: () => densityMode,
     getActiveViewId: () => activeViewId,
     paint: () => updateStripReadouts(),
     destroy() {
       disposed = true;
+      densityObserver?.destroy?.();
+      densityObserver = null;
       resizeObserver?.disconnect?.();
       resizeObserver = null;
       root.remove();

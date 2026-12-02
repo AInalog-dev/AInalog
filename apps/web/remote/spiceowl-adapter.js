@@ -159,6 +159,7 @@ export function createSpiceOwlAdapter({
           running: true,
           version: client.version || '',
           origin: client.baseUrl,
+          standalone_url: client.baseUrl,
           url: directEmbedUrl(client.baseUrl, 'direct'),
           direct_connector: true,
         };
@@ -196,6 +197,7 @@ export function createSpiceOwlAdapter({
           direct_connector: true,
           version: client.version || '',
           origin: client.baseUrl,
+          standalone_url: client.baseUrl,
           url: directEmbedUrl(client.baseUrl, 'direct'),
           hosts,
           hosts_count: hosts.length,

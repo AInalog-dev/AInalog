@@ -453,10 +453,38 @@ export async function mountStudio({ui:providedUI}={}) {
     },
   });
   const liveActivityStrip=mountLiveActivityStrip(document.querySelector('body > .statusbar'),liveSync);
+  host.liveSync=liveSync;
+  host.onLiveCoDesignEvent=ev=>liveSync.ingest(ev);
   liveSync.onSchematicStep(ev=>{
     schematicOverlay.showChanges(ev.changes||[],{title:ev.title});
+    if(ev.meta?.reload_circuitgit_entry&&host.spiceowlConnector.getState().connected){
+      const soClient=host.spiceowlConnector.getClient();
+      if(soClient){
+        void soClient.request('/api/library/circuitgit-entry',{timeout:10000}).then(res=>{
+          if(res?.active&&res.entry?.netlist_text){
+            void handleSpiceOwlImportRnl({
+              text:res.entry.netlist_text,
+              file_name:res.entry.file_name,
+              project_name:res.entry.project_name,
+              cell_name:res.entry.cell_name,
+              support_files:res.entry.support_files,
+              ssh_target:res.entry.ssh_target,
+              remote_path:res.entry.remote_path,
+              rnl_applied:false,
+            }).catch(()=>{});
+          }
+        }).catch(()=>{});
+      }
+    }
+  });
+  liveSync.onSimulationStep(()=>{
+    if(host.spiceowl.isConnected())void spiceowlPanel.refresh({silent:true});
   });
   liveSync.onWaveformStep(ev=>{
+    if(ev.waveforms?.run_id&&host.spiceowl.isConnected()){
+      void handleSpiceOwlOpenWaveforms(ev.waveforms.run_id,ev.waveforms.run||null).catch(()=>{});
+      return;
+    }
     if(multiStripMount&&ev.waveforms?.view_id){
       multiStripMount.setView(ev.waveforms.view_id,{compare:typeof ev.waveforms.compare_prev==='boolean'?ev.waveforms.compare_prev:null});
     }
