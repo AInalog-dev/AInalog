@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {spectrumSeries} from '../../modules/simulation/environment/spectrum.js';
+import {spectrumSeries} from '../../modules/waveforms/spectrum.js';
 
 const spectrum=()=>({label:'Synthetic frequency samples',frequencyUnit:'Hz',amplitudeUnit:'V',frequency:[0,10,20,30],amplitude:[0,.2,.5,.1]});
 test('frequency plot retains supplied values and units without FFT or normalization',()=>{

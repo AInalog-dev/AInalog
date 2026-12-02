@@ -11,7 +11,7 @@ import sys
 
 TRUSTED = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(TRUSTED / 'tools/dev'))
-sys.path.insert(0, str(TRUSTED / 'tools/workbench'))
+sys.path.insert(0, str(TRUSTED / 'tools/ci'))
 from build_library import collect, path_at, view_aliases
 from configuration import load_configuration
 from agent_testbench_manifest import validate_manifest

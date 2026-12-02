@@ -256,9 +256,6 @@ test('TB_PIPE_RS9_N06 full RNL closure preserves all Virtuoso subcircuit symbols
   // (using bridge read_file when connected) rather than only fetching static published files.
   const panelSrc=readFileSync(new URL('../../apps/web/library/panel.js',import.meta.url),'utf8');
   const demoSrc=readFileSync(new URL('../../apps/web/demo/main.js',import.meta.url),'utf8');
-  const studioSrc=readFileSync(new URL('../../apps/web/studio/main.js',import.meta.url),'utf8');
   assert.match(panelSrc,/async function readFile\(/);
-  assert.match(panelSrc,/bridge\.request\('read_file'/);
   assert.match(demoSrc,/libraryManager\?\.readFile/);
-  assert.match(studioSrc,/libraryManager\?\.readFile/);
 });

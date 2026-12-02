@@ -18,7 +18,7 @@ def execution_mode(settings):
 
 
 def load_settings(path):
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/workbench'))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/dev'))
     from platform_compat import is_owner_private_file
     path = Path(path)
     if not is_owner_private_file(path, max_size=65536, allow_root=True, reject_mode_mask=0o022):

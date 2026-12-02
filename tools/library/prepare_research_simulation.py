@@ -12,7 +12,7 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'tools/workbench'))
+sys.path.insert(0, str(ROOT / 'tools/library'))
 import library_sources as compiler
 from deduplicate import electrical_blocks, bus_rename_audit
 from import_adc import PRIVATE, EXTERNAL_DEF

@@ -1,0 +1,323 @@
+/** Shared UI formatting, Markdown rendering, SVG icons, and local thread persistence for SpiceOwl AI. */
+
+export const AGENT_LABELS = {
+  codex: 'Codex',
+  claude: 'Claude Code',
+  gemini: 'Gemini',
+  opencode: 'OpenCode',
+  cursor: 'Cursor',
+  deepseek: 'DeepSeek Harness',
+  kimi: 'Kimi CLI',
+  custom: '自定义 Agent',
+  acp_custom: '自定义 Agent',
+};
+
+export const EFFORT_LABELS = {
+  none: '关闭',
+  off: '关闭',
+  minimal: '极简',
+  low: '低',
+  medium: '中',
+  high: '高',
+  xhigh: '很高',
+  max: '极高',
+};
+
+export const VALID_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+
+export const PERMISSION_META = {
+  safe: { label: '安全托管', short: '安全', desc: '仅读查库与对话，远端仿真变更与写入需人工批准。' },
+  supervised: { label: '满血受控', short: '受控', desc: '开放本地工具与网页联动，高危写入与远端提交需人工批准。' },
+  full_access: { label: '满血全权', short: '全权', desc: '与本机终端一致的工具与提交权限，随时可点「停止」急停。' },
+};
+
+export function shortBackendName(row) {
+  if (!row) return 'Agent';
+  if (row.id && AGENT_LABELS[row.id]) return AGENT_LABELS[row.id];
+  const raw = String(row.label || row.id || 'Agent').trim();
+  const cleaned = raw
+    .replace(/\s*[（(]\s*(?:ACP|原生)(?:\s*[·•,/|-]\s*[^)）]*)?\s*[)）]/gi, '')
+    .trim();
+  return cleaned || raw || 'Agent';
+}
+
+export function normalizeEffortValue(v) {
+  const s = String(v || '').trim().toLowerCase();
+  if (!s) return '';
+  if (s === 'off') return 'none';
+  return VALID_EFFORTS.has(s) ? s : '';
+}
+
+export function stripContextPrefix(text) {
+  let s = String(text || '');
+  s = s.replace(/^\[ChipDock 当前原理图：[^\]]*\]\s*/i, '');
+  s = s.replace(/^\[续接历史对话[^\]]*\]\n(?:- (?:用户|助手): [^\n]*\n)+\s*/i, '');
+  return s.trim();
+}
+
+export function deriveThreadTitle(text, fallbackIndex = 1) {
+  const clean = stripContextPrefix(text).replace(/\s+/g, ' ').trim();
+  if (!clean) return `新对话 #${fallbackIndex}`;
+  return clean.length > 24 ? clean.slice(0, 24) + '…' : clean;
+}
+
+export function formatClock(ts) {
+  if (!ts) return '';
+  try {
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return '';
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  } catch {
+    return '';
+  }
+}
+
+export function formatAccountLabel(account, agentName) {
+  if (!account) return `使用本机 ${agentName} 登录态`;
+  if (account.account_type === 'acp') {
+    const detail = account.plan_type && account.plan_type !== account.backend_label ? ` · ${account.plan_type}` : '';
+    return `${agentName}${detail} · 已就绪`;
+  }
+  if (account.account_type === 'chatgpt' || account.account_type === 'chatgptAuthTokens') {
+    const plan = account.plan_type && account.plan_type !== 'unknown' ? ` · ${account.plan_type}` : '';
+    return `Codex 已登录${plan}`;
+  }
+  if (account.login_status === 'signed_out') return `${agentName} 尚未在本机登录`;
+  if (account.login_status === 'signed_in') return `${agentName} 已登录`;
+  return `使用本机 ${agentName} 配置`;
+}
+
+export function makeRequestKey() {
+  try {
+    return 'cd-' + globalThis.crypto.randomUUID();
+  } catch {
+    return 'cd-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+  }
+}
+
+export const SVG_NS = 'http://www.w3.org/2000/svg';
+export const ICON_PATHS = {
+  threads: ['M2.5 4h11', 'M2.5 8h11', 'M2.5 12h7.5'],
+  plus: ['M8 3.2v9.6', 'M3.2 8h9.6'],
+  settings: [
+    'M8 5.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6Z',
+    'M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1',
+  ],
+  trash: [
+    'M3 4.5h10',
+    'M6 4.5V3.2a.7.7 0 0 1 .7-.7h2.6a.7.7 0 0 1 .7.7v1.3',
+    'M4.5 4.5l.6 8.2a1 1 0 0 0 1 .8h3.8a1 1 0 0 0 1-.8l.6-8.2',
+  ],
+  collapse: ['M4.5 10L8 6.5 11.5 10'],
+};
+
+export const ICON_FALLBACK = {
+  threads: '☰',
+  plus: '+',
+  settings: '⚙',
+  trash: '删除',
+  collapse: '▴',
+};
+
+export function makeUiIcon(doc, kind, size = 14) {
+  const paths = ICON_PATHS[kind];
+  if (!paths || typeof doc?.createElementNS !== 'function') {
+    const span = doc.createElement('span');
+    span.className = 'cg-so-ai-ico-fallback';
+    span.textContent = ICON_FALLBACK[kind] || '';
+    return span;
+  }
+  const svg = doc.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.5');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', 'cg-so-ai-ico');
+  for (const d of paths) {
+    const p = doc.createElementNS(SVG_NS, 'path');
+    p.setAttribute('d', d);
+    svg.append(p);
+  }
+  return svg;
+}
+
+export const THREAD_STORE_PREFIX = 'chipdock.spiceowl-ai.threads.v1';
+
+export function readStoredThreads(storage, key) {
+  if (!storage || !key) return { threads: [], viewingThreadId: '' };
+  try {
+    const raw = storage.getItem(key);
+    if (!raw) return { threads: [], viewingThreadId: '' };
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.threads)) return { threads: [], viewingThreadId: '' };
+    const clean = [];
+    for (const row of parsed.threads.slice(0, 30)) {
+      if (!row || typeof row.id !== 'string' || !row.id) continue;
+      const items = Array.isArray(row.items)
+        ? row.items.slice(-80).filter(it => it && typeof it.id === 'string' && typeof it.role === 'string').map(it => ({
+            id: it.id,
+            role: it.role,
+            text: typeof it.text === 'string' ? it.text.slice(0, 8000) : '',
+            name: typeof it.name === 'string' ? it.name : '',
+            status: typeof it.status === 'string' ? it.status : 'completed',
+          }))
+        : [];
+      clean.push({
+        id: row.id,
+        title: typeof row.title === 'string' && row.title.trim() ? row.title.trim() : `对话 #${clean.length + 1}`,
+        createdAt: Number(row.createdAt) || Date.now(),
+        updatedAt: Number(row.updatedAt) || Date.now(),
+        items,
+      });
+    }
+    return {
+      threads: clean,
+      viewingThreadId: typeof parsed.viewingThreadId === 'string' ? parsed.viewingThreadId : '',
+    };
+  } catch {
+    return { threads: [], viewingThreadId: '' };
+  }
+}
+
+export function writeStoredThreads(storage, key, threads, viewingThreadId) {
+  if (!storage || !key) return;
+  try {
+    const payload = {
+      v: 1,
+      viewingThreadId: viewingThreadId || '',
+      threads: threads.slice(0, 30).map(t => ({
+        id: t.id,
+        title: t.title,
+        createdAt: t.createdAt,
+        updatedAt: t.updatedAt,
+        items: (t.items || []).slice(-80).map(it => ({
+          id: it.id,
+          role: it.role,
+          text: String(it.text || '').slice(0, 8000),
+          name: it.name || '',
+          status: it.status || 'completed',
+        })),
+      })),
+    };
+    storage.setItem(key, JSON.stringify(payload));
+  } catch {}
+}
+
+export function buildResumeRecapPrefix(thread) {
+  const history = (thread?.items || []).filter(it => (it.role === 'user' || it.role === 'assistant') && String(it.text || '').trim());
+  if (!history.length) return '';
+  const recent = history.slice(-6).map(it => {
+    const who = it.role === 'user' ? '用户' : '助手';
+    const body = stripContextPrefix(it.text).replace(/\s+/g, ' ').slice(0, 420);
+    return `- ${who}: ${body}`;
+  });
+  return `[续接历史对话「${thread.title}」的最近上下文，请在此基础上继续回答]\n${recent.join('\n')}\n\n`;
+}
+
+/** Safe DOM-only inline markdown renderer (bold, inline code, safe http(s) links). */
+export function appendInlineMarkdown(doc, parent, text) {
+  const str = String(text || '');
+  const re = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/g;
+  let last = 0;
+  let m;
+  while ((m = re.exec(str)) !== null) {
+    if (m.index > last) {
+      const plain = doc.createElement('span');
+      plain.textContent = str.slice(last, m.index);
+      parent.append(plain);
+    }
+    const tok = m[0];
+    if (tok.startsWith('**') && tok.endsWith('**')) {
+      const strong = doc.createElement('strong');
+      strong.textContent = tok.slice(2, -2);
+      parent.append(strong);
+    } else if (tok.startsWith('`') && tok.endsWith('`')) {
+      const code = doc.createElement('code');
+      code.textContent = tok.slice(1, -1);
+      parent.append(code);
+    } else {
+      const lm = tok.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
+      if (lm) {
+        const [, label, href] = lm;
+        if (/^https?:\/\//i.test(href)) {
+          const a = doc.createElement('a');
+          a.href = href;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          a.textContent = label;
+          parent.append(a);
+        } else {
+          const badge = doc.createElement('span');
+          badge.className = 'cg-so-ai-file-ref';
+          badge.title = href;
+          badge.textContent = label;
+          parent.append(badge);
+        }
+      }
+    }
+    last = m.index + tok.length;
+  }
+  if (last < str.length) {
+    const tail = doc.createElement('span');
+    tail.textContent = str.slice(last);
+    parent.append(tail);
+  }
+}
+
+export function renderMarkdownMessage(doc, text) {
+  const wrap = doc.createElement('div');
+  wrap.className = 'cg-so-ai-md';
+  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (line.trim().startsWith('```')) {
+      const codeLines = [];
+      i++;
+      while (i < lines.length && !lines[i].trim().startsWith('```')) {
+        codeLines.push(lines[i]);
+        i++;
+      }
+      if (i < lines.length) i++;
+      const pre = doc.createElement('pre');
+      pre.className = 'cg-so-ai-code-block';
+      pre.textContent = codeLines.join('\n');
+      wrap.append(pre);
+      continue;
+    }
+    if (!line.trim()) {
+      i++;
+      continue;
+    }
+    if (/^\s*[-*•]\s+/.test(line)) {
+      const ul = doc.createElement('ul');
+      while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
+        const li = doc.createElement('li');
+        appendInlineMarkdown(doc, li, lines[i].replace(/^\s*[-*•]\s+/, ''));
+        ul.append(li);
+        i++;
+      }
+      wrap.append(ul);
+      continue;
+    }
+    if (/^#{1,4}\s+/.test(line)) {
+      const h = doc.createElement('div');
+      h.className = 'cg-so-ai-md-h';
+      appendInlineMarkdown(doc, h, line.replace(/^#{1,4}\s+/, ''));
+      wrap.append(h);
+      i++;
+      continue;
+    }
+    const p = doc.createElement('p');
+    appendInlineMarkdown(doc, p, line);
+    wrap.append(p);
+    i++;
+  }
+  return wrap;
+}
+

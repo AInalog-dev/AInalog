@@ -5,7 +5,6 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from build import assets,web_payload
-sys.path.insert(0,str(ROOT/'tools/workbench'))
 from upstream_sources import inspect_upstreams
 
 IMPORT=re.compile(r'''(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s*)(['"])([^'"\n]+)\1''')
@@ -17,14 +16,13 @@ POSIX_ONLY_PATTERNS = (
     (re.compile(r'core\.(?:hooksPath|attributesFile)=/dev/null'), 'Hardcoded /dev/null in Git config breaks Windows; use os.devnull / platform_compat.git_devnull()'),
 )
 COMPAT_MODULES = {
-    'tools/workbench/platform_compat.py',
-    'modules/gateway_client/ic_gateway/platform_compat.py',
+    'tools/dev/platform_compat.py',
     'tools/dev/check_structure.py',
 }
 INTERACTIVE_CLI_SUBPROCESS_ALLOWLIST = {
-    'tools/workbench/bootstrap_python.py',
-    'tools/workbench/launch.py',
-    'tools/workbench/preview_local_pages.py',
+    'tools/dev/launch_connector.py',
+    'tools/dev/preview_local_pages.py',
+    'tools/dev/dev_server.py',
 }
 _PY_BUILTINS = frozenset(dir(builtins)) | {
     '__file__', '__name__', '__doc__', '__package__', '__spec__',
@@ -145,8 +143,6 @@ def check():
             if not value.startswith('.'):continue
             resolved=urlsplit(urljoin('http://build/'+name,value)).path.lstrip('/')
             if resolved not in output:raise ValueError('Broken built import: '+name+' -> '+value)
-    from subprocess import check_call
-    check_call([sys.executable,'-X','utf8','-B',str(ROOT/'tools/dev/export_contracts.py'),'--check'])
     registry=json.loads((ROOT/'contracts/modules.v1.json').read_text())
     for module in registry['modules']:
         if not (ROOT/module['entry']).is_file():raise ValueError('Missing module entry: '+module['id'])

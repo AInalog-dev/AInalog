@@ -12,7 +12,6 @@ from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'tools/library'))
-sys.path.insert(0,str(ROOT/'tools/workbench'))
 import import_basics
 import import_adc
 import library_sources

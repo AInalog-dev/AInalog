@@ -1,1 +1,1 @@
-location.replace(new URL('studio/index.html?native=1&layout=dockview',location.href));
+location.replace(new URL('studio/index.html?layout=dockview&demo=1&native=1&studio=1',location.href));

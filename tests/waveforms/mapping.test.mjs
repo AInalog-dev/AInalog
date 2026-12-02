@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';
-import {resolveSelection,normalizeSelection,freshness} from '../../apps/web/waveforms/mapping.js';
+import {resolveSelection,normalizeSelection,freshness} from '../../modules/waveforms/mapping.js';
 const read=n=>JSON.parse(readFileSync(new URL('./fixtures/'+n,import.meta.url)));
 const manifest=read('rc2k.demo-map.json'),catalog=read('rc2k.catalog.json'),context=read('demo-context.json');
 const ctx=s=>({...structuredClone(context),selection:{kind:'net',name:'out',scope:'(top)',viewerSourcePath:'projects/rc-smoke/circuit.scs',nativeEntryId:'rc-demo',occurrencePath:[],...s}});

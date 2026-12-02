@@ -23,10 +23,6 @@
     }
   ],
   "output": "web",
-  "codex": {
-    "source": "apps/codex",
-    "shared_library": "modules/gateway_client/ic_gateway"
-  },
   "data_roots": [
     "projects",
     "design",

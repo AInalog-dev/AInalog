@@ -1,6 +1,6 @@
 // Render explicitly selected saved AC/DC datasets. Numeric conversion and AC
 // measurements are supplied by SpiceOwl; raw saved values retain their units.
-import {appendBode,appendOperatingPoints} from '../simulation/environment/spectrum.js';
+import {appendBode,appendOperatingPoints} from './spectrum.js';
 const SVG='http://www.w3.org/2000/svg',finite=v=>typeof v==='number'&&Number.isFinite(v);
 const label=(doc,tag,text)=>{const node=doc.createElement(tag);if(text!==undefined)node.textContent=text;return node;};
 

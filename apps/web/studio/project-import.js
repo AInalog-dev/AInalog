@@ -1,5 +1,3 @@
-import {loadRemoteSimPrefs,saveRemoteSimPrefs} from '../../../modules/simulation/environment/preferences.js';
-
 export const CIRCUIT_EXTENSIONS=Object.freeze([
   '.scs','.sp','.spi','.spice','.cir','.ckt','.net',
   '.inc','.va','.vams','.v','.rnl','.txt','.cdl','.mdl',
@@ -272,245 +270,18 @@ async function readBrowserFileList(fileList){
   return out;
 }
 
-/** Interactive unified dialog for importing Local Netlist/Folder OR browsing & importing from an SSH Server. */
+
+/** Interactive dialog for importing local netlists/folders, with one-click handoff to the unified Remote Library Manager. */
 export function createProjectImporter({
   doc=document,
-  onboarding=null,
-  getConnected=()=>false,
-  subscribe=()=>()=>{},
-  onConnect=null,
-  onOpenHub=null,
   onImport=null,
+  onOpenRemoteLibrary=null,
   getSavedSnapshot=null,
   notify=()=>{},
 }={}){
   const el=(tag,cls,text)=>{const n=doc.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
-  let destroyed=false,dialog=null,activeTab='local';
-  // Local state
+  let destroyed=false,dialog=null;
   let localBundle=null,localSelectedEntry='',localPasteName='my_circuit.scs',localPasteText='',localError='',localBusy=false;
-  // SSH state
-  let sshAliases=[],sshAliasesLoaded=false,sshAliasesLoading=false;
-  let sshTarget=loadRemoteSimPrefs()?.targets?.[0]||'';
-  let sshPath='~',sshCwd='',sshParent=null,sshEntries=[],sshCdsLibs=[],sshVirtuosoCtx=null,sshTruncated=false,sshSelectedFile='';
-  let sshIncludeDeps=true,sshIncludeMaestro=true,sshPreserveRnl=true,sshMaestroView='',sshBusy=false,sshBusyMsg='',sshError='',sshLegacyConnector=false;
-
-  const offSub=subscribe(()=>{
-    if(destroyed||!dialog?.open)return;
-    if(activeTab==='ssh'&&getConnected()&&!sshAliasesLoaded&&!sshAliasesLoading){
-      void loadAliases();
-    }
-    render();
-  });
-
-  async function loadAliases({autoBrowse=false}={}){
-    if(!onboarding||!getConnected()||sshAliasesLoading)return;
-    sshAliasesLoading=true;sshError='';sshLegacyConnector=false;
-    render();
-    try{
-      const data=await onboarding.listSshAliases();
-      const rawHosts=Array.isArray(data?.hosts)?data.hosts:(Array.isArray(data?.aliases)?data.aliases:[]);
-      sshAliases=rawHosts.map(h=>typeof h==='string'?h:h?.alias).filter(Boolean);
-      sshAliasesLoaded=true;
-      if(!sshTarget&&sshAliases.length)sshTarget=sshAliases[0];
-      if(autoBrowse&&sshTarget)void browseSsh(sshPath||'~');
-    }catch(error){
-      sshError=formatSshImportError(error);
-    }finally{
-      sshAliasesLoading=false;
-      if(!destroyed&&dialog?.open)render();
-    }
-  }
-
-  function hasSshImportCapability(){
-    const caps=onboarding?.getState?.()?.capabilities;
-    if(!caps||typeof caps!=='object')return false;
-    return caps.simulation_onboarding_ssh_import===true||caps.ssh_import===true||caps.embed===true;
-  }
-  function hasSshSetupCapability(){
-    const caps=onboarding?.getState?.()?.capabilities;
-    if(!caps||typeof caps!=='object')return false;
-    return caps.local_ssh_setup===true||caps.ssh_setup===true;
-  }
-  async function launchSshSetupWizard(){
-    if(!onboarding||!getConnected())return;
-    if(!hasSshSetupCapability()){
-      sshLegacyConnector=true;
-      sshError='当前本机后台运行的连接器版本较旧，尚未包含「图形化 SSH 与跳板机配置向导」。请更新并重启本机连接器后重试。';
-      render();
-      return;
-    }
-    sshError='';
-    try{
-      const res=await onboarding.openSshSetup({
-        onUpdated:({alias})=>{
-          if(alias)sshTarget=alias;
-          void loadAliases({autoBrowse:false});
-        },
-      });
-      if(res?.alias)sshTarget=res.alias;
-      await loadAliases({autoBrowse:Boolean(res?.updated&&sshTarget)});
-    }catch(error){
-      sshError=formatSshImportError(error);
-      notify(sshError,{kind:'error'});
-      if(!destroyed&&dialog?.open)render();
-    }
-  }
-
-  async function browseSsh(targetPath){
-    if(!onboarding||!getConnected()||sshBusy)return;
-    if(!hasSshImportCapability()){
-      sshLegacyConnector=true;
-      sshError='当前本机后台运行的连接器版本较旧，尚未包含「从 SSH 服务器浏览网表」接口。请更新并重启本机连接器后重新连接，或先使用左侧「本地网表 / 文件夹」导入。';
-      render();
-      return;
-    }
-    const host=sshTarget.trim();
-    if(!host){sshError='请先选择或输入 SSH 主机别名（如 ~/.ssh/config 中的 Host）。';render();return;}
-    sshBusy=true;sshBusyMsg='正在通过 SSH 读取远端目录与 Virtuoso 视图…';sshError='';sshLegacyConnector=false;sshSelectedFile='';
-    render();
-    try{
-      const nextPath=(targetPath??sshPath??'').trim();
-      const res=await onboarding.browseRemoteNetlists({ssh_target:host,...(nextPath?{path:nextPath}:{})});
-      sshCwd=res.cwd||'';
-      sshPath=sshCwd||nextPath||'~';
-      sshParent=res.parent||null;
-      sshEntries=Array.isArray(res.entries)?res.entries:[];
-      sshCdsLibs=Array.isArray(res.cds_libraries)?res.cds_libraries:[];
-      sshVirtuosoCtx=(res.virtuoso_context&&typeof res.virtuoso_context==='object')?res.virtuoso_context:null;
-      const mviews=sshVirtuosoCtx?.maestro_views||[];
-      if(mviews.length){
-        if(!mviews.some(m=>m.name===sshMaestroView))sshMaestroView=mviews[0].name;
-      }else{
-        sshMaestroView='';
-      }
-      sshTruncated=Boolean(res.truncated);
-      const prefs=loadRemoteSimPrefs();
-      saveRemoteSimPrefs({
-        targets:[host,...(prefs?.targets||[]).filter(t=>t!==host)],
-        search_paths:prefs?.search_paths||'',
-        cds_lib_hint:prefs?.cds_lib_hint||'',
-      });
-    }catch(error){
-      const msg=formatSshImportError(error);
-      sshError=msg;
-      sshLegacyConnector=/版本较旧/.test(msg);
-    }finally{
-      sshBusy=false;sshBusyMsg='';
-      if(!destroyed&&dialog?.open)render();
-    }
-  }
-
-  async function exportSchematicFromSsh(schPath){
-    if(!onboarding||!getConnected()||sshBusy)return;
-    const host=sshTarget.trim();
-    const target=String(schPath||sshVirtuosoCtx?.schematic_dir||sshCwd||'').trim();
-    if(!host||!target){sshError='请先进入或选择一个 Virtuoso schematic 视图目录。';render();return;}
-    sshBusy=true;
-    sshBusyMsg=sshPreserveRnl
-      ?(sshIncludeMaestro
-        ?'正在远端调用 Cadence si + SKILL 导出网表、保留 RNL 原理图几何并解析 Maestro 配置（约 6–15 秒）…'
-        :'正在远端调用 Cadence si + SKILL 导出网表并保留原图元件坐标、符号与连线（RNL，约 6–15 秒）…')
-      :(sshIncludeMaestro
-        ?'正在远端调用 Cadence si 从 schematic 导出网表并解析 Maestro 仿真配置（约 5–15 秒）…'
-        :'正在远端调用 Cadence si 从 schematic 导出纯原理图 Spectre 网表（约 5–15 秒）…');
-    sshError='';sshLegacyConnector=false;
-    render();
-    try{
-      const res=await onboarding.exportRemoteSchematic({
-        ssh_target:host,
-        path:target,
-        include_maestro:Boolean(sshIncludeMaestro),
-        preserve_rnl:Boolean(sshPreserveRnl),
-        ...(sshMaestroView?{maestro_view:sshMaestroView}:{}),
-        ...(sshVirtuosoCtx?.cds_lib?{cds_lib:sshVirtuosoCtx.cds_lib}:{}),
-      });
-      const prefs=loadRemoteSimPrefs();
-      saveRemoteSimPrefs({
-        targets:[host,...(prefs?.targets||[]).filter(t=>t!==host)],
-        search_paths:prefs?.search_paths||'',
-        cds_lib_hint:res.cds_lib||prefs?.cds_lib_hint||'',
-      });
-      const projectName=res.lib_name||res.cell_name||res.file_name.replace(/\.[^.]+$/,'')||res.file_name;
-      if(dialog?.open)dialog.close();
-      await onImport?.({
-        origin:'ssh',
-        fromSchematic:true,
-        sshTarget:host,
-        libName:res.lib_name||'',
-        cellName:res.cell_name||'',
-        viewName:res.view_name||'schematic',
-        remotePath:res.remote_path||target,
-        remoteDir:res.remote_dir||'',
-        cdsLib:res.cds_lib||'',
-        projectName,
-        entryPath:res.file_name,
-        fileName:res.file_name,
-        text:res.text,
-        supportFiles:res.support_files||{},
-        maestroApplied:Boolean(res.maestro_applied),
-        maestroConfig:res.maestro_config||null,
-        detectedMaestro:res.detected_maestro||[],
-        rnlApplied:Boolean(res.rnl_applied),
-        rnlStats:res.rnl_stats||null,
-        oaTool:res.oa_tool||null,
-        warnings:Array.isArray(res.warnings)?res.warnings:[],
-        skipped:[],
-      });
-    }catch(error){
-      const msg=formatSshImportError(error);
-      sshError=msg;
-      sshLegacyConnector=/版本较旧/.test(msg);
-      notify(msg,{kind:'error'});
-    }finally{
-      sshBusy=false;sshBusyMsg='';
-      if(!destroyed&&dialog?.open)render();
-    }
-  }
-
-  async function importFromSsh(filePath){
-    if(!onboarding||!getConnected()||sshBusy)return;
-    const host=sshTarget.trim();
-    const target=String(filePath||sshSelectedFile||'').trim();
-    if(!host||!target){sshError='请先选择一个远端网表文件。';render();return;}
-    sshBusy=true;sshError='';sshLegacyConnector=false;
-    render();
-    try{
-      const res=await onboarding.importRemoteNetlist({
-        ssh_target:host,
-        path:target,
-        include_dependencies:sshIncludeDeps,
-      });
-      const prefs=loadRemoteSimPrefs();
-      saveRemoteSimPrefs({
-        targets:[host,...(prefs?.targets||[]).filter(t=>t!==host)],
-        search_paths:prefs?.search_paths||'',
-        cds_lib_hint:prefs?.cds_lib_hint||'',
-      });
-      const dirName=(res.remote_dir||'').split('/').filter(Boolean).pop()||'';
-      const projectName=dirName||res.file_name.replace(/\.[^.]+$/,'')||res.file_name;
-      if(dialog?.open)dialog.close();
-      await onImport?.({
-        origin:'ssh',
-        sshTarget:host,
-        remotePath:res.remote_path||target,
-        remoteDir:res.remote_dir||'',
-        projectName,
-        entryPath:res.file_name,
-        fileName:res.file_name,
-        text:res.text,
-        supportFiles:res.support_files||{},
-        skipped:res.skipped||[],
-      });
-    }catch(error){
-      const msg=formatSshImportError(error);
-      sshError=msg;
-      sshLegacyConnector=/版本较旧/.test(msg);
-      notify(msg,{kind:'error'});
-    }finally{
-      sshBusy=false;
-      if(!destroyed&&dialog?.open)render();
-    }
-  }
 
   async function handlePickedLocalFiles(fileList){
     if(localBusy)return;
@@ -591,9 +362,30 @@ export function createProjectImporter({
     }
   }
 
-  function renderLocalPane(body){
-    const desc=el('p','cg-import-desc','导入你电脑上的 Spectre / SPICE / Verilog-A / RNL 网表。若网表不含坐标，将自动调用内置 RNL WASM 求解器完成器件摆放与正交布线（也支持一键请 Agent 优化绘图）；导入文件夹会自动保留子目录与 include 依赖。');
+  function render(){
+    if(destroyed||!dialog)return;
+    const body=dialog.querySelector('.cg-import-body');
+    if(!body)return;
+    body.replaceChildren();
+
+    const desc=el('p','cg-import-desc','导入本机 Spectre / SPICE / Verilog-A / RNL 网表。若不含坐标将自动调用内置 RNL 求解器布局布线；导入文件夹会自动保留相对 include 依赖。');
     body.append(desc);
+
+    if(typeof onOpenRemoteLibrary==='function'){
+      const remoteBar=el('div','cg-import-cds-bar');
+      const headRow=el('div','cg-import-virtuoso-head');
+      const info=el('div');
+      info.append(
+        el('strong','','远端 EDA 服务器 / Virtuoso 库导入已统一收口至 Library Manager'),
+        el('small','cg-import-hint','通过本机 SpiceOwl Connector 浏览 SSH 目录、cds.lib 与 Virtuoso schematic 并一键导出。'),
+      );
+      const goRemote=el('button','cg-welcome-btn','打开远端服务器库 →');
+      goRemote.type='button';
+      goRemote.onclick=()=>{dialog?.close();onOpenRemoteLibrary();};
+      headRow.append(info,goRemote);
+      remoteBar.append(headRow);
+      body.append(remoteBar);
+    }
 
     const savedSnap=typeof getSavedSnapshot==='function'?getSavedSnapshot():null;
     if(savedSnap&&savedSnap.text){
@@ -606,8 +398,8 @@ export function createProjectImporter({
       const headRow=el('div','cg-import-virtuoso-head');
       const info=el('div');
       info.append(
-        el('strong','',`🗂 上次导入：${savedSnap.fileName}（${originTag}）`),
-        el('small','cg-import-hint',savedSnap.remotePath?`来源：${savedSnap.sshTarget||''} ${savedSnap.remotePath}`:'已保存在浏览器本地缓存，刷新后可一键恢复（也可存入电路库持久化）。'),
+        el('strong','',`上次导入：${savedSnap.fileName}（${originTag}）`),
+        el('small','cg-import-hint',savedSnap.remotePath?`来源：${savedSnap.sshTarget||''} ${savedSnap.remotePath}`:'已保存在浏览器本地缓存，刷新后可一键恢复。'),
       );
       const restoreBtn=el('button','cg-welcome-btn','恢复上次导入');
       restoreBtn.type='button';restoreBtn.disabled=localBusy;
@@ -645,7 +437,7 @@ export function createProjectImporter({
     pickDirBtn.type='button';pickDirBtn.disabled=localBusy;
     pickDirBtn.onclick=()=>folderInput.click();
     pickRow.append(pickFileBtn,pickDirBtn);
-    dropzone.append(pickRow,el('small','cg-import-hint','也可以直接把 .scs / .sp / .cir 文件拖拽到这里；文件仅在浏览器内存中渲染，连接本机后才同步到本地工作会话。'),fileInput,folderInput);
+    dropzone.append(pickRow,el('small','cg-import-hint','也可以直接把 .scs / .sp / .cir 文件拖拽到这里；文件仅在浏览器内存中渲染。'),fileInput,folderInput);
     body.append(dropzone);
 
     if(localBundle){
@@ -688,292 +480,26 @@ export function createProjectImporter({
     if(localError)body.append(el('p','cg-import-error',localError));
   }
 
-  function renderSshPane(body){
-    const connected=Boolean(getConnected());
-    if(!connected){
-      const box=el('div','cg-import-connect-box');
-      box.append(
-        el('strong','','请先连接本机连接器以访问你的 SSH 服务器'),
-        el('p','','浏览器无法直接发起 SSH 连接。一键授权本机连接器后，ChipDock 会读取你本机 ~/.ssh/config 中的主机列表，安全只读地浏览服务器目录并导入网表（绝不读取私钥或敏感配置）。'),
-      );
-      const actions=el('div','cg-welcome-actions');
-      if(typeof onConnect==='function'){
-        const btn=el('button','cg-welcome-primary','一键授权连接本机（SSH / AI）');
-        btn.type='button';
-        btn.onclick=()=>{void onConnect();};
-        actions.append(btn);
-      }
-      if(typeof onOpenHub==='function'){
-        const setup=el('button','cg-welcome-btn','首次使用？安装或唤起连接器');
-        setup.type='button';
-        setup.onclick=()=>{dialog?.close();onOpenHub();};
-        actions.append(setup);
-      }
-      box.append(actions);
-      body.append(box);
-      return;
-    }
-
-    const desc=el('p','cg-import-desc','选择你本机 ~/.ssh/config 中已免密配置的 EDA 服务器，浏览目录并选择要协作的网表文件（自动附带同目录下的相对 include 依赖，外部 PDK 模型库保持在远端仿真时再匹配）。');
-    body.append(desc);
-
-    const legacyNow=!hasSshImportCapability();
-    if(legacyNow&&!sshError){
-      const warnBox=el('div','cg-import-error-box');
-      warnBox.append(el('p','cg-import-error','检测到你电脑后台运行的是旧版连接器，尚未包含「SSH 远端浏览网表」接口。请更新并重启本机连接器后再点击浏览，或先使用「本地网表 / 文件夹」导入。'));
-      const row=el('div','cg-welcome-actions');
-      if(typeof onOpenHub==='function'){
-        const upd=el('button','cg-welcome-btn','查看更新 / 重启连接器说明');
-        upd.type='button';upd.onclick=()=>{dialog?.close();onOpenHub();};
-        row.append(upd);
-      }
-      const alt=el('button','cg-welcome-btn','先使用「本地网表 / 文件夹」导入 →');
-      alt.type='button';alt.onclick=()=>{activeTab='local';render();};
-      row.append(alt);
-      warnBox.append(row);
-      body.append(warnBox);
-    }
-
-    const hostRow=el('div','cg-import-ssh-row');
-    if(sshAliases.length){
-      const aliasSel=el('select','cg-import-alias-select');
-      aliasSel.setAttribute('aria-label','从本机 SSH 配置选择主机');
-      aliasSel.append(new Option('选择 ~/.ssh/config 主机…',''));
-      for(const alias of sshAliases)aliasSel.append(new Option(alias,alias));
-      aliasSel.value=sshAliases.includes(sshTarget)?sshTarget:'';
-      aliasSel.onchange=()=>{if(aliasSel.value){sshTarget=aliasSel.value;sshPath='~';sshCwd='';sshEntries=[];void browseSsh('~');}};
-      hostRow.append(aliasSel);
-    }
-    const hostInput=el('input','cg-import-host-input');
-    hostInput.type='text';hostInput.value=sshTarget;hostInput.placeholder='SSH 主机别名或 user@host';
-    hostInput.setAttribute('aria-label','SSH 主机名');
-    hostInput.oninput=()=>{sshTarget=hostInput.value;};
-    hostInput.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();void browseSsh(sshPath||'~');}});
-    const browseBtn=el('button','cg-welcome-primary',sshBusy?'浏览中…':'浏览目录');
-    browseBtn.type='button';browseBtn.disabled=sshBusy;
-    browseBtn.onclick=()=>void browseSsh(sshPath||'~');
-    const refreshBtn=el('button','cg-welcome-btn',sshAliasesLoading?'读取中…':'刷新主机');
-    refreshBtn.type='button';refreshBtn.disabled=sshAliasesLoading||sshBusy;
-    refreshBtn.onclick=()=>void loadAliases();
-    const setupBtn=el('button','cg-welcome-btn','+ 添加 / 配置 SSH 与跳板机');
-    setupBtn.type='button';setupBtn.disabled=sshBusy;
-    setupBtn.title='打开本机安全向导，图形化配置目标服务器、跳板机与免密密钥（密码仅留在本机）';
-    setupBtn.onclick=()=>void launchSshSetupWizard();
-    hostRow.append(hostInput,browseBtn,refreshBtn,setupBtn);
-    body.append(hostRow);
-
-    const pathRow=el('div','cg-import-path-row');
-    const upBtn=el('button','cg-welcome-btn','↑ 上级');
-    upBtn.type='button';upBtn.disabled=sshBusy||!sshParent;
-    upBtn.onclick=()=>{if(sshParent)void browseSsh(sshParent);};
-    const pathInput=el('input','cg-import-path-input');
-    pathInput.type='text';pathInput.value=sshPath;pathInput.placeholder='~ 或 /home/user/project';
-    pathInput.setAttribute('aria-label','远端目录路径');
-    pathInput.oninput=()=>{sshPath=pathInput.value;};
-    pathInput.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();void browseSsh(sshPath);}});
-    const goBtn=el('button','cg-welcome-btn','前往');
-    goBtn.type='button';goBtn.disabled=sshBusy;
-    goBtn.onclick=()=>void browseSsh(sshPath);
-    pathRow.append(upBtn,pathInput,goBtn);
-    body.append(pathRow);
-
-    if(sshBusy&&sshBusyMsg){
-      body.append(el('p','cg-import-hint',`⏳ ${sshBusyMsg}`));
-    }
-
-    if(sshError){
-      const errBox=el('div','cg-import-error-box');
-      errBox.append(el('p','cg-import-error',sshError));
-      if(sshLegacyConnector){
-        const alt=el('button','cg-welcome-btn','先使用「本地网表 / 文件夹」导入 →');
-        alt.type='button';
-        alt.onclick=()=>{activeTab='local';render();};
-        errBox.append(alt);
-      }
-      body.append(errBox);
-    }
-
-    if(sshVirtuosoCtx){
-      const vcard=el('div','cg-import-virtuoso-card');
-      const vhead=el('div','cg-import-virtuoso-head');
-      const vinfo=el('div');
-      vinfo.append(
-        el('strong','',`📐 检测到 Virtuoso 原理图：${sshVirtuosoCtx.lib_name} / ${sshVirtuosoCtx.cell_name} (${sshVirtuosoCtx.view_name})`),
-        el('small','cg-import-hint','直接调用远端 Cadence si + 只读 SKILL 在隔离临时目录导出完整层次 Spectre/RNL 网表（不改动原设计）。'),
-      );
-      const expBtn=el('button','cg-welcome-primary',sshBusy?'导出中…':'⚡ 从 Schematic 导出并导入');
-      expBtn.type='button';expBtn.disabled=sshBusy;
-      expBtn.onclick=()=>void exportSchematicFromSsh(sshVirtuosoCtx.schematic_dir);
-      vhead.append(vinfo,expBtn);
-      vcard.append(vhead);
-
-      const rnlBox=el('div','cg-import-maestro-box');
-      const rnlLabel=el('label','cg-welcome-check');
-      const rnlChk=el('input');rnlChk.type='checkbox';rnlChk.checked=sshPreserveRnl;rnlChk.disabled=sshBusy;
-      rnlChk.onchange=()=>{sshPreserveRnl=rnlChk.checked;};
-      rnlLabel.append(rnlChk,doc.createTextNode('自动保留 Virtuoso 原图坐标、方向、符号、连线与层次关系（纯只读 SKILL 确定性提取，无需 Agent；导入后支持一键存入电路库或导出 .scs）'));
-      rnlBox.append(rnlLabel);
-      vcard.append(rnlBox);
-
-      const mviews=sshVirtuosoCtx.maestro_views||[];
-      const activeMv=mviews.find(m=>m.name===sshMaestroView)||mviews[0]||null;
-      if(activeMv){
-        const mbox=el('div','cg-import-maestro-box');
-        const mrow=el('div','cg-import-maestro-row');
-        const mlabel=el('label','cg-welcome-check');
-        const mchk=el('input');mchk.type='checkbox';mchk.checked=sshIncludeMaestro;mchk.disabled=sshBusy;
-        mchk.onchange=()=>{sshIncludeMaestro=mchk.checked;};
-        mlabel.append(mchk,doc.createTextNode(`同时导入 ${activeMv.name} 自带的仿真配置（分析 / 模型库 / 变量 / 选项 / 工艺角）`));
-        mrow.append(mlabel);
-        if(mviews.length>1){
-          const msel=el('select','cg-import-alias-select');
-          for(const mv of mviews)msel.append(new Option(`${mv.name} (${mv.kind})`,mv.name));
-          msel.value=activeMv.name;msel.disabled=sshBusy;
-          msel.onchange=()=>{sshMaestroView=msel.value;render();};
-          mrow.append(msel);
-        }
-        mbox.append(mrow);
-        const ms=activeMv.summary||{};
-        const pills=el('div','cg-import-maestro-pills');
-        const anLabels=(ms.analyses||[]).map(a=>a.stop?`${a.type}(${a.stop})`:a.type);
-        if(anLabels.length)pills.append(el('span','cg-import-tag is-sch',`分析: ${anLabels.join(', ')}`));
-        if(ms.model_files_count)pills.append(el('span','cg-import-tag',`模型库 ×${ms.model_files_count}`));
-        if(ms.variables_count)pills.append(el('span','cg-import-tag',`变量 ×${ms.variables_count}`));
-        const enCorners=(ms.corners||[]).filter(c=>c.enabled).map(c=>c.name);
-        if(enCorners.length)pills.append(el('span','cg-import-tag is-maestro',`工艺角: ${enCorners.join('/')}`));
-        if(ms.outputs_count)pills.append(el('span','cg-import-tag',`输出 ×${ms.outputs_count}`));
-        if(pills.childNodes.length)mbox.append(pills);
-        vcard.append(mbox);
-      }else{
-        vcard.append(el('small','cg-import-hint','未在同单元下检测到 maestro / adexl / spectre_state 视图，将导出纯原理图网表。'));
-      }
-      body.append(vcard);
-    }
-
-    if(sshCdsLibs.length){
-      const cbar=el('div','cg-import-cds-bar');
-      cbar.append(el('span','','📚 检测到 cds.lib 电路库（点击直达）：'));
-      const pills=el('div','cg-import-cds-pills');
-      for(const lib of sshCdsLibs){
-        const b=el('button','cg-import-cds-pill',lib.name);
-        b.type='button';b.title=lib.path;b.disabled=sshBusy;
-        b.onclick=()=>void browseSsh(lib.path);
-        pills.append(b);
-      }
-      cbar.append(pills);
-      body.append(cbar);
-    }
-
-    const list=el('div','cg-import-file-list');
-    list.setAttribute('role','listbox');
-    list.setAttribute('aria-label','远端目录与网表文件');
-    if(sshBusy&&!sshEntries.length){
-      list.append(el('p','cg-import-empty',sshBusyMsg||'正在通过 SSH 读取远端目录…'));
-    }else if(!sshCwd&&!sshEntries.length){
-      list.append(el('p','cg-import-empty','选择上方 SSH 主机并点击「浏览目录」，即可浏览服务器上的文件夹、cds.lib、Virtuoso schematic 与网表文件（.scs / .sp / .spice / .cir / .va / .rnl）。'));
-    }else if(!sshEntries.length){
-      list.append(el('p','cg-import-empty',sshVirtuosoCtx?'当前为 Virtuoso 原理图视图目录（包含 OpenAccess sch.oa），点击上方「⚡ 从 Schematic 导出并导入」即可生成并载入 Spectre 网表。':`目录 ${sshCwd} 下没有子目录或支持的网表文件（.scs / .sp / .cir / .va / .rnl）。可点击「↑ 上级」或直接输入其他路径。`));
-    }else{
-      for(const entry of sshEntries){
-        const isSchCell=entry.virtuoso_kind==='cell'||entry.virtuoso_kind==='schematic_view';
-        const isMaestroDir=entry.virtuoso_kind==='maestro_view';
-        const row=el('div','cg-import-file-row'+(entry.kind==='dir'?' is-dir':' is-file')+(sshSelectedFile===entry.path?' is-selected':''));
-        const mainBtn=el('button','cg-import-file-main');
-        mainBtn.type='button';
-        mainBtn.append(
-          el('span','cg-import-file-icon',isSchCell?'📐':isMaestroDir?'⚙️':(entry.kind==='dir'?'📁':'📄')),
-          el('span','cg-import-file-name',entry.kind==='dir'?entry.name+'/':entry.name),
-        );
-        if(entry.virtuoso_kind==='cell')mainBtn.append(el('span','cg-import-tag is-sch','schematic'));
-        if(entry.virtuoso_kind==='schematic_view')mainBtn.append(el('span','cg-import-tag is-sch','OA schematic'));
-        if(Array.isArray(entry.maestro_views)){
-          for(const mv of entry.maestro_views)mainBtn.append(el('span','cg-import-tag is-maestro',`+ ${mv}`));
-        }
-        if(isMaestroDir)mainBtn.append(el('span','cg-import-tag is-maestro','仿真配置'));
-        mainBtn.append(el('span','cg-import-file-meta',entry.kind==='dir'?(isSchCell?'原理图':isMaestroDir?'ADE/Maestro':'目录'):formatByteSize(entry.size)));
-        if(entry.kind==='dir'){
-          mainBtn.onclick=()=>void browseSsh(entry.path);
-        }else{
-          mainBtn.onclick=()=>{sshSelectedFile=entry.path;render();};
-          mainBtn.ondblclick=()=>void importFromSsh(entry.path);
-        }
-        row.append(mainBtn);
-        if(isSchCell){
-          const expRowBtn=el('button','cg-import-row-action','导出网表');
-          expRowBtn.type='button';expRowBtn.disabled=sshBusy;
-          expRowBtn.onclick=()=>void exportSchematicFromSsh(entry.schematic_path||entry.path);
-          row.append(expRowBtn);
-        }
-        if(entry.kind==='file'){
-          const impBtn=el('button','cg-import-row-action','导入');
-          impBtn.type='button';impBtn.disabled=sshBusy;
-          impBtn.onclick=()=>void importFromSsh(entry.path);
-          row.append(impBtn);
-        }
-        list.append(row);
-      }
-    }
-    body.append(list);
-
-    if(sshTruncated)body.append(el('small','cg-import-hint','当前目录条目超过 200 项，仅显示前 200 项；可直接输入更具体的子目录路径。'));
-
-    const footer=el('div','cg-import-ssh-footer');
-    const depsLabel=el('label','cg-welcome-check');
-    const depsCheck=el('input');depsCheck.type='checkbox';depsCheck.checked=sshIncludeDeps;
-    depsCheck.onchange=()=>{sshIncludeDeps=depsCheck.checked;};
-    depsLabel.append(depsCheck,doc.createTextNode('同时拉取同目录相对 include 依赖（自动跳过外部 PDK 库）'));
-    const commitBtn=el('button','cg-welcome-primary',sshBusy?'正在拉取…':'导入选中网表并同步 AI');
-    commitBtn.type='button';commitBtn.disabled=sshBusy||!sshSelectedFile;
-    commitBtn.onclick=()=>void importFromSsh(sshSelectedFile);
-    footer.append(depsLabel,commitBtn);
-    body.append(footer);
-  }
-
-  function render(){
-    if(destroyed||!dialog)return;
-    const body=dialog.querySelector('.cg-import-body');
-    const tabs=dialog.querySelector('.cg-import-tabs');
-    if(!body||!tabs)return;
-    tabs.replaceChildren();
-    for(const [id,label] of [['local','本地网表 / 文件夹'],['ssh','从 SSH 服务器导入']]){
-      const btn=el('button','cg-import-tab'+(activeTab===id?' is-active':''),label);
-      btn.type='button';
-      btn.setAttribute('role','tab');
-      btn.setAttribute('aria-selected',String(activeTab===id));
-      btn.onclick=()=>{
-        activeTab=id;
-        if(id==='ssh'&&getConnected()&&!sshAliasesLoaded)void loadAliases({autoBrowse:false});
-        render();
-      };
-      tabs.append(btn);
-    }
-    body.replaceChildren();
-    if(activeTab==='local')renderLocalPane(body);
-    else renderSshPane(body);
-  }
-
   function open(initialTab='local'){
     if(destroyed)return;
-    activeTab=initialTab==='ssh'?'ssh':'local';
+    if(initialTab==='ssh'&&typeof onOpenRemoteLibrary==='function'){
+      onOpenRemoteLibrary();
+      return;
+    }
     if(!dialog){
       dialog=el('dialog','cg-import-dialog');
-      dialog.setAttribute('aria-label','导入你自己的电路项目');
+      dialog.setAttribute('aria-label','导入本地网表 / 文件夹');
       dialog.addEventListener('keydown',e=>e.stopPropagation());
       const head=el('header','cg-import-head');
-      head.append(el('strong','','导入你自己的电路项目'));
+      head.append(el('strong','','导入本地网表 / 文件夹'));
       const close=el('button','cg-welcome-btn','关闭');
       close.type='button';close.onclick=()=>dialog.close();
       head.append(close);
-      const tabs=el('div','cg-import-tabs');
-      tabs.setAttribute('role','tablist');
       const body=el('div','cg-import-body');
-      dialog.append(head,tabs,body);
+      dialog.append(head,body);
       doc.body.append(dialog);
     }
     if(!dialog.open)dialog.showModal();
-    if(activeTab==='ssh'&&getConnected()&&!sshAliasesLoaded){
-      void loadAliases({autoBrowse:false});
-    }
     render();
   }
 
@@ -985,7 +511,6 @@ export function createProjectImporter({
     destroy(){
       if(destroyed)return;
       destroyed=true;
-      offSub?.();
       dialog?.close();
       dialog?.remove();
     },

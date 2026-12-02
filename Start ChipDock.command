@@ -39,7 +39,7 @@ echo "[ChipDock] Python ${py_ver:-3.11+} (${bootstrap_python}) · ${git_ver:-git
 echo '[ChipDock] 正在启动本机工作台助手，启动后请保持此窗口运行…'
 echo
 
-"$bootstrap_python" -E -s -B tools/workbench/bootstrap_python.py "$@"
+"$bootstrap_python" -E -s -B tools/dev/launch_connector.py "$@"
 launch_status=$?
 if [ "$launch_status" -ne 0 ]; then
   echo

@@ -73,9 +73,9 @@ echo.
 
 :launch
 if defined PY_ARG (
-  "%PY_CMD%" %PY_ARG% -E -s -B tools\workbench\bootstrap_python.py %*
+  "%PY_CMD%" %PY_ARG% -E -s -B tools\dev\launch_connector.py %*
 ) else (
-  "%PY_CMD%" -E -s -B tools\workbench\bootstrap_python.py %*
+  "%PY_CMD%" -E -s -B tools\dev\launch_connector.py %*
 )
 set "LAUNCH_STATUS=%ERRORLEVEL%"
 if not "%LAUNCH_STATUS%"=="0" (

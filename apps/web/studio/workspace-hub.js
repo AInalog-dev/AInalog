@@ -1,4 +1,3 @@
-import {probeLocalConnector} from '../remote/pair.js';
 import {
   probeSpiceOwlConnector,
   wakeSpiceOwlConnector,
@@ -92,15 +91,6 @@ export function mountWorkspaceHub({
       if (dialog?.open) renderDialog();
       return true;
     }
-    const legacyAlive = await probeLocalConnector({ timeout: 700 });
-    if (destroyed) return false;
-    if (legacyAlive) {
-      connectorState = 'ready';
-      detectedKind = 'legacy';
-      detectedEndpoint = 'http://127.0.0.1:8767';
-      if (dialog?.open) renderDialog();
-      return true;
-    }
     connectorState = connectorState === 'missing' ? 'missing' : 'unknown';
     detectedEndpoint = '';
     if (dialog?.open) renderDialog();
@@ -120,16 +110,8 @@ export function mountWorkspaceHub({
       detectedKind = 'spiceowl';
       detectedEndpoint = res.info?.baseUrl || 'http://127.0.0.1:8765';
     } else {
-      const legacyAlive = await probeLocalConnector({ timeout: 700 });
-      if (destroyed) return;
-      if (legacyAlive) {
-        connectorState = 'ready';
-        detectedKind = 'legacy';
-        detectedEndpoint = 'http://127.0.0.1:8767';
-      } else {
-        connectorState = 'missing';
-        detectedEndpoint = '';
-      }
+      connectorState = 'missing';
+      detectedEndpoint = '';
     }
     renderDialog();
   }

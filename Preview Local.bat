@@ -84,9 +84,9 @@ echo.
 
 :launch
 if defined PY_ARG (
-  "%PY_CMD%" %PY_ARG% -E -s -B tools\workbench\preview_local_pages.py %*
+  "%PY_CMD%" %PY_ARG% -E -s -B tools\dev\preview_local_pages.py %*
 ) else (
-  "%PY_CMD%" -E -s -B tools\workbench\preview_local_pages.py %*
+  "%PY_CMD%" -E -s -B tools\dev\preview_local_pages.py %*
 )
 set "LAUNCH_STATUS=%ERRORLEVEL%"
 if not "%LAUNCH_STATUS%"=="0" (

@@ -266,7 +266,11 @@ export function mountWelcomeGuide({
       const switchProj=el('button','cg-welcome-btn','← 换一个项目');
       switchProj.type='button';
       switchProj.onclick=()=>{step=2;renderAll();};
-      actions.append(start,sim,switchProj);
+      const guideLink=el('a','cg-welcome-btn','完整实战指南 ↗');
+      guideLink.href=new URL('../workflow/index.html',import.meta.url).href;
+      guideLink.target='_blank';
+      guideLink.rel='noopener';
+      actions.append(start,sim,switchProj,guideLink);
       if(!connected&&typeof onOpenHub==='function'){
         const conn=el('button','cg-welcome-btn','去连接本机');
         conn.type='button';conn.onclick=()=>{step=1;renderAll();};

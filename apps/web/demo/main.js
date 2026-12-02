@@ -1,9 +1,9 @@
-import {createAgentAssistance} from '../ai/assistance.js';
 import {createLayout} from '../studio/layout.js';
-import {mount as mountAgentConnections} from '../studio/agent-connections/index.js';
 import {mountWorkspaceHub} from '../studio/workspace-hub.js';
 import {mountWelcomeGuide} from '../studio/welcome-guide.js';
 import {buildImportedRnlSource,createProjectImporter} from '../studio/project-import.js';
+import {snapshotActiveSource} from '../studio/source-snapshot.js';
+import {attachSchematicProbeControls} from '../studio/plot-probes.js';
 import {
   loadImportedSnapshot,
   mountImportedLayoutActions,
@@ -34,15 +34,12 @@ import {isVerilogAFile,indexLibraryVerilogAFiles,indexSnapshotVerilogAFiles,reso
 import {mountVerilogAPanel,attachSchematicVerilogAJump} from '../studio/veriloga-viewer.js';
 import {mountSchematicSidebar} from '../studio/sidebar.js';
 import {mountSchematicEditor} from '../studio/schematic-editor/controller.js';
-import {createLibraryBridge} from '../remote/library-bridge.js';
-import {loadSessionGrant} from '../remote/pair.js';
 import {createSpiceOwlConnectorManager,loadSpiceOwlSession} from '../remote/spiceowl-connector.js';
-import {createOnboardingBridge,snapshotOnboardingSource} from '../remote/onboarding-bridge.js';
-import {createOnboardingSync} from '../remote/onboarding-sync.js';
 import {createSpiceOwlAdapter} from '../remote/spiceowl-adapter.js';
 import {openSpiceOwlRunWaveforms} from '../remote/spiceowl-waveforms.js';
 import {mountSpiceOwlPanel} from '../../../modules/simulation/spiceowl-panel.js';
 import {mountMultiStripView} from '../../../modules/waveforms/strips.js';
+import {dispatchSchematicProbe} from '../../../modules/waveforms/probe-dispatch.js';
 import {applyDesignVariableEdit,createLiveCoDesignSync,parseDesignVariables} from '../../../modules/workspace/live-sync.js';
 import {mountSchematicLiveOverlay} from '../studio/schematic-editor/live-diff.js';
 import {mountLiveActivityStrip} from '../studio/live-activity.js';
@@ -67,7 +64,7 @@ function dialog(title,content) {
 /** Static RC demo. A separate AI node connection starts only after explicit user authorization. */
 export async function mountStudio({ui:providedUI}={}) {
   const css=document.createElement('link');css.rel='stylesheet';css.href=new URL('./style.css',import.meta.url);document.head.append(css);
-  const ui=providedUI||await createLayout(),agentAssistance=createAgentAssistance({slot:ui.slots.ai,notify:ui.notify});document.body.classList.add('circuitgit-demo');document.title='ChipDock';
+  const ui=providedUI||await createLayout();document.body.classList.add('circuitgit-demo');document.title='ChipDock';
   // Dockview can temporarily detach inactive tab containers. Resolve owned controls
   // within their panel roots, including while restoring a saved layout.
   const $=id=>document.getElementById(id)||Object.values(ui.slots).map(slot=>slot.element?.querySelector('#'+id)).find(Boolean);
@@ -95,7 +92,6 @@ export async function mountStudio({ui:providedUI}={}) {
     files:new Map([[PATH,()=>new Blob([text],{type:'text/plain'})]]),
   });
   let activeLibrary=null,importedProject=null,versionSelection=null,libraryVersions=null,switching=false,waveformMount=null,referenceObserver=null,onboardingWaves=false,onboardingWaveEpoch=0;
-  let loadedWatch=null,hotTask=null,hotController=null,hotQueued=false,hotDeferred=false,hotNotice='';
   let parameters={resistance:1000,capacitance:1e-12,stop:12e-9};
   const listeners=new Set();
   let context={project:{id:'five-t-ota',sourceCommit:null},run:{runId:RUN},selection:null,
@@ -111,41 +107,16 @@ export async function mountStudio({ui:providedUI}={}) {
   const api={jobs:async()=>({jobs:referenceActive()?jobs:[]}),catalog:async run=>{requireReference(run);return {signals,source_commit:null,csv_sha256:null};},mapping:async run=>{requireReference(run);return mapping();},
     waveform:async(run,id,params)=>{requireReference(run);points ||= reference(parameters);if(!points[id])throw Error('Unknown reference signal');return referenceWindow(points[id],params);}};
   const register=item=>registerStudioCommand({...item,run:()=>Promise.resolve().then(item.run).catch(e=>ui.notify(e.message,{kind:'error'}))});
-  const host={version:1,agentAssistance,requestAgentAssistance:request=>agentAssistance.request(request),slots:ui.slots,context:contextAdapter,notify:ui.notify,registerCommand:register,
+  const host={version:1,slots:ui.slots,context:contextAdapter,notify:ui.notify,registerCommand:register,
     getRuns:()=>referenceActive()?jobs:[],refresh:async()=>{},selectRun:async id=>{requireReference(id);context.run={runId:id};emit();},
     plot:{attach(controller){plotController=controller;controller.setPlotMode(mode);return()=>controller.destroy();}}};
   const workflowLink=mountWorkflowLink(host);
   window.addEventListener('pagehide',()=>workflowLink.destroy(),{once:true});
-  host.libraryBridge=createLibraryBridge();
   host.spiceowlConnector=createSpiceOwlConnectorManager({win:window});
-  let pairedFromOnboarding=null,remoteAI=null,workspaceHub=null,welcomeGuide=null,projectImporter=null;
-  host.onboarding=createOnboardingBridge({
-    win:window,
-    onPaired:({client,info,local})=>{
-      pairedFromOnboarding={client,info,local};
-      if(info?.capabilities?.library_workflow===true)host.libraryBridge.bind(client,{supported:local});
-      if(remoteAI)void remoteAI.adoptClient(client,info,{local});
-      workspaceHub?.update();welcomeGuide?.update();
-    },
-    onDisconnected:()=>{
-      pairedFromOnboarding=null;
-      host.libraryBridge.unbind();
-      workspaceHub?.update();welcomeGuide?.update();
-    },
-  });
-  host.getOnboardingSource=()=>snapshotOnboardingSource(doc,{hasBuffer,fileText});
+  let aiSlot=null,workspaceHub=null,welcomeGuide=null,projectImporter=null;
+  host.getOnboardingSource=()=>snapshotActiveSource(doc,{hasBuffer,fileText});
   host.prepareOnboardingWaveformSlot=()=>{stopReference();onboardingWaves=true;ui.slots.waveforms.setVisible(true);};
-  host.openOnboardingWaveforms=async payload=>{
-    const generation=++onboardingWaveEpoch;
-    const {openOnboardingWaveforms}=await import('../remote/onboarding-waveforms.js');
-    if(generation!==onboardingWaveEpoch)return null;
-    const waveformHost={...host,prepareOnboardingWaveformSlot(){if(generation!==onboardingWaveEpoch)throw Error('波形打开请求已被新的选择取代。');host.prepareOnboardingWaveformSlot();}};
-    const handle=await openOnboardingWaveforms(waveformHost,payload);
-    if(generation!==onboardingWaveEpoch){handle?.destroy();return null;}
-    waveformMount=handle;return handle;
-  };
-  host.onboardingSync=createOnboardingSync({bridge:host.onboarding,getSource:host.getOnboardingSource,openWaveforms:host.openOnboardingWaveforms});
-  host.spiceowl=createSpiceOwlAdapter({spiceowlConnector:host.spiceowlConnector,onboarding:host.onboarding,win:window});
+  host.spiceowl=createSpiceOwlAdapter({spiceowlConnector:host.spiceowlConnector,win:window});
   const openExternalLoopback=(url,{popup=false,allowOpener=false,name='spiceowl_window'}={})=>{
     try{
       const u=new URL(url);
@@ -305,10 +276,11 @@ export async function mountStudio({ui:providedUI}={}) {
   });
   function renderCircuitSummary(){spiceowlPanel.render();}
   function renderSimulationPage(){spiceowlPanel.render();}
-  const offOnboardingState=host.onboarding.subscribe(()=>{
-    const connected=host.spiceowlConnector.getState().connected||host.onboarding.getState().connected||host.libraryBridge.getState().connected||Boolean(remoteAI?.getConnectionState?.().connected);
+  const offConnectorState=host.spiceowlConnector.subscribe(()=>{
+    const connected=host.spiceowlConnector.getState().connected;
     $('studio-identity').textContent=connected?'本机已连接':'网页模式';
     spiceowlPanel.render();
+    workspaceHub?.update();welcomeGuide?.update();
   });
   function showSpiceOwl(opts={}){
     if(opts.page)spiceowlPanel.setPage?.(opts.page);
@@ -319,7 +291,7 @@ export async function mountStudio({ui:providedUI}={}) {
   function showEnvironment(){showSpiceOwl({page:'direct'});}
   function showRuns(){showSpiceOwl({page:'overview'});}
   renderSimulationPage();
-  window.addEventListener('pagehide',()=>{liveActivityStrip?.destroy();liveSync?.destroy();schematicOverlay?.destroy();offOnboardingState?.();spiceowlPanel?.destroy();host.spiceowl?.destroy();verilogaJump?.destroy();verilogaPanel?.destroy();importedLayoutActions?.destroy();projectImporter?.destroy();welcomeGuide?.destroy();workspaceHub?.destroy();agentAssistance.destroy();aiLoader.dispose();host.onboardingSync.destroy();host.onboarding.disconnect();},{once:true});
+  window.addEventListener('pagehide',()=>{liveActivityStrip?.destroy();liveSync?.destroy();schematicOverlay?.destroy();offConnectorState?.();spiceowlPanel?.destroy();host.spiceowl?.destroy();verilogaJump?.destroy();verilogaPanel?.destroy();importedLayoutActions?.destroy();projectImporter?.destroy();welcomeGuide?.destroy();workspaceHub?.destroy();aiLoader.dispose();},{once:true});
   let waveModule=null,waveMountTask=null;
   const schematicOverlay=mountSchematicLiveOverlay(document.getElementById('canvas')||document.getElementById('app'));
   host.setSchematicDcAnnotation=(data,config)=>schematicOverlay.setDcAnnotation(data,config);
@@ -621,61 +593,24 @@ export async function mountStudio({ui:providedUI}={}) {
     $('studio-plot-state').hidden=value==='none';
     $('studio-plot-state').textContent=value==='voltage'?'电压探针 · 点击节点 (Esc退出)':value==='current'?'电流探针 · 点击器件 (Esc退出)':'';
   }
-  async function probeSchematicObject(object,probeKind,{direct=false}={}){
-    if(!object)return false;
-    const expected=probeKind==='voltage'?'net':'instance';
-    if(object.kind!==expected)return false;
-    if(onboardingWaves){
-      if(dirtyPaths().length||unappliedPaths().length){ui.notify('当前原理图有未保存修改；远端波形探针已暂停。',{kind:'warning'});return false;}
-      const status=waveformMount?.probeStatus?.();
-      if(!status?.ok){ui.notify(status?.reason||'当前画布与远端仿真源版本不一致；请先打开原仿真原理图或从「+ 信号」列表选择曲线。',{kind:'warning'});return false;}
-      ui.slots.waveforms.setVisible(true);
-      waveformMount.controller?.openWindow?.();
-      const scope=doc?.levels?.find(l=>l.host===object.level)?.kind==='file'?'(top)':(object.level_title||'(top)');
-      const selection={kind:object.kind,name:object.name,scope,viewerSourcePath:context.file?.path||doc?.path||'',nativeEntryId:status.entryId,occurrencePath:[],terminalName:null};
-      context.selection=selection;emit();
-      const ok=waveformMount.probe(selection,{direct});
-      if(ok){
-        ui.notify(probeKind==='voltage'?`已向波形窗口添加节点电压 V(${object.name})。`:`已查询器件 ${object.name} 的端口电流信号。`);
-      }
-      return ok;
-    }
-    if(referenceActive()){
-      if(doc?.path!==PATH||dirtyPaths().length||unappliedPaths().length){ui.notify('示例源已修改或已切换文档；请重置示例后使用参考探针。',{kind:'warning'});return false;}
-      ui.slots.waveforms.setVisible(true);
-      await mountReferenceWaves();
-      if(multiStripMount){
-        if(probeKind==='voltage'){
-          const res=multiStripMount.probeNode(object.name);
-          if(res?.ok){
-            ui.notify(`已在 TRAN 阶跃中显示并高亮 ${res.label}${res.value?`（光标 A = ${res.value}${res.cursorX?` @ ${res.cursorX}`:''}）`:''}。`);
-            return true;
-          }
-          if(res?.dcValue){
-            ui.notify(`节点 ${object.name} 静态工作点为 ${res.dcValue}；当前 5T-OTA 静态参考集包含 ${(res.availableTranNodes||['vinp','vout','tail']).map(n=>`V(${n})`).join('、')} 的 TRAN 波形（连接 SpiceOwl 实跑后可探针全部节点）。`,{kind:'warning'});
-          }else{
-            ui.notify(`当前 5T-OTA 静态参考集包含 V(vinp)、V(vout)、V(tail) 的 TRAN 波形；请点击这些节点或运行 SpiceOwl 仿真后探针任意节点。`,{kind:'warning'});
-          }
-          return false;
-        }
-        const res=multiStripMount.probeDevice(object.name);
-        if(res?.ok){
-          ui.notify(`器件 ${res.device}：Id = ${res.row.id_uA} µA · gm = ${res.row.gm_uS} µS · ${res.row.region}（已在直流工作点表高亮）。`);
-          return true;
-        }
-        ui.notify(`当前 5T-OTA 参考工作点包含 ${(res?.availableDevices||['M1','M2','M3','M4','M5','Mb']).join(' / ')}；请点击晶体管或运行 SpiceOwl 仿真后探针器件电流。`,{kind:'warning'});
-        return false;
-      }
-      if(plotController){
-        if(probeKind==='voltage'&&!['vinp','vout'].includes(object.name)||probeKind==='current'&&object.name!=='M5'){ui.notify('此参考视图提供 V(vinp)、V(vout) 与 I(M5:d)。');return false;}
-        context.selection={kind:probeKind==='current'?'terminal':'net',name:object.name,terminalName:probeKind==='current'?'d':null,
-          scope:'(top)',viewerSourcePath:PATH,nativeEntryId:'five-t-ota',occurrencePath:[]};emit();plotController.onSelection(contextAdapter.getContext());
-        return true;
-      }
-    }
-    ui.notify('当前原理图尚未关联仿真波形：请先在右侧「仿真 → 总览」打开一次 SpiceOwl 仿真波形，之后即可点选或右键节点直接绘制 TRAN 波形。',{kind:'warning'});
-    return false;
-  }
+  const probeSchematicObject=(object,probeKind,{direct=false}={})=>dispatchSchematicProbe({
+    object,
+    probeKind,
+    direct,
+    doc,
+    referencePath:PATH,
+    isDirty:Boolean(dirtyPaths().length||unappliedPaths().length),
+    isLiveRun:onboardingWaves,
+    isReference:referenceActive(),
+    waveformMount,
+    multiStripMount:()=>multiStripMount,
+    plotController:()=>plotController,
+    ensureReferenceWaves:mountReferenceWaves,
+    showWaveforms:()=>ui.slots.waveforms.setVisible(true),
+    onLiveSelection:sel=>{context.selection=sel;emit();},
+    onReferenceSelection:sel=>{context.selection=sel;emit();plotController?.onSelection(contextAdapter.getContext());},
+    notify:ui.notify,
+  });
   for(const [value,label] of [['voltage','电压探针：点击节点'],['current','电流探针：点击器件']])register({id:'plot.'+value,menu:'plot',label,enabled:()=>canReferenceProbe()||canOnboardingProbe(),run:async()=>{
     if(canOnboardingProbe()){ui.slots.waveforms.setVisible(true);waveformMount.controller.openWindow();setMode(value);ui.notify(value==='voltage'?'远端波形电压探针：点击原理图节点（或直接右键节点绘图）；Esc 退出。':'远端波形电流探针：点击原理图器件（或直接右键器件绘图）；Esc 退出。');return;}
     if(!canReferenceProbe())throw Error('当前波形未建立电路节点映射。');
@@ -686,139 +621,28 @@ export async function mountStudio({ui:providedUI}={}) {
   },checked:()=>mode===value});
   register({id:'plot.exit',menu:'plot',label:'退出探针 (Esc)',run:()=>setMode('none')});
   register({id:'window.reset',menu:'window',label:'恢复默认布局',run:()=>ui.resetLayout()});
-  register({id:'git.history',menu:'git',label:'电路版本管理',run:async()=>{ui.slots.versions.setVisible(true);const versions=await versionLoader.ensure();await versions.activate();}});
+  register({id:'project.versions',menu:'project',label:'电路版本历史',run:async()=>{ui.slots.versions.setVisible(true);const versions=await versionLoader.ensure();await versions.activate();}});
   register({id:'project.source',menu:'project',label:'查看 / 下载当前网表',run:()=>showSource()});
   register({id:'simulation.spiceowl',menu:'simulation',label:'展开完整 SpiceOwl 仿真窗口',run:()=>showSpiceOwl({expand:true,page:'quickstart'})});
   register({id:'simulation.local',menu:'simulation',label:'如何连接本地仿真',run:()=>showGuide()});
   register({id:'simulation.environment',menu:'simulation',label:'连接服务器与匹配 PDK',run:showEnvironment});
   register({id:'simulation.runs',menu:'simulation',label:'运行记录与波形',run:showRuns});
   register({id:'window.help.demo',menu:'help',label:'ChipDock 演示与本地使用',run:()=>showGuide()});
-  let suppressSelectionProbe=false;
-  let activeCtxMenu=null;
-  const closeCtxMenu=()=>{if(activeCtxMenu){activeCtxMenu.remove();activeCtxMenu=null;}};
-  document.addEventListener('pointerdown',e=>{if(activeCtxMenu&&!activeCtxMenu.contains(e.target))closeCtxMenu();},true);
-  window.addEventListener('blur',closeCtxMenu);
-  window.addEventListener('pagehide',closeCtxMenu,{once:true});
-  document.addEventListener('keydown',e=>{
-    if(e.key==='Escape'){
-      if(activeCtxMenu){closeCtxMenu();return;}
-      if(mode!=='none'){setMode('none');ui.notify('已退出探针。');}
-    }
+  attachSchematicProbeControls({
+    canvasHost:document.getElementById('canvas'),
+    getDoc:()=>doc,
+    getCurrentLevel:()=>current,
+    getSelected:()=>selected,
+    getView:()=>view,
+    hitsAt,
+    selectObject:selectRnlObject,
+    fit,
+    getMode:()=>mode,
+    setMode,
+    canProbeNow:()=>canReferenceProbe()||canOnboardingProbe(),
+    onProbe:probeSchematicObject,
+    notify:ui.notify,
   });
-  window.addEventListener('viewer-selection',()=>{
-    if(mode==='none'||suppressSelectionProbe)return;
-    const object=doc?.objects[selected];if(!object)return;
-    void probeSchematicObject(object,mode,{direct:false});
-  });
-  const canvasHost=document.getElementById('canvas');
-  if(canvasHost){
-    const openSchematicContextMenu=(clientX,clientY)=>{
-      if(!doc||!doc.levels?.length)return;
-      closeCtxMenu();
-      const rect=canvasHost.getBoundingClientRect();
-      const hitRes=hitsAt(doc.levels[current],view,{x:clientX-rect.left,y:clientY-rect.top});
-      let targetIdx=null;
-      for(const h of hitRes.hits||[]){
-        const idx=h.objects?.[0];
-        const obj=idx!==undefined?doc.objects[idx]:null;
-        if(obj&&(obj.kind==='net'||obj.kind==='instance')){targetIdx=idx;break;}
-      }
-      if(targetIdx===null&&selected!==null&&selected!==undefined){
-        const curObj=doc.objects[selected];
-        if(curObj&&(curObj.kind==='net'||curObj.kind==='instance'))targetIdx=selected;
-      }
-      if(targetIdx!==null){
-        suppressSelectionProbe=true;
-        try{selectRnlObject(targetIdx,'drawing');}catch{}
-        finally{suppressSelectionProbe=false;}
-      }
-      const targetObj=targetIdx!==null?doc.objects[targetIdx]:null;
-      const menu=document.createElement('div');
-      menu.className='cg-sch-ctx-menu';
-      menu.setAttribute('role','menu');
-      const addBtn=(label,action,{primary=false,disabled=false,hint=''}={})=>{
-        const b=document.createElement('button');
-        b.type='button';
-        b.className='cg-sch-ctx-item'+(primary?' is-primary':'');
-        b.setAttribute('role','menuitem');
-        b.disabled=disabled;
-        const txt=document.createElement('span');txt.textContent=label;
-        b.append(txt);
-        if(hint){const sm=document.createElement('small');sm.textContent=hint;b.append(sm);}
-        b.onclick=()=>{closeCtxMenu();void action();};
-        menu.append(b);
-      };
-      const addSep=()=>{const s=document.createElement('div');s.className='cg-sch-ctx-sep';menu.append(s);};
-      const canProbeNow=canReferenceProbe()||canOnboardingProbe();
-
-      if(targetObj?.kind==='net'){
-        const head=document.createElement('div');head.className='cg-sch-ctx-head';
-        const lbl=document.createElement('span');lbl.textContent='网络节点';
-        const code=document.createElement('code');code.textContent=targetObj.name;
-        head.append(lbl,code);menu.append(head);
-        addBtn(`绘制 V(${targetObj.name}) TRAN 波形`,()=>probeSchematicObject(targetObj,'voltage',{direct:true}),{primary:true,hint:'Plot'});
-        addBtn(mode==='voltage'?'退出电压探针模式':'开启连续电压探针',()=>{
-          if(mode==='voltage'){setMode('none');ui.notify('已退出探针。');}
-          else{try{setMode('voltage');ui.notify('电压探针已开启：点击任意节点绘图；Esc 退出。');}catch(err){ui.notify(err.message,{kind:'warning'});}}
-        },{disabled:!canProbeNow&&mode!=='voltage'});
-        addSep();
-        addBtn('适配原理图视图',()=>fit(),{hint:'F'});
-      }else if(targetObj?.kind==='instance'){
-        const head=document.createElement('div');head.className='cg-sch-ctx-head';
-        const lbl=document.createElement('span');lbl.textContent='电路器件';
-        const code=document.createElement('code');code.textContent=targetObj.name;
-        head.append(lbl,code);menu.append(head);
-        addBtn(`绘制 I(${targetObj.name}) 电流 / 工作点`,()=>probeSchematicObject(targetObj,'current',{direct:true}),{primary:true,hint:'Plot'});
-        addBtn(mode==='current'?'退出电流探针模式':'开启连续电流探针',()=>{
-          if(mode==='current'){setMode('none');ui.notify('已退出探针。');}
-          else{try{setMode('current');ui.notify('电流探针已开启：点击器件查看电流；Esc 退出。');}catch(err){ui.notify(err.message,{kind:'warning'});}}
-        },{disabled:!canProbeNow&&mode!=='current'});
-        addSep();
-        addBtn('适配原理图视图',()=>fit(),{hint:'F'});
-      }else{
-        const head=document.createElement('div');head.className='cg-sch-ctx-head';
-        head.textContent='原理图探针与视图';menu.append(head);
-        addBtn('开启电压探针（点击节点）',()=>{try{setMode('voltage');ui.notify('电压探针已开启：点击节点查看 TRAN 波形；Esc 退出。');}catch(err){ui.notify(err.message,{kind:'warning'});}},{disabled:!canProbeNow});
-        addBtn('开启电流探针（点击器件）',()=>{try{setMode('current');ui.notify('电流探针已开启：点击器件查看电流与工作点；Esc 退出。');}catch(err){ui.notify(err.message,{kind:'warning'});}},{disabled:!canProbeNow});
-        if(mode!=='none')addBtn('退出探针模式',()=>{setMode('none');ui.notify('已退出探针。');},{hint:'Esc'});
-        addSep();
-        addBtn('适配原理图视图',()=>fit(),{hint:'F'});
-      }
-
-      document.body.append(menu);
-      const mw=menu.offsetWidth||220,mh=menu.offsetHeight||160;
-      const x=Math.max(8,Math.min(clientX,window.innerWidth-mw-8));
-      const y=Math.max(8,Math.min(clientY,window.innerHeight-mh-8));
-      menu.style.left=x+'px';
-      menu.style.top=y+'px';
-      activeCtxMenu=menu;
-    };
-    let rightPress=null;
-    canvasHost.addEventListener('pointerdown',e=>{
-      if(e.button===2){
-        closeCtxMenu();
-        rightPress={id:e.pointerId,x:e.clientX,y:e.clientY,moved:false};
-      }
-    });
-    canvasHost.addEventListener('pointermove',e=>{
-      if(rightPress&&e.pointerId===rightPress.id&&!rightPress.moved){
-        if(Math.hypot(e.clientX-rightPress.x,e.clientY-rightPress.y)>5)rightPress.moved=true;
-      }
-    });
-    canvasHost.addEventListener('pointerup',e=>{
-      if(rightPress&&e.pointerId===rightPress.id){
-        const cleanClick=e.button===2&&!rightPress.moved;
-        rightPress=null;
-        if(cleanClick)openSchematicContextMenu(e.clientX,e.clientY);
-      }
-    });
-    canvasHost.addEventListener('pointercancel',e=>{if(rightPress&&e.pointerId===rightPress.id)rightPress=null;});
-    canvasHost.addEventListener('contextmenu',e=>{
-      e.preventDefault();
-      // Support Ctrl+Click on macOS (button 0 with ctrlKey) as a clean context menu trigger.
-      if(e.ctrlKey&&!rightPress)openSchematicContextMenu(e.clientX,e.clientY);
-    });
-  }
   function showSource(){
     if(schematicEditor){schematicEditor.openSourceEditor();return;}
     const area=document.createElement('textarea');area.readOnly=true;area.value=activeLibrary?activeLibrary.bundle.text:importedProject?importedProject.text:source;dialog(activeLibrary?activeLibrary.cell.name+' · '+formatViewLabel(activeLibrary.view):importedProject?importedProject.label:'当前网表源码',area);
@@ -863,64 +687,49 @@ export async function mountStudio({ui:providedUI}={}) {
     verilogaPanel.setAvailableModels(scoped.length?scoped:idx.list);
   }
   const remoteLibraryAdapter={
-    isConnected:()=>Boolean(host.spiceowlConnector.getState().connected||host.onboarding.getState().connected),
-    subscribe:fn=>{
-      const off0=host.spiceowlConnector.subscribe(fn);
-      const off1=host.onboarding.subscribe(fn);
-      return()=>{off0?.();off1?.();};
-    },
+    isConnected:()=>Boolean(host.spiceowlConnector.getState().connected),
+    subscribe:fn=>host.spiceowlConnector.subscribe(fn),
     onConnect:()=>connectDirect(),
     async listHosts(){
       const rows=[];
       const seenTargets=new Set();
-      if(host.spiceowlConnector.getState().connected){
-        const c=host.spiceowlConnector.getClient();
-        if(c){
-          const hostRes=await c.request('/api/hosts',{timeout:10000}).catch(()=>null);
-          const list=Array.isArray(hostRes?.hosts)?hostRes.hosts:[];
-          for(const h of list){
-            if(!h?.host_id)continue;
-            const target=String(h.ssh_target||h.host_id);
-            seenTargets.add(target);
-            const verified=(h.last_probe?.identity?.verified)?'✓ ':'';
-            rows.push({
-              value:h.host_id,
-              host_id:h.host_id,
-              ssh_target:target,
-              label:`${verified}${h.label||h.host_id}${h.label&&h.label!==target?` (${target})`:''}`,
-            });
-          }
+      if(!host.spiceowlConnector.getState().connected)return rows;
+      const c=host.spiceowlConnector.getClient();
+      if(c){
+        const hostRes=await c.request('/api/hosts',{timeout:10000}).catch(()=>null);
+        const list=Array.isArray(hostRes?.hosts)?hostRes.hosts:[];
+        for(const h of list){
+          if(!h?.host_id)continue;
+          const target=String(h.ssh_target||h.host_id);
+          seenTargets.add(target);
+          const verified=(h.last_probe?.identity?.verified)?'✓ ':'';
+          rows.push({
+            value:h.host_id,
+            host_id:h.host_id,
+            ssh_target:target,
+            label:`${verified}${h.label||h.host_id}${h.label&&h.label!==target?` (${target})`:''}`,
+          });
         }
-        const aliasRes=await host.spiceowlConnector.listSshAliases().catch(()=>null);
-        for(const item of aliasRes?.hosts||aliasRes?.aliases||[]){
-          const alias=typeof item==='string'?item:item?.alias;
-          if(!alias||seenTargets.has(alias))continue;
-          seenTargets.add(alias);
-          rows.push({value:alias,ssh_target:alias,label:`${alias} (~/.ssh/config)`});
-        }
-        return rows;
       }
-      if(host.onboarding.getState().connected){
-        const aliasRes=await host.onboarding.listSshAliases().catch(()=>null);
-        for(const item of aliasRes?.hosts||aliasRes?.aliases||[]){
-          const alias=typeof item==='string'?item:item?.alias;
-          if(!alias||seenTargets.has(alias))continue;
-          seenTargets.add(alias);
-          rows.push({value:alias,ssh_target:alias,label:alias});
-        }
+      const aliasRes=await host.spiceowlConnector.listSshAliases().catch(()=>null);
+      for(const item of aliasRes?.hosts||aliasRes?.aliases||[]){
+        const alias=typeof item==='string'?item:item?.alias;
+        if(!alias||seenTargets.has(alias))continue;
+        seenTargets.add(alias);
+        rows.push({value:alias,ssh_target:alias,label:`${alias} (~/.ssh/config)`});
       }
       return rows;
     },
-    openSshSetup:opts=>host.spiceowlConnector.getState().connected?host.spiceowlConnector.openSshSetup(opts):host.onboarding.openSshSetup(opts),
-    browse:args=>host.spiceowlConnector.getState().connected?host.spiceowlConnector.browseRemoteNetlists(args):host.onboarding.browseRemoteNetlists(args),
-    exportSchematic:args=>host.spiceowlConnector.getState().connected?host.spiceowlConnector.exportRemoteSchematic(args):host.onboarding.exportRemoteSchematic(args),
-    importNetlist:args=>host.spiceowlConnector.getState().connected?host.spiceowlConnector.importRemoteNetlist(args):host.onboarding.importRemoteNetlist(args),
+    openSshSetup:opts=>host.spiceowlConnector.openSshSetup(opts),
+    browse:args=>host.spiceowlConnector.browseRemoteNetlists(args),
+    exportSchematic:args=>host.spiceowlConnector.exportRemoteSchematic(args),
+    importNetlist:args=>host.spiceowlConnector.importRemoteNetlist(args),
     onImportRemote:payload=>importNetlistProject(payload),
   };
   libraryManager=mountLibraryManager({
     toolbar:$('studio-toolbar'),
     libraryPane:$('pane-files'),
-    bridge:host.libraryBridge,
+    bridge:null,
     onConnect:()=>void connectDirect(),
     onMutated:()=>{syncAvailableVerilogA();schematicSidebar?.refresh();},
     onOpen:openLibrary,
@@ -1008,10 +817,10 @@ export async function mountStudio({ui:providedUI}={}) {
       const preferred=activeLibrary?.library?.id||null;
       return libs.length?indexLibraryVerilogAFiles(libs,preferred).list:[];
     },
-    getPdkSession:()=>host.onboarding?.getSessionState?.()||null,
+    getPdkSession:()=>null,
     onOpenPdkSetup:()=>{showSpiceOwl({page:'direct'});},
     isProbeActive:()=>mode!=='none',
-    bridge:host.libraryBridge,
+    bridge:null,
     onRequireConnector:feature=>workspaceHub?.requireConnector(feature),
     onDocumentUpdated:({filePath,text,dirty,source:nextSource})=>{
       if(filePath===PATH&&referenceActive()){
@@ -1078,7 +887,6 @@ export async function mountStudio({ui:providedUI}={}) {
     const fromAgent=Boolean(opts?.fromAgent);
     if(switching)return false;
     if(!skipConfirm&&!await confirmLeave('导入你的电路项目'))return false;
-    hotController?.abort();loadedWatch?.();loadedWatch=null;
     ++onboardingWaveEpoch;switching=true;activeLibrary=null;
     stopReference();
     const rnlSource=buildImportedRnlSource(payload);
@@ -1186,25 +994,7 @@ export async function mountStudio({ui:providedUI}={}) {
       $('studio-native-note').textContent=`${displayLabel}${depNote}${rnlNote} · ${errors.length?errors.length+' 项 RNL 诊断':'可直接编辑、保存坐标或运行仿真'}`;
       renderSimulationPage();
       welcomeGuide?.setStep?.(3);
-      if(host.onboarding.getState().connected){
-        try{
-          const netArgs=importedProject.supportCount
-            ? {file_name:payload.fileName,text:activeText,mode:'agent-tb',support_files:activeSupport}
-            : {file_name:payload.fileName,text:activeText,mode:'agent-tb'};
-          try{await host.onboarding.inspectNetlist(netArgs);}
-          catch(firstErr){
-            if(importedProject.supportCount)throw firstErr;
-            await host.onboarding.inspectNetlist({file_name:payload.fileName,text:activeText});
-          }
-          await host.onboardingSync.refresh().catch(()=>{});
-          const aiSynced=await remoteAI?.syncOnboardingProject?.().catch(()=>false);
-          ui.notify(`已导入「${payload.fileName}」${depNote}${rnlNote}，已同步到${aiSynced?' AI 对话与':''}本机工作会话。`);
-        }catch(syncErr){
-          ui.notify(`原理图已打开「${payload.fileName}」${rnlNote}，同步仿真会话提示：${syncErr?.message||syncErr}`,{kind:'warning'});
-        }
-      }else{
-        ui.notify(`已在画布打开「${payload.fileName}」${depNote}${rnlNote}；可随时导出带坐标 .scs，连接本机后可存入电路库或请 Agent 优化。`);
-      }
+      ui.notify(`已在画布打开「${payload.fileName}」${depNote}${rnlNote}；可随时导出带坐标 .scs${host.spiceowlConnector.getState().connected?'，并已同步至 SpiceOwl 仿真与 AI':''}。`);
       if(resolved.error)ui.notify(`RNL Solver 未完成自动布局（${resolved.error}），可点击画布上方「✨ Agent 优化绘图」让 Agent 协助绘制。`,{kind:'warning'});
       if(errors.length)ui.notify('原理图存在 '+errors.length+' 项 RNL 诊断；请查看左侧「问题」。',{kind:'warning'});
       if(!fromAgent)syncActiveCircuitToSpiceOwl();
@@ -1222,7 +1012,6 @@ export async function mountStudio({ui:providedUI}={}) {
     const skipConfirm=Boolean(opts?.skipConfirm??nextOpenSkipConfirm);
     if(switching)return false;
     if(!skipConfirm&&!await confirmLeave('打开公开库视图'))return false;
-    hotController?.abort();loadedWatch?.();loadedWatch=null;
     const canonicalView=value.view?.backingViewId?(value.cell.views.find(v=>v.id===value.view.backingViewId)||value.view):value.view;
     ++onboardingWaveEpoch;switching=true;activeLibrary={...value,view:canonicalView};importedProject=null;versionSelection={...value,view:canonicalView};stopReference();libraryInformation(value);
     const viewLabel=formatViewLabel(value.view),libLabel=formatLibraryName(value.library);
@@ -1242,10 +1031,6 @@ export async function mountStudio({ui:providedUI}={}) {
       if(!libraryManager.getLibraries().length)void libraryManager.ensureLoaded().then(syncAvailableVerilogA).catch(()=>{});
       $('studio-native-note').textContent=[formatLibraryName(value.library),value.cell.name,viewLabel].join(' / ')+(value.origin==='working'?' · 本机快照 · ':' · 公开文件 · ')+(errors.length?errors.length+' 项 RNL 诊断':'未关联仿真');
       if(errors.length)ui.notify('原理图已打开，存在 '+errors.length+' 项 RNL 诊断；请查看 Problems。',{kind:'warning'});
-      watchLoadedLibrary();
-      if(remoteAI?.getConnectionState?.().connected&&value.library?.id){
-        void remoteAI.syncProjectFromCanvas?.(value.library.id).catch(()=>{});
-      }
       syncActiveCircuitToSpiceOwl();
       return true;
     }catch(error){context={...context,loading:false,loadState:'error'};emit();$('studio-native-note').textContent='库视图加载失败 · '+value.cell.name+' · 未关联仿真';throw error;}
@@ -1255,7 +1040,6 @@ export async function mountStudio({ui:providedUI}={}) {
     const skipConfirm=Boolean(opts?.skipConfirm);
     if(switching)return false;
     if(!skipConfirm&&!await confirmLeave('返回 5T-OTA 示例电路'))return false;
-    hotController?.abort();loadedWatch?.();loadedWatch=null;
     ++onboardingWaveEpoch;switching=true;stopReference();context={...context,run:null,selection:null,loading:true};emit();ui.setNativeState({loading:true,hidden:false});
     try{
       const opened=await openSource(referenceSource(source),false,undefined,false,null,null,true);
@@ -1276,93 +1060,34 @@ export async function mountStudio({ui:providedUI}={}) {
   async function ensureVersionSelection(){
     if(versionSelection)return;
     const catalog=await createLibraryClient().load();if(versionSelection)return;
-    const library=catalog.libraries.find(item=>item.id==='basics'),cell=library?.cells.find(item=>item.id==='rc-smoke'),view=cell?.views.find(item=>item.id==='netlist');
+    const library=catalog.libraries.find(item=>item.id==='basics'),cell=library?.cells.find(item=>item.id==='five-t-ota')||library?.cells.find(item=>item.id==='rc-smoke'),view=cell?.views.find(item=>item.id==='netlist');
     if(library&&cell&&view){versionSelection={library,cell,view};emit();}
   }
-  async function loadWorkingBundle(value,{signal}={}){
-    const prefix=new URL('../library-files/',import.meta.url),client=createLibraryClient({baseURL:prefix,fetcher:async url=>{
-      if(signal?.aborted)throw Error('源同步已取消。');
-      const requested=new URL(url);if(requested.origin!==prefix.origin||!requested.pathname.startsWith(prefix.pathname))throw Error('本机文件请求越界。');
-      const path=decodeURIComponent(requested.pathname.slice(prefix.pathname.length));if(!value.view.files.includes(path))throw Error('文件不在当前视图清单内。');
-      const file=await host.libraryBridge.request('read_file',{library_id:value.library.id,cell_id:value.cell.id,path});
-      if(file.path!==path||typeof(file.text??file.content)!=='string')throw Error('节点返回的原理图文件身份无效。');
-      return new Response(file.text??file.content,{status:200,headers:{'Content-Type':'text/plain;charset=utf-8'}});
-    }});
-    return client.loadView(value.view,{signal});
-  }
-  async function openWorkingLibrary(description){
-    const selected=versionSelection;if(!selected||description.library_id!==selected.library.id||description.cell_id!==selected.cell.id)throw Error('当前电路单元已变化，请重新读取本机版本。');
-    const view=selected.view.kind==='rnl'?selected.view:selected.cell.views.find(item=>item.kind==='rnl');if(!view)throw Error('此单元没有可打开的 RNL 原理图视图。');
-    if(activeLibrary?.library.id===selected.library.id&&activeLibrary?.cell.id===selected.cell.id&&activeLibrary.view.entry===view.entry)return refreshLoadedLibrary();
-    const value={...selected,view},bundle=await loadWorkingBundle(value);if(versionSelection!==selected)throw Error('读取期间电路单元已变化，未打开旧快照。');
-    await openLibrary({...value,bundle,origin:'working',base_commit:description.base_commit});
-  }
-  function sourceSyncNote(text){$('studio-native-note').textContent=text;if(text!==hotNotice){hotNotice=text;ui.notify(text,{kind:'warning'});}}
-  function watchLoadedLibrary(){
-    loadedWatch?.();loadedWatch=null;if(!activeLibrary)return;
-    const value=activeLibrary;
-    loadedWatch=host.libraryBridge.watchCell({library_id:value.library.id,cell_id:value.cell.id},{isVisible:()=>!!activeLibrary&&activeLibrary.library.id===value.library.id&&activeLibrary.cell.id===value.cell.id&&(ui.slots.schematic?.isVisible?.()??true),
-      onCurrent(_state,{initial,changed}){if(initial||changed||hotDeferred)void refreshLoadedLibrary();},onError(error){sourceSyncNote('本机同步暂不可用：'+error.message+'；保留当前画布。');}});
-  }
-  async function refreshLoadedLibrary(){
-    if(hotTask){hotQueued=true;return hotTask;}
-    if(!activeLibrary||!host.libraryBridge.getState().connected)return false;if(switching||isLoading()){hotDeferred=true;return false;}
-    if(dirtyPaths().length||unappliedPaths().length||previewing()||schematicEditor?.isDirty?.()){hotDeferred=true;sourceSyncNote('画布有未保存修改或布局预览，自动同步已暂缓。');return false;}
-    const value=activeLibrary,revision=host.libraryBridge.getState().revision,controller=new AbortController();hotController=controller;hotQueued=false;hotDeferred=false;
-    const scope={library_id:value.library.id,cell_id:value.cell.id},stillCurrent=()=>!controller.signal.aborted&&activeLibrary===value&&!switching&&host.libraryBridge.getState().revision===revision&&host.libraryBridge.getState().connected;
-    hotTask=(async()=>{let candidate;
-      try{
-        const before=await host.libraryBridge.request('current',scope),bundle=await loadWorkingBundle(value,{signal:controller.signal}),after=await host.libraryBridge.request('current',scope);
-        if(!stillCurrent())return false;
-        if((before.fingerprint||before.revision)&&(before.fingerprint||before.revision)!==(after.fingerprint||after.revision)){hotQueued=true;return false;}
-        const prior=value.bundle.source.snapshot||{},next=bundle.source.snapshot||{};
-        if(bundle.paths.length===value.bundle.paths.length&&bundle.paths.every(path=>prior['/'+path]===next['/'+path]))return true;
-        context={...context,run:null,selection:null,geometry:{...context.geometry,sourceMatch:false,state:'stale'}};stopReference();emit();
-        const textHash=await sha256(bundle.text);candidate=await shell.build(bundle.source,undefined,undefined,undefined,controller.signal);
-        if(!stillCurrent())return false;
-        const errors=candidate?.diagnostics?.filter(item=>item.severity==='error')||[];
-        const expected=value.view.level==='@top'?0:candidate?.levels?.findIndex(level=>level.title===value.view.level);
-        if(!candidate||candidate.failed||errors.length||(value.view.level!==undefined&&expected<0))throw Error(errors[0]?.message||'新的原理图未通过解析。');
-        resetBuffers(candidate);showBuilt(candidate,true);adoptSource(bundle.source);
-        activeLibrary={...value,bundle,origin:'working',base_commit:after.base_commit};
-        if(versionSelection?.library.id===value.library.id&&versionSelection?.cell.id===value.cell.id&&versionSelection?.view.id===value.view.id)versionSelection=activeLibrary;
-        context={...context,project:{...context.project,id:'local-library:'+value.library.id+':'+value.cell.id,sourceCommit:after.base_commit},run:null,selection:null,loading:false,loadState:'ready',file:{...context.file,currentTextSha256:textHash,dirty:false},geometry:{bundleCommit:null,manifestSha256:null,sourceMatch:true,state:'snapshot'}};
-        libraryInformation(activeLibrary);emit();schematicSidebar?.refresh();hotNotice='';$('studio-native-note').textContent=value.library.name+' / '+value.cell.name+' · 已同步本机原理图 · 未关联仿真';
-        await sourceOpened(bundle.source,candidate,false);return true;
-      }catch(error){if(!controller.signal.aborted){sourceSyncNote('源码已变化，画布保留最后可读版本：'+(error.message||String(error)));}return false;}
-      finally{if(candidate)shell.discardBuild?.(candidate);hotController=null;}
-    })();
-    try{return await hotTask;}finally{hotTask=null;if(hotQueued){hotQueued=false;setTimeout(()=>void refreshLoadedLibrary(),2500);}}
-  }
-  host.libraryBridge.subscribeMutation(event=>{if(activeLibrary?.library.id===event.args.library_id&&activeLibrary?.cell.id===event.args.cell_id)void refreshLoadedLibrary();});
-  host.libraryBridge.subscribe(state=>{if(!state.connected)hotController?.abort();});
   window.addEventListener('viewer-navigate',()=>{
     if(switching||!doc||doc.path===PATH)return;
-    // Descending/ascending subcircuits inside the already-open library or imported project
-    // stays in the same document and must not discard library context or overwrite project state.
     if(activeLibrary&&doc.path===activeLibrary.bundle?.source?.path)return;
     if(importedProject&&doc.path===context.file?.path)return;
-    const openedDoc=doc,snapshot=host.getOnboardingSource();hotController?.abort();loadedWatch?.();loadedWatch=null;activeLibrary=null;importedProject=null;
+    const openedDoc=doc,snapshot=host.getOnboardingSource();activeLibrary=null;importedProject=null;
     ++onboardingWaveEpoch;stopReference();importedLayoutActions?.update();syncAvailableVerilogA();renderCircuitSummary();schematicSidebar?.refresh();welcomeGuide?.update();
     context={project:{id:'imported-netlist',sourceCommit:null},run:null,selection:null,loading:false,loadState:'ready',
       file:{path:openedDoc.path,currentTextSha256:null,dirty:false},geometry:{bundleCommit:null,manifestSha256:null,sourceMatch:null,state:'snapshot'}};
     $('studio-project').replaceChildren(new Option('已导入网表','imported-netlist'));$('studio-entry').replaceChildren(new Option(openedDoc.name||openedDoc.path,openedDoc.path));$('studio-run').replaceChildren(new Option('未关联仿真运行',''));
-    $('studio-native-note').textContent='已导入网表 · 在 Simulation 配置服务器与 PDK';emit();showEnvironment();
+    $('studio-native-note').textContent='已导入网表 · 在右侧仿真面板配置服务器与运行';emit();showEnvironment();
     if(snapshot)void sha256(snapshot.text).then(hash=>{if(doc===openedDoc&&context.file?.path===openedDoc.path){context={...context,file:{...context.file,currentTextSha256:hash}};emit();}});
   });
   const aiLoader=whenVisible(ui.slots.ai,async()=>{
-    const module=await import('../remote/panel.js');
-    const handle=module.mountRemoteNode(host);
-    remoteAI=handle;
-    handle.subscribeConnection(()=>{
-      const connected=host.onboarding.getState().connected||host.libraryBridge.getState().connected||Boolean(handle.getConnectionState().connected);
-      $('studio-identity').textContent=connected?'本机已连接':'网页模式';
-      workspaceHub?.update();welcomeGuide?.update();
-    });
-    if(pairedFromOnboarding)void handle.adoptClient(pairedFromOnboarding.client,pairedFromOnboarding.info,{local:pairedFromOnboarding.local});
+    const {mountAiSlot}=await import('../remote/ai-slot.js');
+    aiSlot=mountAiSlot(host);
     workspaceHub?.update();welcomeGuide?.update();
-    return handle;
-  },{onError:panelError});agentAssistance.setLoader(()=>aiLoader.ensure());
+    return aiSlot;
+  },{onError:panelError});
+  host.requestAgentAssistance=async request=>{
+    ui.slots.ai.setVisible(true);
+    const slotHandle=await aiLoader.ensure();
+    const res=slotHandle?.queueDraft?.(request)||{status:'queued',message:'已打开 AI 面板。'};
+    if(res.message)ui.notify(res.message,{kind:'info'});
+    return res;
+  };
   host.getSpiceOwlCircuit=buildSpiceOwlCircuit;
   host.getWorkbenchContext=()=>{
     const activeCircuit=buildSpiceOwlCircuit();
@@ -1383,24 +1108,21 @@ export async function mountStudio({ui:providedUI}={}) {
       ],
     };
   };
-  const activeNodeClient=()=>remoteAI?.getClient?.()||pairedFromOnboarding?.client||null;
   const readHubStatus=()=>{
     const so=host.spiceowlConnector.getState();
-    const ob=host.onboarding.getState(),aiState=remoteAI?.getConnectionState?.()||{};
-    const lib=host.libraryBridge.getState();
     const detail=so.connected
       ? `已复用 SpiceOwl Connector：${so.baseUrl}${so.version?` (v${so.version})`:''}`
-      : (ob.endpoint?'连接器地址：'+ob.endpoint:'');
+      : '';
     return {
-      ai:Boolean(so.connected||aiState.connected),
-      simulation:Boolean(so.connected||ob.connected),
-      library:Boolean(lib.connected),
-      connecting:Boolean(so.connecting||ob.connecting||aiState.connecting),
-      hasLegacyNode:Boolean(activeNodeClient()),
+      ai:Boolean(so.connected),
+      simulation:Boolean(so.connected),
+      library:false,
+      connecting:Boolean(so.connecting),
+      hasLegacyNode:false,
       detail,
     };
   };
-  const subscribeHub=fn=>{const off0=host.spiceowlConnector.subscribe(fn),off1=host.onboarding.subscribe(fn),off2=host.libraryBridge.subscribe(fn),off3=contextAdapter.subscribe(fn);return()=>{off0?.();off1?.();off2?.();off3?.();};};
+  const subscribeHub=fn=>{const off0=host.spiceowlConnector.subscribe(fn),off1=contextAdapter.subscribe(fn);return()=>{off0?.();off1?.();};};
   const onSpiceOwlPaired=client=>{
     $('studio-identity').textContent='本机已连接';
     ui.notify(`已复用本机 SpiceOwl Connector（${client.baseUrl}），仿真、SSH 导入与 AI Agent 已就绪。`);
@@ -1412,15 +1134,6 @@ export async function mountStudio({ui:providedUI}={}) {
     workspaceHub?.update();welcomeGuide?.update();
   };
   const connectDirect=async(opts={})=>{
-    if(opts?.preferredKind==='legacy'){
-      return remoteAI
-        ? remoteAI.connectLocal()
-        : host.onboarding.connect().then(()=>{void aiLoader.ensure();}).catch(e=>{
-            const msg=String(e?.message||e||'');
-            if(/未检测到本机连接助手/.test(msg))workspaceHub?.open({feature:'连接本机连接器'});
-            ui.notify(msg,{kind:'error'});
-          });
-    }
     const soState=host.spiceowlConnector.getState();
     if(soState.connected){
       workspaceHub?.open();
@@ -1456,33 +1169,13 @@ export async function mountStudio({ui:providedUI}={}) {
     }
   };
   host.onConnectSpiceOwl=connectDirect;
-  const agentConnections=mountAgentConnections({
-    registerCommand:host.registerCommand,
-    gateway:{
-      request:async(path,options)=>{
-        const client=activeNodeClient();
-        if(!client)throw Error('请先连接本机连接器后再配置 Agent / MCP。');
-        return client.request(path,options);
-      },
-    },
-  },{
-    onAgentChanged:()=>{
-      void remoteAI?.refreshAccount?.().catch(()=>{});
-      workspaceHub?.update();
-    },
-  });
-  window.addEventListener('pagehide',()=>agentConnections.destroy(),{once:true});
   host.openAgentConnections=()=>{
-    if(host.spiceowlConnector.getState().connected&&!activeNodeClient()){
+    if(host.spiceowlConnector.getState().connected){
       ui.slots.ai.setVisible(true);
       void aiLoader.ensure();
       return;
     }
-    if(!activeNodeClient()){
-      workspaceHub?.requireConnector('配置本机 AI Agent（Codex / Claude / Gemini / OpenCode）与持久化 MCP');
-      return;
-    }
-    agentConnections.show();
+    workspaceHub?.requireConnector('配置本机 AI Agent（Codex / Claude / Gemini / OpenCode）与 MCP');
   };
   workspaceHub=mountWorkspaceHub({
     toolbar:$('studio-toolbar'),
@@ -1491,7 +1184,7 @@ export async function mountStudio({ui:providedUI}={}) {
     getStatus:readHubStatus,
     subscribe:subscribeHub,
     onConnect:connectDirect,
-    onDisconnect:()=>{host.spiceowlConnector.disconnect();remoteAI?.disconnect?.();host.onboarding.disconnect();$('studio-identity').textContent='网页模式';},
+    onDisconnect:()=>{host.spiceowlConnector.disconnect();$('studio-identity').textContent='网页模式';},
     onOpenConnections:host.openAgentConnections,
     onOpenAI:()=>{ui.slots.ai.setVisible(true);void aiLoader.ensure();},
     onOpenSimulation:()=>{showSpiceOwl();},
@@ -1499,7 +1192,7 @@ export async function mountStudio({ui:providedUI}={}) {
   importedLayoutActions=mountImportedLayoutActions({
     getImported:()=>importedProject,
     getCurrentText:()=>host.getOnboardingSource()?.text||importedProject?.text||'',
-    libraryBridge:host.libraryBridge,
+    libraryBridge:null,
     getLibraries:()=>libraryManager?.getLibraries?.()||[],
     notify:ui.notify,
     onRelayout:async({layout})=>{
@@ -1544,22 +1237,12 @@ export async function mountStudio({ui:providedUI}={}) {
       fit();
       $('studio-native-note').textContent=`${importedProject.label} · RNL Solver (${layout}) 已自动绘图（${solved.stats.placedInstances}/${solved.stats.instances} 器件，${solved.durationMs}ms）`;
       ui.notify(`RNL Solver (${layout}) 已完成自动布局与布线（${solved.stats.placedInstances}/${solved.stats.instances} 器件，${solved.durationMs}ms）。`);
-      if(host.onboarding.getState().connected){
-        void host.onboarding.inspectNetlist({
-          file_name:importedProject.fileName,
-          text:solved.text,
-          mode:'agent-tb',
-          ...(importedProject.supportCount?{support_files:importedProject.supportFiles}:{}),
-        }).catch(()=>{});
-      }
     },
     onAskAgent:async({prompt,imported})=>{
-      if(!host.spiceowlConnector.getState().connected&&!activeNodeClient()){
+      if(!host.spiceowlConnector.getState().connected){
         workspaceHub?.requireConnector('调用本机 AI Agent 优化当前原理图 RNL 布局');
         return;
       }
-      ui.slots.ai.setVisible(true);
-      await aiLoader.ensure();
       await host.requestAgentAssistance({
         kind:'schematic_layout',
         prompt,
@@ -1577,37 +1260,10 @@ export async function mountStudio({ui:providedUI}={}) {
       if(libraryManager?.openProjectTop)await libraryManager.openProjectTop(libraryId,cellId);
     },
   });
-  const unifiedSshOnboarding={
-    getState:()=>{
-      const so=host.spiceowlConnector.getState();
-      if(so.connected){
-        return {
-          connected:true,
-          connecting:Boolean(so.connecting),
-          endpoint:so.baseUrl||'',
-          capabilities:{
-            simulation_onboarding_ssh_import:true,
-            local_ssh_setup:true,
-            ...(so.capabilities||{}),
-          },
-        };
-      }
-      return host.onboarding.getState();
-    },
-    listSshAliases:()=>host.spiceowlConnector.getState().connected?host.spiceowlConnector.listSshAliases():host.onboarding.listSshAliases(),
-    openSshSetup:opts=>host.spiceowlConnector.getState().connected?host.spiceowlConnector.openSshSetup(opts):host.onboarding.openSshSetup(opts),
-    browseRemoteNetlists:args=>host.spiceowlConnector.getState().connected?host.spiceowlConnector.browseRemoteNetlists(args):host.onboarding.browseRemoteNetlists(args),
-    importRemoteNetlist:args=>host.spiceowlConnector.getState().connected?host.spiceowlConnector.importRemoteNetlist(args):host.onboarding.importRemoteNetlist(args),
-    exportRemoteSchematic:args=>host.spiceowlConnector.getState().connected?host.spiceowlConnector.exportRemoteSchematic(args):host.onboarding.exportRemoteSchematic(args),
-  };
   projectImporter=createProjectImporter({
     doc:document,
-    onboarding:unifiedSshOnboarding,
-    getConnected:()=>Boolean(host.spiceowlConnector.getState().connected||host.onboarding.getState().connected),
-    subscribe:subscribeHub,
-    onConnect:connectDirect,
-    onOpenHub:()=>workspaceHub?.open({feature:'从 SSH 服务器浏览并导入网表'}),
     onImport:importNetlistProject,
+    onOpenRemoteLibrary:()=>libraryManager.openRemote(),
     getSavedSnapshot:loadImportedSnapshot,
     notify:ui.notify,
   });
@@ -1621,14 +1277,14 @@ export async function mountStudio({ui:providedUI}={}) {
     onConnect:connectDirect,
     onOpenProject:item=>host.openProjectCanvas(item),
     onImportLocal:()=>projectImporter.openLocal(),
-    onImportSsh:()=>projectImporter.openSsh(),
+    onImportSsh:()=>libraryManager.openRemote(),
     onBrowseProjects:()=>libraryManager.show(),
     onOpenAI:()=>{ui.slots.ai.setVisible(true);void aiLoader.ensure();},
     onOpenSimulation:()=>{showSpiceOwl();},
     onOpenHub:()=>workspaceHub?.open(),
   });
   host.requireLocalConnector=feature=>workspaceHub?.requireConnector(feature);
-  const versionLoader=whenVisible(ui.slots.versions,async()=>{const {mountLibraryVersions}=await import('../library/versions.js');libraryVersions=mountLibraryVersions({element:ui.slots.versions.element,getSelection:libraryVersionSelection,subscribeSelection:fn=>contextAdapter.subscribe(fn),bridge:host.libraryBridge,notify:ui.notify,onBrowse:()=>libraryManager.show(),onOpenWorking:openWorkingLibrary,deferLoad:true,onActivate:ensureVersionSelection});return libraryVersions;},{onError:panelError});
+  const versionLoader=whenVisible(ui.slots.versions,async()=>{const {mountLibraryVersions}=await import('../library/versions.js');libraryVersions=mountLibraryVersions({element:ui.slots.versions.element,getSelection:libraryVersionSelection,subscribeSelection:fn=>contextAdapter.subscribe(fn),bridge:null,notify:ui.notify,onBrowse:()=>libraryManager.show(),onOpenWorking:null,deferLoad:true,onActivate:ensureVersionSelection});return libraryVersions;},{onError:panelError});
   setPane('files');setBackground('light',{persist:false});
   await openSource(referenceSource(source),false);
   if(!doc||doc.failed||doc.diagnostics.some(d=>d.severity==='error'))throw Error('5T-OTA schematic failed to compile');
@@ -1642,8 +1298,6 @@ export async function mountStudio({ui:providedUI}={}) {
         workspaceHub?.update();welcomeGuide?.update();
       }
     }).catch(()=>{});
-  }else if(loadSessionGrant(window.sessionStorage)){
-    void aiLoader.ensure().then(handle=>handle?.tryResumeSession?.()).catch(()=>{});
   }
   ui.notify('5T-OTA 参考工程已就绪（ngspice-47 实跑 AC/TRAN/DC/CMRR/PSRR/Noise）；点击底栏可回放协同步骤。');
   // Auto-show two voltage references after the shared catalog has loaded.

@@ -26,7 +26,7 @@ async function start(){
   // Circuit progress stays inside its panel; menus and other windows remain usable.
   document.querySelector('main.drawing').append(template.getElementById('loading'));
   attachSchematicChrome();
-  const controller=new URLSearchParams(location.search).get('demo')==='1'?import('../demo/main.js'):import('./main.js');
+  const controller=import('../demo/main.js');
   const [,module]=await Promise.all([import('./schematic.js').then(adapter=>adapter.startSchematic()),controller]);
   app.classList.remove('workbench-component-loading');app.removeAttribute('aria-busy');app.inert=false;
   window.dispatchEvent(new Event('resize'));
