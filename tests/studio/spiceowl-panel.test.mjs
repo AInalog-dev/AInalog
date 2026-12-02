@@ -385,6 +385,10 @@ test('compact 2-tab SpiceOwl panel merges connection+servers and omits simulatio
       calls.fastReports.push(runId);
       return { ok: true };
     },
+    watchToggle: async enabled => {
+      summaryData.watch.enabled = Boolean(enabled);
+      return { enabled: summaryData.watch.enabled };
+    },
     aiReportUrl: runId => `http://127.0.0.1:8765/api/direct/runs/${runId}/ai-report.html?token=tok`,
   };
 
@@ -403,87 +407,104 @@ test('compact 2-tab SpiceOwl panel merges connection+servers and omits simulatio
   await panel.refresh();
   const flush = () => new Promise(r => setTimeout(r, 0));
 
-  // Only 2 compact tabs: 服务器 (hosts) + 总览 (overview); no simulation config tab
-  const navTabs = container.queryAll(n => n.classList?.contains('cg-so-mini-tab'));
-  assert.deepEqual(navTabs.map(n => n.dataset.page), ['hosts', 'overview']);
-  assert.equal(panel.getState().activePage, 'hosts');
-  assert.equal(container.queryAll(n => n.dataset?.action === 'submit-sim').length, 0);
+  try {
+    // Only 2 compact tabs: 服务器 (hosts) + 仿真历史 (overview); no simulation config tab
+    const navTabs = container.queryAll(n => n.classList?.contains('cg-so-mini-tab'));
+    assert.deepEqual(navTabs.map(n => n.dataset.page), ['hosts', 'overview']);
+    const tab2Label = navTabs[1].queryAll(n => n.classList?.contains('cg-so-mini-tab-label'))[0];
+    assert.equal(tab2Label?.textContent, '仿真历史');
+    assert.equal(panel.getState().activePage, 'hosts');
+    assert.equal(container.queryAll(n => n.dataset?.action === 'submit-sim').length, 0);
 
-  // Unified Tab 1 (服务器): scan pool, expand connected host -> probe & disconnect, quick-connect unconnected alias
-  container.queryAll(n => n.dataset?.action === 'scan-hosts')[0].click();
-  await flush();
-  assert.deepEqual(calls.scanned, ['all']);
+    // One-click night-watch toggle flips watch script state immediately
+    const watchBtnOff = container.queryAll(n => n.dataset?.action === 'watch-toggle')[0];
+    assert.ok(watchBtnOff);
+    assert.equal(watchBtnOff.getAttribute('aria-pressed'), 'false');
+    watchBtnOff.click();
+    await flush();
+    const watchBtnOn = container.queryAll(n => n.dataset?.action === 'watch-toggle')[0];
+    assert.equal(watchBtnOn.getAttribute('aria-pressed'), 'true');
+    assert.equal(summaryData.watch.enabled, true);
+    watchBtnOn.click();
+    await flush();
+    assert.equal(summaryData.watch.enabled, false);
 
-  container.queryAll(n => n.dataset?.action === 'host-expand')[0].click();
-  container.queryAll(n => n.dataset?.action === 'host-probe')[0].click();
-  await flush();
-  assert.deepEqual(calls.probed, ['thu-qing']);
+    // Unified Tab 1 (服务器): scan pool, expand connected host -> probe & disconnect, quick-connect unconnected alias
+    container.queryAll(n => n.dataset?.action === 'scan-hosts')[0].click();
+    await flush();
+    assert.deepEqual(calls.scanned, ['all']);
 
-  const disconnectBtn = container.queryAll(n => n.dataset?.action === 'host-toggle' && n.dataset.alias === 'thu-qing')[0];
-  assert.ok(disconnectBtn);
-  disconnectBtn.click();
-  await flush();
-  assert.deepEqual(calls.disconnected, ['thu-qing']);
-  assert.equal(panel.getState().overlayOpen, false);
+    container.queryAll(n => n.dataset?.action === 'host-expand')[0].click();
+    container.queryAll(n => n.dataset?.action === 'host-probe')[0].click();
+    await flush();
+    assert.deepEqual(calls.probed, ['thu-qing']);
 
-  const unconnectedChip = container.queryAll(n => n.dataset?.action === 'host-toggle' && n.dataset.alias === 'thu-ming')[0];
-  assert.ok(unconnectedChip);
-  unconnectedChip.click();
-  await flush();
-  assert.deepEqual(calls.connected, ['thu-ming']);
-  assert.equal(panel.getState().overlayOpen, false);
+    const disconnectBtn = container.queryAll(n => n.dataset?.action === 'host-toggle' && n.dataset.alias === 'thu-qing')[0];
+    assert.ok(disconnectBtn);
+    disconnectBtn.click();
+    await flush();
+    assert.deepEqual(calls.disconnected, ['thu-qing']);
+    assert.equal(panel.getState().overlayOpen, false);
 
-  // + 添加 SSH ↗ opens dedicated popup (never full overlay)
-  const addSshBtn = container.queryAll(n => n.dataset?.action === 'ssh-wizard')[0];
-  addSshBtn.click();
-  assert.equal(calls.external.length, 1);
-  assert.equal(calls.external[0].url, 'http://127.0.0.1:8765/ssh/setup');
-  assert.equal(calls.external[0].opts?.popup, true);
-  assert.equal(calls.external[0].opts?.allowOpener, true);
-  assert.equal(panel.getState().overlayOpen, false);
+    const unconnectedChip = container.queryAll(n => n.dataset?.action === 'host-toggle' && n.dataset.alias === 'thu-ming')[0];
+    assert.ok(unconnectedChip);
+    unconnectedChip.click();
+    await flush();
+    assert.deepEqual(calls.connected, ['thu-ming']);
+    assert.equal(panel.getState().overlayOpen, false);
 
-  // Slim circuit sync strip syncs in place without opening overlay
-  const syncBtn = container.queryAll(n => n.dataset?.action === 'sync-circuit')[0];
-  syncBtn.click();
-  await flush();
-  assert.equal(calls.synced.length, 1);
-  assert.equal(panel.getState().overlayOpen, false);
+    // + 添加 SSH ↗ opens dedicated popup (never full overlay)
+    const addSshBtn = container.queryAll(n => n.dataset?.action === 'ssh-wizard')[0];
+    addSshBtn.click();
+    assert.equal(calls.external.length, 1);
+    assert.equal(calls.external[0].url, 'http://127.0.0.1:8765/ssh/setup');
+    assert.equal(calls.external[0].opts?.popup, true);
+    assert.equal(calls.external[0].opts?.allowOpener, true);
+    assert.equal(panel.getState().overlayOpen, false);
 
-  // Legacy aliases normalize cleanly: quickstart -> hosts, direct -> overview
-  panel.setPage('quickstart');
-  assert.equal(panel.getState().activePage, 'hosts');
-  panel.setPage('direct');
-  assert.equal(panel.getState().activePage, 'overview');
+    // Slim circuit sync strip syncs in place without opening overlay
+    const syncBtn = container.queryAll(n => n.dataset?.action === 'sync-circuit')[0];
+    syncBtn.click();
+    await flush();
+    assert.equal(calls.synced.length, 1);
+    assert.equal(panel.getState().overlayOpen, false);
 
-  // Tab 2 (总览): inspect run inline, open standalone AI report directly, open waveforms directly, cancel active run
-  const readyToggle = container.queryAll(n => n.dataset?.action === 'run-toggle' && n.dataset.runId === 'sim-ready')[0];
-  readyToggle.click();
-  await flush();
-  assert.deepEqual(calls.inspected, ['sim-ready']);
+    // Legacy aliases normalize cleanly: quickstart -> hosts, direct -> overview
+    panel.setPage('quickstart');
+    assert.equal(panel.getState().activePage, 'hosts');
+    panel.setPage('direct');
+    assert.equal(panel.getState().activePage, 'overview');
 
-  const repBtns = container.queryAll(n => n.dataset?.action === 'run-report');
-  repBtns[0].click(); // sim-ready already has report -> opens standalone HTML directly
-  assert.equal(calls.external.at(-1).url, 'http://127.0.0.1:8765/api/direct/runs/sim-ready/ai-report.html?token=tok');
-  assert.equal(panel.getState().overlayOpen, false);
+    // Tab 2 (仿真历史): inspect run inline, open standalone AI report directly, open waveforms directly, cancel active run
+    const readyToggle = container.queryAll(n => n.dataset?.action === 'run-toggle' && n.dataset.runId === 'sim-ready')[0];
+    readyToggle.click();
+    await flush();
+    assert.deepEqual(calls.inspected, ['sim-ready']);
 
-  repBtns[1].click(); // sim-live has no report yet -> generates fast report then opens standalone HTML
-  await flush();
-  assert.deepEqual(calls.fastReports, ['sim-live']);
-  assert.equal(calls.external.at(-1).url, 'http://127.0.0.1:8765/api/direct/runs/sim-live/ai-report.html?token=tok');
-  assert.equal(panel.getState().overlayOpen, false);
+    const repBtns = container.queryAll(n => n.dataset?.action === 'run-report');
+    repBtns[0].click(); // sim-ready already has report -> opens standalone HTML directly
+    assert.equal(calls.external.at(-1).url, 'http://127.0.0.1:8765/api/direct/runs/sim-ready/ai-report.html?token=tok');
+    assert.equal(panel.getState().overlayOpen, false);
 
-  container.queryAll(n => n.dataset?.action === 'run-waveforms')[0].click();
-  assert.equal(calls.waveforms.length, 1);
-  assert.equal(calls.waveforms[0].rid, 'sim-ready');
+    repBtns[1].click(); // sim-live has no report yet -> generates fast report then opens standalone HTML
+    await flush();
+    assert.deepEqual(calls.fastReports, ['sim-live']);
+    assert.equal(calls.external.at(-1).url, 'http://127.0.0.1:8765/api/direct/runs/sim-live/ai-report.html?token=tok');
+    assert.equal(panel.getState().overlayOpen, false);
 
-  container.queryAll(n => n.dataset?.action === 'run-cancel')[0].click();
-  await flush();
-  assert.deepEqual(calls.runActions, [{ runId: 'sim-live', op: 'cancel' }]);
-  assert.equal(panel.getState().overlayOpen, false);
+    container.queryAll(n => n.dataset?.action === 'run-waveforms')[0].click();
+    assert.equal(calls.waveforms.length, 1);
+    assert.equal(calls.waveforms[0].rid, 'sim-ready');
 
-  // Popup ssh.updated message refreshes cleanly without crashing
-  win.emit('message', { origin: 'http://127.0.0.1:8765', data: { type: 'spiceowl.ssh.updated' } });
-  await flush();
+    container.queryAll(n => n.dataset?.action === 'run-cancel')[0].click();
+    await flush();
+    assert.deepEqual(calls.runActions, [{ runId: 'sim-live', op: 'cancel' }]);
+    assert.equal(panel.getState().overlayOpen, false);
 
-  panel.destroy();
+    // Popup ssh.updated message refreshes cleanly without crashing
+    win.emit('message', { origin: 'http://127.0.0.1:8765', data: { type: 'spiceowl.ssh.updated' } });
+    await flush();
+  } finally {
+    panel.destroy();
+  }
 });

@@ -7,9 +7,6 @@ body.ic-studio.ic-dockview {
   color: var(--cd-ink, #162831);
   overflow: hidden;
 }
-body.ic-studio.ic-dockview.has-welcome-guide {
-  grid-template-rows: 38px auto minmax(0, 1fr) 24px;
-}
 body.ic-dockview > .studio-brand {
   grid-row: 1;
   grid-column: 1;
@@ -85,9 +82,6 @@ body.ic-dockview > #app {
   grid-row: 2;
   grid-column: 1 / -1;
 }
-body.ic-dockview.has-welcome-guide #cg-welcome-guide { grid-row: 2; grid-column: 1 / -1; }
-body.ic-dockview.has-welcome-guide #studio-dockview { grid-row: 3; grid-column: 1 / -1; }
-body.ic-dockview.has-welcome-guide > .statusbar { grid-row: 4; grid-column: 1 / -1; }
 
 body.ic-dockview .studio-toolbar label {
   font-size: 11px;
@@ -125,14 +119,6 @@ body.ic-dockview #studio-toolbar #studio-library-button {
 body.ic-dockview #studio-toolbar #studio-library-button:hover {
   background: var(--cd-surface-hover, #e8f3ee);
   border-color: var(--cd-accent-line, #afd8c7);
-}
-body.ic-dockview #studio-toolbar #studio-welcome-button {
-  order: 7;
-  height: 26px;
-  padding: 0 8px;
-  box-sizing: border-box;
-  border-radius: 6px;
-  font-size: 11px;
 }
 body.ic-dockview #studio-toolbar .studio-workflow-link {
   order: 8;
@@ -865,8 +851,7 @@ body.ic-dockview .wf-minimal .wf-run-actions { display: flex; justify-content: f
 }
 @media (max-width: 1120px) {
   body.ic-dockview #menubar .menu-title { padding: 3px 4px; font-size: 11px; }
-  body.ic-dockview #studio-toolbar .demo-link,
-  body.ic-dockview #studio-toolbar #studio-welcome-button { display: none; }
+  body.ic-dockview #studio-toolbar .demo-link { display: none; }
   body.ic-dockview .studio-toolbar .studio-entry-label { display: none; }
 }
 @media (max-width: 960px) {

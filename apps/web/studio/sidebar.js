@@ -21,11 +21,8 @@ export function mountSchematicSidebar({
   getProjectState=()=>({}),
   onOpenLibraryManager=null,
   onOpenLocalLibrary=null,
-  onOpenRemoteLibrary=null,
   isRemoteLibraryConnected=()=>false,
-  onOpenImport=null,
   onOpenCell=null,
-  onOpenQuickProject=null,
   onOpenVerilogA=null,
   onOpenSchematic=null,
   resolveVerilogA=null,
@@ -135,10 +132,43 @@ export function mountSchematicSidebar({
   const storedWidth=load('sidebar-width',null);
   applyWidth(storedWidth&&Number(storedWidth)>=200?Number(storedWidth):SIDEBAR_DEFAULT_WIDTH,{persist:false});
 
-  // --- 2. Clean single-purpose header: Library Manager + width/hide controls (hide unused RNL tabs) ---
+  // --- 2. Compact header: distinctive iconic Library Manager button + width/hide controls (hide unused RNL tabs) ---
   sidebar.classList.add('cg-sidebar-clean');
-  const sideTitle=el('span','Library Manager','cg-side-title');
-  sideHead.insertBefore(sideTitle,viewTabs);
+  const libIconBtn=el('button',undefined,'cg-lib-icon-btn');
+  libIconBtn.type='button';
+  libIconBtn.dataset.action='open-library-manager';
+  libIconBtn.setAttribute('aria-label','打开 Library Manager（本地电路库、远端服务器库与导入本地网表）');
+  libIconBtn.title='打开 Library Manager（本地电路库 · 远端服务器库 · 导入本地网表）';
+  const SVG_NS='http://www.w3.org/2000/svg';
+  const libSvg=document.createElementNS(SVG_NS,'svg');
+  libSvg.setAttribute('class','cg-lib-svg');
+  libSvg.setAttribute('viewBox','0 0 18 18');
+  libSvg.setAttribute('width','15');
+  libSvg.setAttribute('height','15');
+  libSvg.setAttribute('fill','none');
+  libSvg.setAttribute('stroke','currentColor');
+  libSvg.setAttribute('stroke-width','1.6');
+  libSvg.setAttribute('stroke-linecap','round');
+  libSvg.setAttribute('stroke-linejoin','round');
+  libSvg.setAttribute('aria-hidden','true');
+  for(const [tag,attrs] of [
+    ['rect',{x:'2.2',y:'2.6',width:'3.6',height:'10.8',rx:'0.8'}],
+    ['rect',{x:'7',y:'2.6',width:'3.6',height:'10.8',rx:'0.8'}],
+    ['path',{d:'M12 3.3l3.1 10.1'}],
+    ['path',{d:'M1.8 15.6h14.4'}],
+  ]){
+    const node=document.createElementNS(SVG_NS,tag);
+    for(const [k,v] of Object.entries(attrs))node.setAttribute(k,v);
+    libSvg.append(node);
+  }
+  const libDot=el('span',undefined,'cg-lib-remote-dot');
+  libDot.hidden=true;
+  libIconBtn.append(libSvg,el('span','电路库','cg-lib-icon-label'),libDot);
+  libIconBtn.addEventListener('click',()=>{
+    if(typeof onOpenLibraryManager==='function')onOpenLibraryManager();
+    else onOpenLocalLibrary?.();
+  });
+  sideHead.insertBefore(libIconBtn,viewTabs);
 
   const headActions=el('div',undefined,'cg-side-head-actions');
   headActions.append(widthToggle);
@@ -157,7 +187,7 @@ export function mountSchematicSidebar({
     setProblems(issues.length>0,false);
   }
 
-  // --- 3. Library Manager (Local & Remote) + Circuit Hierarchy Explorer inside `#pane-files` ---
+  // --- 3. Compact Project Header + Circuit Hierarchy Explorer inside `#pane-files` ---
   // Keep vendored RNL's raw file-pool controls mounted in a hidden container so internal IDs stay intact.
   const existingPoolNodes=[...paneFiles.children].filter(node=>!node.classList.contains('cg-library-entry')&&!node.classList.contains('cg-project-explorer')&&!node.classList.contains('cg-pool-hidden'));
   const oldEntry=paneFiles.querySelector('.cg-library-entry');
@@ -173,46 +203,14 @@ export function mountSchematicSidebar({
   paneFiles.prepend(explorer);
   paneFiles.append(hiddenPool);
 
-  // Build persistent header + search + scrollable hierarchy body inside explorer
+  // Build slim project header + search + scrollable hierarchy body inside explorer
   const header=el('div',undefined,'cg-exp-header');
   const titleRow=el('div',undefined,'cg-exp-title-row');
   const titleText=el('strong','','cg-exp-title');
   const badgeText=el('span','','cg-exp-badge');
   titleRow.append(titleText,badgeText);
   const subtitleText=el('div','','cg-exp-subtitle');
-
-  const libRow=el('div',undefined,'cg-exp-actions');
-  const localLibBtn=el('button','本地电路库','cg-exp-btn cg-exp-btn-primary');
-  localLibBtn.type='button';
-  localLibBtn.dataset.action='open-local-library';
-  localLibBtn.title='打开 Library Manager 浏览本地电路库与公开参考项目';
-  localLibBtn.addEventListener('click',()=>{
-    if(typeof onOpenLocalLibrary==='function')onOpenLocalLibrary();
-    else onOpenLibraryManager?.();
-  });
-  libRow.append(localLibBtn);
-
-  let remoteLibBtn=null,remoteDot=null;
-  if(typeof onOpenRemoteLibrary==='function'){
-    remoteLibBtn=el('button',undefined,'cg-exp-btn cg-exp-btn-remote');
-    remoteLibBtn.type='button';
-    remoteLibBtn.dataset.action='open-remote-library';
-    remoteLibBtn.title='浏览已连接远端 EDA 服务器上的电路库、cds.lib 与 Virtuoso schematic';
-    remoteDot=el('span',undefined,'cg-exp-remote-dot');
-    remoteLibBtn.append(remoteDot,document.createTextNode('远端服务器库'));
-    remoteLibBtn.addEventListener('click',()=>onOpenRemoteLibrary());
-    libRow.append(remoteLibBtn);
-  }
-
-  header.append(titleRow,subtitleText,libRow);
-  if(typeof onOpenImport==='function'){
-    const importBtn=el('button','+ 导入本地网表','cg-exp-btn cg-exp-btn-subtle');
-    importBtn.type='button';
-    importBtn.dataset.action='open-local-import';
-    importBtn.title='从本机导入 Spectre / SPICE / RNL 网表或项目文件夹';
-    importBtn.addEventListener('click',()=>onOpenImport());
-    header.append(importBtn);
-  }
+  header.append(titleRow,subtitleText);
 
   const searchWrap=el('div',undefined,'cg-exp-search');
   const searchInput=document.createElement('input');
@@ -392,21 +390,6 @@ export function mountSchematicSidebar({
       list.append(el('p',isFiltering?'没有匹配的电路实例或模块。':'当前尚未打开电路原理图。','cg-exp-empty'));
     }
     section.append(list);
-
-    if(!isFiltering&&treeModel.totalLevels<=1&&treeModel.root){
-      const hint=el('div',undefined,'cg-exp-flat-hint');
-      hint.append(el('span','当前电路为单层结构，无嵌套子模块。'));
-      if(typeof onOpenQuickProject==='function'){
-        const state=getProjectState()||{};
-        if(state.isReference||doc?.path==='/circuitgit-demo.scs'){
-          const quickBtn=el('button','打开 1G 12-bit ADC 查看多层层级 →','cg-exp-link-btn');
-          quickBtn.type='button';
-          quickBtn.addEventListener('click',()=>onOpenQuickProject());
-          hint.append(quickBtn);
-        }
-      }
-      section.append(hint);
-    }
     return section;
   }
 
@@ -495,14 +478,12 @@ export function mountSchematicSidebar({
   function renderExplorer(){
     if(disposed)return;
     const state=getProjectState()||{};
-    if(remoteLibBtn&&remoteDot){
-      const online=Boolean(isRemoteLibraryConnected?.());
-      remoteDot.classList.toggle('is-online',online);
-      remoteLibBtn.classList.toggle('is-online',online);
-      remoteLibBtn.title=online
-        ? '已连接本机连接器 · 点击浏览远端服务器电路库'
-        : '未连接本机连接器 · 点击连接并浏览远端服务器电路库';
-    }
+    const online=Boolean(isRemoteLibraryConnected?.());
+    libDot.hidden=!online;
+    libIconBtn.classList.toggle('is-online',online);
+    libIconBtn.title=online
+      ? '打开 Library Manager（本地电路库 · 远端服务器库已连接 · 导入本地网表）'
+      : '打开 Library Manager（本地电路库 · 远端服务器库 · 导入本地网表）';
     if(doc!==lastDocRef){
       const sameDocumentPath=Boolean(doc?.path&&doc.path===lastDocPath);
       lastDocRef=doc;
@@ -577,7 +558,7 @@ export function mountSchematicSidebar({
       vsplit.removeEventListener('pointerup',onSplitterPointerUp);
       vsplit.removeEventListener('pointercancel',onSplitterPointerUp);
       sidebar.classList.remove('cg-sidebar-clean');
-      sideTitle.remove();
+      libIconBtn.remove();
       headActions.remove();
       explorer.remove();
       for(const node of [...hiddenPool.children])paneFiles.append(node);

@@ -4,7 +4,7 @@ export const SVG_NS = 'http://www.w3.org/2000/svg';
 
 export const SPICEOWL_PAGES = [
   { id: 'hosts', label: '连接与服务器', short: '服务器' },
-  { id: 'overview', label: '仿真总览', short: '总览' },
+  { id: 'overview', label: '仿真历史', short: '仿真历史' },
 ];
 
 export function normalizeSpiceOwlPage(page) {

@@ -42,7 +42,7 @@ export function mountLibraryManager({
   const css=el('link');css.rel='stylesheet';css.href=new URL('./style.css',import.meta.url).href;document.head.append(css);
   const dialog=el('dialog',undefined,'cg-library-manager');dialog.setAttribute('aria-label','Library Manager');
 
-  // Header with Local vs Remote Library tabs
+  // Header with Local vs Remote Library tabs + Import Local Netlist unified in one Library Manager
   const head=el('header'),headLeft=el('div',undefined,'cg-library-head-left'),title=el('h2','Library Manager');
   const scopeTabs=el('div',undefined,'cg-library-scope-tabs');scopeTabs.setAttribute('role','tablist');
   const localTabBtn=el('button',undefined,'cg-library-scope-tab is-active');localTabBtn.type='button';localTabBtn.setAttribute('role','tab');localTabBtn.setAttribute('aria-selected','true');localTabBtn.dataset.scope='local';localTabBtn.append(document.createTextNode('本地电路库'));
@@ -51,7 +51,17 @@ export function mountLibraryManager({
   remoteTabBtn.append(document.createTextNode('远端服务器库'),remoteTabBadge);
   if(remoteLibrary){scopeTabs.append(localTabBtn,remoteTabBtn);}else{scopeTabs.hidden=true;}
   headLeft.append(title,scopeTabs);
-  const close=button('关闭',()=>dialog.close());head.append(headLeft,close);
+  const headRight=el('div',undefined,'cg-library-head-right');
+  if(typeof onImportLocal==='function'){
+    const importLocalBtn=button('+ 导入本地网表',()=>{dialog.close();onImportLocal();});
+    importLocalBtn.className='cg-library-import-btn';
+    importLocalBtn.dataset.action='import-local-netlist';
+    importLocalBtn.title='从本机导入 Spectre / SPICE / RNL 网表或项目文件夹';
+    headRight.append(importLocalBtn);
+  }
+  const close=button('关闭',()=>dialog.close());
+  headRight.append(close);
+  head.append(headLeft,headRight);
 
   // --- Pane 1: Local / Built-in Libraries ---
   const localPane=el('div',undefined,'cg-library-pane');localPane.dataset.scopePane='local';
@@ -59,10 +69,6 @@ export function mountLibraryManager({
   const archiveLabel=el('label',undefined,'cg-library-archive-toggle'),archiveToggle=document.createElement('input');archiveToggle.type='checkbox';archiveToggle.checked=false;archiveLabel.append(archiveToggle,document.createTextNode('显示历史归档'));archiveLabel.hidden=true;
   const refresh=button('刷新目录',()=>void load());
   tools.append(search,archiveLabel,refresh);
-  if(typeof onImportLocal==='function'){
-    const importLocalBtn=button('+ 导入本地网表',()=>{dialog.close();onImportLocal();});
-    tools.append(importLocalBtn);
-  }
   const reference=button('打开 5T-OTA',()=>void openReference());
   if(typeof onReference==='function')tools.append(reference);
   const crudBar=el('div',undefined,'cg-library-crud-bar');

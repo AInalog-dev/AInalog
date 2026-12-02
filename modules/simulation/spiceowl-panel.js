@@ -352,14 +352,21 @@ export function mountSpiceOwlPanel(container, {
   }
 
   async function toggleNightWatch() {
-    if (!state.connected || !state.summary) return;
+    if (!state.connected || !state.summary || state.togglingWatch) return;
     const next = !Boolean(state.summary.watch?.enabled);
     state.togglingWatch = true;
     render();
     try {
-      await adapter.watchToggle(next);
+      const res = await adapter.watchToggle(next, next ? 'ChipDock 一键开启夜间值守' : 'ChipDock 一键关闭夜间值守');
       if (disposed) return;
-      notify(next ? '已开启 SpiceOwl 夜间值守 (night_watch.py)。' : '已暂停 SpiceOwl 夜间值守。');
+      const confirmed = typeof res?.enabled === 'boolean' ? res.enabled : next;
+      if (state.summary) {
+        state.summary = {
+          ...state.summary,
+          watch: { ...(state.summary.watch || {}), enabled: confirmed },
+        };
+      }
+      notify(confirmed ? '已开启 SpiceOwl 夜间值守脚本 (night_watch.py)。' : '已关闭 SpiceOwl 夜间值守脚本。');
       await refresh({ silent: true });
     } catch (error) {
       notify('切换夜间值守失败：' + (error?.message || error), { kind: 'error' });
@@ -751,11 +758,18 @@ export function mountSpiceOwlPanel(container, {
     const headRight = el('div', 'cg-so-head-actions');
     if (state.connected && s?.running) {
       const watchEnabled = Boolean(s.watch?.enabled);
-      const watchBtn = el('button', `cg-so-watch-chip ${watchEnabled ? 'is-on' : ''}`, `值守: ${watchEnabled ? '开' : '关'}`);
+      const watchBtn = el('button', `cg-so-watch-chip ${watchEnabled ? 'is-on' : 'is-off'}`);
       watchBtn.type = 'button';
       watchBtn.dataset.action = 'watch-toggle';
+      watchBtn.setAttribute('aria-pressed', String(watchEnabled));
       watchBtn.disabled = state.togglingWatch;
-      watchBtn.title = '切换夜间值守 (night_watch.py)';
+      watchBtn.title = watchEnabled
+        ? '夜间值守已开启 · 点击一键关闭值守脚本 (night_watch.py)'
+        : '夜间值守已关闭 · 点击一键开启值守脚本 (night_watch.py)';
+      watchBtn.append(
+        el('span', `cg-so-watch-track ${watchEnabled ? 'is-on' : ''}`, ''),
+        el('span', 'cg-so-watch-text', state.togglingWatch ? '切换中…' : `值守: ${watchEnabled ? '开' : '关'}`),
+      );
       watchBtn.onclick = () => { void toggleNightWatch(); };
       headRight.append(watchBtn);
     }
@@ -778,7 +792,7 @@ export function mountSpiceOwlPanel(container, {
     miniHead.append(headLeft, headRight);
     root.append(miniHead);
 
-    // 2. Clean 2-Tab Bar: 连接与服务器 + 仿真总览
+    // 2. Clean 2-Tab Bar: 连接与服务器 + 仿真历史
     const activePage = normalizeSpiceOwlPage(state.activePage);
     state.activePage = activePage;
     const miniTabs = el('nav', 'cg-so-mini-tabs');
@@ -1014,7 +1028,7 @@ export function mountSpiceOwlPanel(container, {
       body.append(poolCard);
       body.append(renderCircuitStrip());
     } else {
-      // Tab 2: 仿真总览 — inline run details, direct standalone report, direct waveforms & run controls
+      // Tab 2: 仿真历史 — inline run details, direct standalone report, direct waveforms & run controls
       const runs = Array.isArray(s?.runs) ? s.runs.slice(0, 8) : [];
       const runsCard = el('section', 'cg-so-card');
       const runsHead = el('div', 'cg-so-head');
@@ -1024,7 +1038,7 @@ export function mountSpiceOwlPanel(container, {
       refRunsBtn.disabled = state.loading;
       refRunsBtn.onclick = () => { void refresh(); };
       runsHead.append(
-        el('strong', 'cg-so-subhead', `仿真任务 (${s?.total_runs_count || 0})`),
+        el('strong', 'cg-so-subhead', `仿真历史 (${s?.total_runs_count || 0})`),
         refRunsBtn,
       );
       runsCard.append(runsHead);

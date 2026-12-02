@@ -205,7 +205,13 @@ export function createSpiceOwlAdapter({
         const runs = rawRuns.map(summarizeRun);
         const aliases = Array.isArray(wizRes?.ssh_aliases) ? wizRes.ssh_aliases : [];
         const watchEvents = Array.isArray(watchEvRes?.events) ? watchEvRes.events : [];
-        const watchCfg = watchScriptRes?.config && typeof watchScriptRes.config === 'object' ? watchScriptRes.config : {};
+        const watchScript = watchScriptRes?.script && typeof watchScriptRes.script === 'object'
+          ? watchScriptRes.script
+          : (watchScriptRes && typeof watchScriptRes === 'object' ? watchScriptRes : {});
+        const watchCfg = watchScript.config && typeof watchScript.config === 'object' ? watchScript.config : {};
+        const watchEnabled = watchCfg.enabled !== undefined
+          ? Boolean(watchCfg.enabled)
+          : Boolean(watchEvRes?.policy?.enabled);
         const unreadEvents = watchEvents.filter(ev => ev && ['pending', 'unread', 'open', 'new'].includes(String(ev.state || '').toLowerCase())).length;
         const entry = entryRes?.active && entryRes.entry ? entryRes.entry : null;
         return {
@@ -225,11 +231,11 @@ export function createSpiceOwlAdapter({
           total_runs_count: runs.length,
           active_runs_count: runs.filter(r => r.active).length,
           watch: {
-            enabled: Boolean(watchCfg.enabled),
+            enabled: watchEnabled,
             unread_events: unreadEvents,
             total_events: watchEvents.length,
-            script_sha256: watchScriptRes?.sha256 || null,
-            rules_count: Array.isArray(watchScriptRes?.rules) ? watchScriptRes.rules.length : 0,
+            script_sha256: watchScript.sha256 || null,
+            rules_count: Array.isArray(watchScript.rules) ? watchScript.rules.length : 0,
             config: watchCfg,
             recent_events: watchEvents.slice(0, 5).map(ev => ({
               event_id: ev?.event_id,
@@ -291,10 +297,10 @@ export function createSpiceOwlAdapter({
       if (client) {
         const body = { enabled: Boolean(enabled) };
         if (note) body.note = note;
-        const res = await client.request('/api/direct/watch-script/config', { method: 'PUT', body, timeout: 20000 });
+        const res = await client.request('/api/direct/watch-script/config', { method: 'POST', body, timeout: 20000 });
         return {
           schema: 'circuitgit.spiceowl-watch-toggle.v1',
-          enabled: Boolean(res?.script?.config?.enabled ?? enabled),
+          enabled: Boolean(res?.script?.config?.enabled ?? res?.policy?.enabled ?? enabled),
           policy: res?.policy || null,
           script_sha256: res?.script?.sha256 || null,
         };

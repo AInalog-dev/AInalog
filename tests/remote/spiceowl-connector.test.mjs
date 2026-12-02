@@ -174,10 +174,10 @@ test('createSpiceOwlConnectorManager and createSpiceOwlAdapter route simulation,
     if (path === '/api/direct/runs') return okJson({ runs: [{ run_id: 'run-42', status: 'collected', simulator: 'spectre', host_id: 'eda1', cell_name: 'five_t_ota', has_waveforms: true }] });
     if (path === '/api/wizard/status') return okJson({ ssh_aliases: [{ alias: 'eda1', hostname: '10.0.0.5' }] });
     if (path === '/api/direct/watch-events') return okJson({ events: [{ event_id: 'ev1', state: 'unread', summary: 'queue wait' }] });
-    if (path === '/api/direct/watch-script') return okJson({ config: { enabled: true }, sha256: 'abc', rules: [{}] });
+    if (path === '/api/direct/watch-script') return okJson({ script: { config: { enabled: true }, sha256: 'abc', rules: [{}] } });
     if (path === '/api/library/circuitgit-entry' && (init.method || 'GET') === 'GET') return okJson({ active: false, entry: null });
     if (path === '/api/library/circuitgit-entry' && init.method === 'POST') return okJson({ active: true, entry: JSON.parse(init.body) });
-    if (path === '/api/direct/watch-script/config' && init.method === 'PUT') return okJson({ script: { config: { enabled: false }, sha256: 'def' } });
+    if (path === '/api/direct/watch-script/config' && (init.method === 'POST' || init.method === 'PUT')) return okJson({ script: { config: { enabled: false }, sha256: 'def' } });
     if (path === '/api/direct/runs/run-42/waveforms?allow_remote=0') {
       return okJson({ datasets: [{ name: 'tran.tran', analysis: 'tran', x_min: 0, x_max: 1e-6, signals: ['vout', { name: 'I(V0)', unit: 'A' }] }] });
     }
@@ -204,6 +204,8 @@ test('createSpiceOwlConnectorManager and createSpiceOwlAdapter route simulation,
   assert.equal(summary.runs.length, 1);
   assert.equal(summary.ssh_alias_count, 1);
   assert.equal(summary.watch.enabled, true);
+  assert.equal(summary.watch.script_sha256, 'abc');
+  assert.equal(summary.watch.rules_count, 1);
   assert.equal(summary.watch.unread_events, 1);
   assert.equal(summary.standalone_url, 'http://127.0.0.1:8765');
   assert.match(summary.url, /^http:\/\/127\.0\.0\.1:8765\/\?embed=1&source=circuitgit&parent_origin=https%3A%2F%2Fchipdock-dev\.github\.io#direct$/);

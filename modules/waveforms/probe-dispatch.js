@@ -105,6 +105,6 @@ export async function dispatchSchematicProbe({
     }
   }
 
-  notify('当前原理图尚未关联仿真波形：请先在右侧「仿真 → 总览」打开一次 SpiceOwl 仿真波形，之后即可点选或右键节点直接绘制 TRAN 波形。', { kind: 'warning' });
+  notify('当前原理图尚未关联仿真波形：请先在右侧「仿真 → 仿真历史」打开一次 SpiceOwl 仿真波形，之后即可点选或右键节点直接绘制 TRAN 波形。', { kind: 'warning' });
   return false;
 }

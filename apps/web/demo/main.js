@@ -1,6 +1,5 @@
 import {createLayout} from '../studio/layout.js';
 import {mountWorkspaceHub} from '../studio/workspace-hub.js';
-import {mountWelcomeGuide} from '../studio/welcome-guide.js';
 import {buildImportedRnlSource,createProjectImporter} from '../studio/project-import.js';
 import {snapshotActiveSource} from '../studio/source-snapshot.js';
 import {attachSchematicProbeControls} from '../studio/plot-probes.js';
@@ -123,7 +122,7 @@ export async function mountStudio({ui:providedUI}={}) {
   const workflowLink=mountWorkflowLink(host);
   window.addEventListener('pagehide',()=>workflowLink.destroy(),{once:true});
   host.spiceowlConnector=createSpiceOwlConnectorManager({win:window});
-  let aiSlot=null,workspaceHub=null,welcomeGuide=null,projectImporter=null;
+  let aiSlot=null,workspaceHub=null,projectImporter=null;
   host.getOnboardingSource=()=>snapshotActiveSource(doc,{hasBuffer,fileText});
   host.prepareOnboardingWaveformSlot=()=>{stopReference();onboardingWaves=true;ui.slots.waveforms.setVisible(true);};
   host.spiceowl=createSpiceOwlAdapter({spiceowlConnector:host.spiceowlConnector,win:window});
@@ -291,7 +290,7 @@ export async function mountStudio({ui:providedUI}={}) {
     $('studio-identity').textContent=connected?'本机已连接':'网页模式';
     spiceowlPanel.render();
     schematicSidebar?.refresh();
-    workspaceHub?.update();welcomeGuide?.update();
+    workspaceHub?.update();
   });
   function showSpiceOwl(opts={}){
     if(opts.page)spiceowlPanel.setPage?.(opts.page);
@@ -304,7 +303,7 @@ export async function mountStudio({ui:providedUI}={}) {
   renderSimulationPage();
   let libraryManager=null,verilogaPanel=null,verilogaJump=null,schematicSidebar=null,schematicEditor=null,importedLayoutActions=null,aiLoader=null,versionLoader=null;
   let liveActivityStrip=null,liveSync=null,schematicOverlay=null;
-  window.addEventListener('pagehide',()=>{liveActivityStrip?.destroy();liveSync?.destroy();schematicOverlay?.destroy();offConnectorState?.();spiceowlPanel?.destroy();host.spiceowl?.destroy();verilogaJump?.destroy();verilogaPanel?.destroy();importedLayoutActions?.destroy();projectImporter?.destroy();welcomeGuide?.destroy();workspaceHub?.destroy();aiLoader?.dispose();versionLoader?.dispose();},{once:true});
+  window.addEventListener('pagehide',()=>{liveActivityStrip?.destroy();liveSync?.destroy();schematicOverlay?.destroy();offConnectorState?.();spiceowlPanel?.destroy();host.spiceowl?.destroy();verilogaJump?.destroy();verilogaPanel?.destroy();importedLayoutActions?.destroy();projectImporter?.destroy();workspaceHub?.destroy();aiLoader?.dispose();versionLoader?.dispose();},{once:true});
   let waveModule=null,waveMountTask=null;
   schematicOverlay=mountSchematicLiveOverlay(document.getElementById('canvas')||document.getElementById('app'));
   host.setSchematicDcAnnotation=(data,config)=>schematicOverlay.setDcAnnotation(data,config);
@@ -781,14 +780,10 @@ export async function mountStudio({ui:providedUI}={}) {
   schematicSidebar=mountSchematicSidebar({
     getProjectState:()=>({activeLibrary,importedProject,isReference:referenceActive()}),
     onOpenLibraryManager:()=>libraryManager.show(),
-    onOpenLocalLibrary:()=>libraryManager.openLocal(),
-    onOpenRemoteLibrary:()=>libraryManager.openRemote(),
     isRemoteLibraryConnected:()=>Boolean(host.spiceowlConnector.getState().connected),
-    onOpenImport:()=>projectImporter?.openLocal(),
     onOpenCell:({library,cell})=>{
       if(library?.id&&cell?.id)void libraryManager.openProjectTop(library.id,cell.id);
     },
-    onOpenQuickProject:()=>{void host.openProjectCanvas({libraryId:'pipetisar-real'});},
     onOpenVerilogA:(model,opts)=>verilogaPanel.openModel(model,opts),
     onOpenSchematic:()=>{ui.slots.schematic?.setVisible(true);},
     resolveVerilogA:masterName=>resolveVerilogAModel({
@@ -907,8 +902,6 @@ export async function mountStudio({ui:providedUI}={}) {
           text:payload.text,
           origin:payload.origin==='ssh'?`SSH · ${payload.sshTarget||''}`:'本地导入',
         },{reveal:true});
-        welcomeGuide?.setStep?.(3);
-        welcomeGuide?.update();
         ui.notify(`已在 Verilog-A 代码面板打开「${payload.fileName}」。`);
         return true;
       }finally{
@@ -984,12 +977,10 @@ export async function mountStudio({ui:providedUI}={}) {
             : '';
       $('studio-native-note').textContent=`${displayLabel}${depNote}${rnlNote} · ${errors.length?errors.length+' 项 RNL 诊断':'可直接编辑、保存坐标或运行仿真'}`;
       renderSimulationPage();
-      welcomeGuide?.setStep?.(3);
       ui.notify(`已在画布打开「${payload.fileName}」${depNote}${rnlNote}；可随时导出带坐标 .scs${host.spiceowlConnector.getState().connected?'，并已同步至 SpiceOwl 仿真与 AI':''}。`);
       if(resolved.error)ui.notify(`RNL Solver 未完成自动布局（${resolved.error}），可点击画布上方「✨ Agent 优化绘图」让 Agent 协助绘制。`,{kind:'warning'});
       if(errors.length)ui.notify('原理图存在 '+errors.length+' 项 RNL 诊断；请查看左侧「问题」。',{kind:'warning'});
       if(!fromAgent)syncActiveCircuitToSpiceOwl();
-      welcomeGuide?.update();
       return true;
     }catch(error){
       context={...context,loading:false,loadState:'error'};emit();
@@ -1059,7 +1050,7 @@ export async function mountStudio({ui:providedUI}={}) {
     if(activeLibrary&&doc.path===activeLibrary.bundle?.source?.path)return;
     if(importedProject&&doc.path===context.file?.path)return;
     const openedDoc=doc,snapshot=host.getOnboardingSource();activeLibrary=null;importedProject=null;
-    ++onboardingWaveEpoch;stopReference();importedLayoutActions?.update();syncAvailableVerilogA();renderCircuitSummary();schematicSidebar?.refresh();welcomeGuide?.update();
+    ++onboardingWaveEpoch;stopReference();importedLayoutActions?.update();syncAvailableVerilogA();renderCircuitSummary();schematicSidebar?.refresh();
     context={project:{id:'imported-netlist',sourceCommit:null},run:null,selection:null,loading:false,loadState:'ready',
       file:{path:openedDoc.path,currentTextSha256:null,dirty:false},geometry:{bundleCommit:null,manifestSha256:null,sourceMatch:null,state:'snapshot'}};
     $('studio-project').replaceChildren(new Option('已导入网表','imported-netlist'));$('studio-entry').replaceChildren(new Option(openedDoc.name||openedDoc.path,openedDoc.path));$('studio-run').replaceChildren(new Option('未关联仿真运行',''));
@@ -1078,7 +1069,7 @@ export async function mountStudio({ui:providedUI}={}) {
   aiLoader=whenVisible(ui.slots.ai,async()=>{
     const {mountAiSlot}=await importWithRetry(()=>import('../remote/ai-slot.js'),new URL('../remote/ai-slot.js',import.meta.url));
     aiSlot=mountAiSlot(host);
-    workspaceHub?.update();welcomeGuide?.update();
+    workspaceHub?.update();
     return aiSlot;
   },{onError:error=>showSlotRetryError(ui.slots.ai,'AI 面板',()=>aiLoader.retry(),error)});
   host.requestAgentAssistance=async request=>{
@@ -1130,7 +1121,7 @@ export async function mountStudio({ui:providedUI}={}) {
       void host.spiceowl.syncCircuit(activeCircuit.entryPayload).catch(()=>{});
     }
     void aiLoader.ensure().catch(()=>{});
-    workspaceHub?.update();welcomeGuide?.update();
+    workspaceHub?.update();
   };
   const connectDirect=async(opts={})=>{
     const soState=host.spiceowlConnector.getState();
@@ -1267,21 +1258,6 @@ export async function mountStudio({ui:providedUI}={}) {
     notify:ui.notify,
   });
   host.openProjectImport=(tab='local')=>projectImporter.open(tab);
-  welcomeGuide=mountWelcomeGuide({
-    toolbar:$('studio-toolbar'),
-    anchor:document.getElementById('studio-dockview')||document.getElementById('studio-workspace')||$('studio-toolbar').nextElementSibling,
-    getStatus:readHubStatus,
-    subscribe:subscribeHub,
-    getCurrentProject:()=>importedProject?{origin:importedProject.origin,name:importedProject.name,label:importedProject.label}:activeLibrary?{libraryId:activeLibrary.library.id,cellId:activeLibrary.cell.id,label:activeLibrary.library.name}:{libraryId:'basics',cellId:'five-t-ota',label:'5T-OTA · 五管跨导运放'},
-    onConnect:connectDirect,
-    onOpenProject:item=>host.openProjectCanvas(item),
-    onImportLocal:()=>projectImporter.openLocal(),
-    onImportSsh:()=>libraryManager.openRemote(),
-    onBrowseProjects:()=>libraryManager.show(),
-    onOpenAI:()=>{ui.slots.ai.setVisible(true);void aiLoader.ensure();},
-    onOpenSimulation:()=>{showSpiceOwl();},
-    onOpenHub:()=>workspaceHub?.open(),
-  });
   host.requireLocalConnector=feature=>workspaceHub?.requireConnector(feature);
   versionLoader=whenVisible(ui.slots.versions,async()=>{const {mountLibraryVersions}=await importWithRetry(()=>import('../library/versions.js'),new URL('../library/versions.js',import.meta.url));libraryVersions=mountLibraryVersions({element:ui.slots.versions.element,getSelection:libraryVersionSelection,subscribeSelection:fn=>contextAdapter.subscribe(fn),bridge:null,notify:ui.notify,onBrowse:()=>libraryManager.show(),onOpenWorking:null,deferLoad:true,onActivate:ensureVersionSelection});return libraryVersions;},{onError:error=>showSlotRetryError(ui.slots.versions,'版本面板',()=>versionLoader.retry(),error)});
   setPane('files');setBackground('light',{persist:false});
@@ -1294,7 +1270,7 @@ export async function mountStudio({ui:providedUI}={}) {
       if(restored){
         $('studio-identity').textContent='本机已连接';
         void aiLoader.ensure().catch(()=>{});
-        workspaceHub?.update();welcomeGuide?.update();
+        workspaceHub?.update();
       }
     }).catch(()=>{});
   }

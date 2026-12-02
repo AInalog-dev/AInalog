@@ -131,7 +131,7 @@ export async function openSpiceOwlRunWaveforms(host, adapter, runId, runMeta = n
   ]);
   const signals = Array.isArray(catalog?.signals) ? catalog.signals : [];
   if (!signals.length) {
-    throw Error('该运行尚未收集本地波形数据，请先在 SpiceOwl 总览中收集结果。');
+    throw Error('该运行尚未收集本地波形数据，请先在 SpiceOwl 仿真历史中收集结果。');
   }
   const byId = new Map(signals.map(s => [s.id, s]));
   const runSourceText = typeof runInputs?.netlist_text === 'string' && runInputs.netlist_text.trim()

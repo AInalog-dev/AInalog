@@ -160,12 +160,21 @@ test('buildProjectExplorerSummary formats library, imported, and RC reference pr
   assert.match(otaSummary.title, /5T-OTA/);
 });
 
-test('sidebar stays focused on Local/Remote Library Manager and hierarchy without design variables or RNL tabs', () => {
+test('sidebar uses a compact iconic Library Manager trigger, unifies all library actions in modal, and drops welcome guide and demo hint', () => {
   const src = fs.readFileSync(path.join(ROOT, 'apps/web/studio/sidebar.js'), 'utf8');
   const css = fs.readFileSync(path.join(ROOT, 'apps/web/studio/style.css'), 'utf8');
+  const libPanel = fs.readFileSync(path.join(ROOT, 'apps/web/library/panel.js'), 'utf8');
+  const demoMain = fs.readFileSync(path.join(ROOT, 'apps/web/demo/main.js'), 'utf8');
   assert.doesNotMatch(src, /设计变量|cd-vars|renderDesignVariablesSection/, 'design variables section must stay removed');
   assert.doesNotMatch(src, /SECONDARY_TABS|cg-side-more|cg-pool-drawer/, 'unused RNL netlist/symbol/pool drawers must stay removed');
-  assert.match(src, /本地电路库/);
-  assert.match(src, /远端服务器库/);
+  assert.doesNotMatch(src, /cg-exp-flat-hint|打开 1G 12-bit ADC|open-local-library|open-remote-library|open-local-import/, 'bulky sidebar buttons and demo hint must stay removed');
+  assert.match(src, /cg-lib-icon-btn/);
+  assert.match(src, /open-library-manager/);
+  assert.match(libPanel, /本地电路库/);
+  assert.match(libPanel, /远端服务器库/);
+  assert.match(libPanel, /\+ 导入本地网表/);
+  assert.match(libPanel, /cg-library-head-right/);
+  assert.equal(fs.existsSync(path.join(ROOT, 'apps/web/studio/welcome-guide.js')), false, 'welcome-guide.js must be removed');
+  assert.doesNotMatch(demoMain, /welcome-guide|mountWelcomeGuide/, 'demo main must not load welcome guide');
   assert.match(css, /\.sidebar\.cg-sidebar-clean\s+\.view-tabs\s*\{[^}]*display:\s*none\s*!important/);
 });
