@@ -1,8 +1,99 @@
 /**
  * Open a SpiceOwl direct simulation run inside CircuitGit's native Waveform viewer.
+ * Also extracts DC / dcOp / dcOpInfo operating point data when present in the run
+ * and wires it to Virtuoso-style schematic back-annotation controlled from the waveform bar.
  */
 
+import { enrichDeviceOp, fmtVoltageCompact } from '../../../modules/waveforms/dc-annotation.js';
+
 const activeByHost = new WeakMap();
+const DC_DATASET_RE = /(?:^|[./_-])(?:dcop|dc_op|dcopinfo|op|dc)(?:$|[./_-])/i;
+const DC_OP_PARAM_RE = /^([^:]+):(ids?|gm|gds|vgs|vds|vth|vtho|vdsat|region|cgs|cgd)$/i;
+
+export async function extractSpiceOwlRunDcData(adapter, runId, signals) {
+  if (!adapter || !runId || !Array.isArray(signals) || !signals.length) return null;
+  const dcSignals = signals.filter(s => {
+    const analysis = String(s?.analysis || '').toLowerCase();
+    const ds = String(s?.dataset || '');
+    return analysis === 'dc' || analysis === 'dc_op' || analysis === 'dcop' || analysis === 'op' || DC_DATASET_RE.test(ds);
+  });
+  if (!dcSignals.length) return null;
+
+  // Group by dataset and fetch up to 64 scalar DC signals per dataset (bounded read)
+  const byDataset = new Map();
+  for (const sig of dcSignals) {
+    const ds = String(sig.dataset || '');
+    if (!byDataset.has(ds)) byDataset.set(ds, []);
+    const arr = byDataset.get(ds);
+    if (arr.length < 64) arr.push(sig);
+  }
+
+  const nodes = [];
+  const seenNets = new Set();
+  const devMap = new Map();
+
+  for (const [dataset, group] of byDataset.entries()) {
+    try {
+      const res = await adapter.waveformWindow({
+        runId,
+        dataset,
+        signals: group.map(s => s.psf_name),
+        maxPoints: 4,
+      });
+      const seriesMap = res?.signals || res?.y || {};
+      for (const sig of group) {
+        const vals = seriesMap[sig.psf_name];
+        const rawVal = Array.isArray(vals) ? Number(vals[0]) : Number(vals);
+        if (!Number.isFinite(rawVal)) continue;
+
+        const cleanName = String(sig.psf_name || sig.label || sig.id || '').trim();
+        const opMatch = cleanName.match(DC_OP_PARAM_RE);
+        if (opMatch) {
+          const instId = opMatch[1].replace(/^[^.]+\./, '');
+          const param = opMatch[2].toLowerCase();
+          if (!devMap.has(instId)) devMap.set(instId, { id: instId, name: instId });
+          const rec = devMap.get(instId);
+          if (param === 'id' || param === 'ids') rec.id_A = rawVal;
+          else if (param === 'gm') rec.gm_S = rawVal;
+          else if (param === 'gds') rec.gds_S = rawVal;
+          else if (param === 'vgs') rec.vgs_V = rawVal;
+          else if (param === 'vds') rec.vds_V = rawVal;
+          else if (param === 'vth' || param === 'vtho') rec.vth_V = rawVal;
+          else if (param === 'vdsat') rec.vdsat_V = rawVal;
+          else if (param === 'region') rec.region = rawVal;
+          else if (param === 'cgs') rec.cgs_F = rawVal;
+          else if (param === 'cgd') rec.cgd_F = rawVal;
+          continue;
+        }
+
+        const isVoltage = String(sig.quantity || '').toLowerCase() === 'voltage'
+          || String(sig.unit || '').toUpperCase() === 'V'
+          || (!cleanName.includes(':') && !/^i\(/i.test(cleanName));
+        if (isVoltage) {
+          const netName = cleanName.replace(/^v\((.+)\)$/i, '$1').trim();
+          if (netName && !seenNets.has(netName.toLowerCase())) {
+            seenNets.add(netName.toLowerCase());
+            nodes.push({
+              name: netName,
+              voltage: rawVal,
+              formatted: fmtVoltageCompact(rawVal),
+            });
+          }
+        }
+      }
+    } catch {
+      // Ignore optional DC extraction errors without breaking waveform viewing
+    }
+  }
+
+  const devices = [...devMap.values()].map(enrichDeviceOp).filter(Boolean);
+  if (!nodes.length && !devices.length) return null;
+  return {
+    label: `SpiceOwl DC · ${runId}`,
+    nodes,
+    devices,
+  };
+}
 
 export async function openSpiceOwlRunWaveforms(host, adapter, runId, runMeta = null) {
   if (!adapter?.isConnected?.()) throw Error('请先连接本机连接器后再查看 SpiceOwl 波形。');
@@ -122,6 +213,7 @@ export async function openSpiceOwlRunWaveforms(host, adapter, runId, runMeta = n
     probeStatus: () => ({ ok: false, reason: 'SpiceOwl 直连运行波形请从信号列表点选添加。' }),
     destroy() {
       mounted.destroy();
+      host.setSchematicDcAnnotation?.(null);
       if (activeByHost.get(host) === handle) activeByHost.delete(host);
     },
   };
@@ -130,5 +222,10 @@ export async function openSpiceOwlRunWaveforms(host, adapter, runId, runMeta = n
   mounted.controller.openWindow();
   host.slots.waveforms.element.querySelector('.wf-add-signals')?.click();
   host.notify(`已打开 SpiceOwl 任务「${runId}」的波形（${signals.length} 个可用信号）。`, { kind: 'info' });
+  void extractSpiceOwlRunDcData(adapter, runId, signals).then(dcData => {
+    if (dcData && activeByHost.get(host) === handle) {
+      mounted.setDcAnnotation?.(dcData);
+    }
+  }).catch(() => {});
   return handle;
 }

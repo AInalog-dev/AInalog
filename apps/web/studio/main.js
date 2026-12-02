@@ -720,6 +720,9 @@ export async function mountStudio({ui:providedUI}={}){
     register({id:'project.library',menu:'project',label:'电路库 (Library Manager)…',run:()=>libraryManager.show()});
   }
   const schematicOverlay=mountSchematicLiveOverlay(document.getElementById('canvas')||document.getElementById('app'));
+  host.setSchematicDcAnnotation=(data,config)=>schematicOverlay.setDcAnnotation(data,config);
+  host.setSchematicDcConfig=config=>schematicOverlay.setDcConfig(config);
+  host.getSchematicDcState=()=>schematicOverlay.getDcState();
   let liveSync=null,liveActivityStrip=null;
   setPane('files');
   controls();addonsReady=mountAddons();void addonsReady.catch(error=>notify(error.message,{kind:'warning'}));

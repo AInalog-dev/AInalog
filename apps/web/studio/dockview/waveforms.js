@@ -1,5 +1,6 @@
 import {mountWaveformPanel} from '../../../../modules/waveforms/panel.js';
 import {observePanelDensity} from '../../../../modules/workspace/panel-density.js';
+import {createDcAnnotateControl,createDcAnnotationConfig} from '../../../../modules/waveforms/dc-annotation.js';
 import {waveformAPI} from '../../waveforms/api.js';
 
 const THEME_KEY='chipdock.waveform.theme';
@@ -77,6 +78,17 @@ export function mount(host,{api=waveformAPI(),labels={}}={}){
   };
   const vProbeBtn=qBtn('电压','点击原理图节点添加电压波形（Esc 退出）',()=>toggleProbe('voltage'));
   const iProbeBtn=qBtn('电流','点击原理图器件添加电流波形（Esc 退出）',()=>toggleProbe('current'));
+  let dcData=null;
+  let dcConfig=host.getSchematicDcState?.()?.config||createDcAnnotationConfig('compact');
+  const dcCtrl=createDcAnnotateControl(root.ownerDocument,{
+    hasData:false,
+    config:dcConfig,
+    onChange(next){
+      dcConfig=next;
+      host.setSchematicDcAnnotation?.(dcData,dcConfig);
+    },
+  });
+  quickActions.append(dcCtrl.element);
   qBtn('适配','适配全部时间范围 (F)',()=>$('[data-action="fit"]')?.click());
   const measureBtn=qBtn('测量','查看游标测量与数据详情 (M)',()=>show(details));
   const themeBtn=qBtn('','切换浅色 / 深色示波器背景',()=>{
@@ -201,7 +213,14 @@ export function mount(host,{api=waveformAPI(),labels={}}={}){
     host.registerCommand({id:'plot.shortcuts',menu:'plot',label:'波形快捷键 (?)',run:()=>show(help)})
   ];
   let destroyed=false;
-  const controller={setPlotMode(value){mode=value;syncProbeButtons();},openWindow(){slot.setVisible(true);plot.focus();return {opened:true};},onSelection(ctx){void panel.probe(ctx);},destroy(){if(destroyed)return;destroyed=true;density.destroy();unsubscribe();statusObserver.disconnect();choiceObserver.disconnect();listeners.forEach(fn=>fn());unregister.forEach(fn=>fn?.());for(const d of dialogs){if(d.open)d.close();d.remove();}quickBar.remove();expandedTools.remove();expandedDock.remove();panel.destroy();css.remove();}};
+  function setDcAnnotation(nextData,nextConfig=null){
+    dcData=nextData||null;
+    if(nextConfig)dcConfig={...dcConfig,...nextConfig};
+    dcCtrl.setAvailable(Boolean(dcData));
+    dcCtrl.setConfig(dcConfig);
+    host.setSchematicDcAnnotation?.(dcData,dcConfig);
+  }
+  const controller={setPlotMode(value){mode=value;syncProbeButtons();},openWindow(){slot.setVisible(true);plot.focus();return {opened:true};},onSelection(ctx){void panel.probe(ctx);},setDcAnnotation,destroy(){if(destroyed)return;destroyed=true;dcCtrl.destroy();density.destroy();unsubscribe();statusObserver.disconnect();choiceObserver.disconnect();listeners.forEach(fn=>fn());unregister.forEach(fn=>fn?.());for(const d of dialogs){if(d.open)d.close();d.remove();}quickBar.remove();expandedTools.remove();expandedDock.remove();panel.destroy();css.remove();}};
   const detach=host.plot.attach(controller);
-  return {controller,destroy(){detach?.();}};
+  return {controller,setDcAnnotation,destroy(){detach?.();}};
 }

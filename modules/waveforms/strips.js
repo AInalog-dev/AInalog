@@ -15,6 +15,14 @@
 
 import { niceTicks, logTicks, sampleAtTime } from './rendering.js';
 import { observePanelDensity } from '../workspace/panel-density.js';
+import {
+  createDcAnnotateControl,
+  createDcAnnotationConfig,
+  extractDcAnnotationData,
+  fmtEngUnit,
+  fmtVoltageCompact,
+  normalizeInstanceId,
+} from './dc-annotation.js';
 
 const STRIP_COLORS = ['#d62728', '#1d5fa7', '#0f7a54', '#b45309', '#7c3aed', '#0891b2'];
 
@@ -70,6 +78,8 @@ export function sampleSeries(points, x, isLog = false) {
 export function mountMultiStripView(container, {
   dataset = null,
   onCursorChange = null,
+  onDcAnnotationChange = null,
+  initialDcConfig = null,
   onViewChange = null,
 } = {}) {
   const doc = container.ownerDocument;
@@ -89,15 +99,46 @@ export function mountMultiStripView(container, {
   let activeViewId = dataset?.default_view || dataset?.views?.[0]?.id || '';
   let comparePrev = Boolean(dataset?.previous_iteration);
   let annotateSchematic = true;
+  let dcData = extractDcAnnotationData(dataset);
+  let dcConfig = initialDcConfig ? { ...initialDcConfig } : createDcAnnotationConfig('compact');
   let cursorA = null;
   let cursorB = null;
   let disposed = false;
   let densityMode = 'compact';
+  let inspectorPref = null; // null = auto (open when expanded && width >= 840)
   const stripCanvases = [];
   let inspectorBody = null;
+  let inspectorBtn = null;
   let clearBBtn = null;
+  let dcControl = null;
   let resizeObserver = null;
   let densityObserver = null;
+
+  function isInspectorVisible() {
+    if (densityMode !== 'expanded') return false;
+    if (typeof inspectorPref === 'boolean') return inspectorPref;
+    const w = root.clientWidth || densityObserver?.getSize?.()?.width || 0;
+    return w === 0 || w >= 840;
+  }
+
+  function syncInspectorVisibility() {
+    const open = isInspectorVisible();
+    root.dataset.inspector = open ? 'open' : 'closed';
+    if (inspectorBody) inspectorBody.hidden = !open;
+    if (inspectorBtn) {
+      inspectorBtn.classList.toggle('is-active', open);
+      inspectorBtn.setAttribute('aria-pressed', String(open));
+      inspectorBtn.textContent = open ? '收起详情' : '详情栏';
+    }
+    return open;
+  }
+
+  function emitDcAnnotation() {
+    onDcAnnotationChange?.({
+      data: dcData,
+      config: { ...dcConfig },
+    });
+  }
 
   function activeView() {
     if (!data?.views?.length) return null;
@@ -460,7 +501,7 @@ export function mountMultiStripView(container, {
   }
 
   function updateInspector(view, xA) {
-    if (!inspectorBody || densityMode !== 'expanded') return;
+    if (!inspectorBody || !syncInspectorVisibility()) return;
     inspectorBody.replaceChildren();
     const isLog = view?.x_scale === 'log';
 
@@ -468,10 +509,11 @@ export function mountMultiStripView(container, {
     if (view && view.kind !== 'op' && Array.isArray(view.strips) && view.strips.length) {
       const sec = el('section', 'cd-ms-ins-sec');
       sec.append(el('h4', 'cd-ms-ins-title', '游标精确读数'));
+      const tblWrap = el('div', 'cd-ms-ins-table-wrap');
       const tbl = doc.createElement('table');
       tbl.className = 'cd-ms-ins-table';
       const hdr = tbl.createTHead().insertRow();
-      for (const h of ['信号', '光标 A', ...(Number.isFinite(cursorB) ? ['光标 B', 'ΔY'] : ['基准/v1'])]) {
+      for (const h of ['信号', '光标 A', ...(Number.isFinite(cursorB) ? ['光标 B', 'ΔY'] : ['基准 v1'])]) {
         hdr.append(el('th', '', h));
       }
       const tb = tbl.createTBody();
@@ -483,68 +525,104 @@ export function mountMultiStripView(container, {
           const yA = Number.isFinite(xA) ? sampleSeries(tr.points, xA, isLog) : null;
           const trRow = tb.insertRow();
           const nameCell = trRow.insertCell();
+          nameCell.className = 'cd-ms-ins-name';
           const dot = el('span', 'cd-ms-ins-dot');
           dot.style.background = tr.color || STRIP_COLORS[ti % STRIP_COLORS.length];
           nameCell.append(dot, doc.createTextNode(tr.label || tr.id));
-          trRow.insertCell().textContent = fmtEng(yA, unit, 4);
+          trRow.insertCell().textContent = fmtEng(yA, unit, 3);
           if (Number.isFinite(cursorB)) {
             const yB = sampleSeries(tr.points, cursorB, isLog);
-            trRow.insertCell().textContent = fmtEng(yB, unit, 4);
+            trRow.insertCell().textContent = fmtEng(yB, unit, 3);
             const dy = (yA !== null && yB !== null) ? (yB - yA) : null;
             trRow.insertCell().textContent = dy === null ? '—' : ((dy >= 0 ? '+' : '') + fmtEng(dy, unit, 3));
           } else {
             const pTr = prevStrip?.traces?.[ti];
             const yPrev = (pTr && Number.isFinite(xA)) ? sampleSeries(pTr.points, xA, isLog) : null;
-            trRow.insertCell().textContent = yPrev === null ? '—' : fmtEng(yPrev, unit, 4);
+            trRow.insertCell().textContent = yPrev === null ? '—' : fmtEng(yPrev, unit, 3);
           }
         });
       });
-      sec.append(tbl);
+      tblWrap.append(tbl);
+      sec.append(tblWrap);
       inspectorBody.append(sec);
     }
 
-    // Section 2: Complete Spec Target & Iteration Comparison
+    // Section 2: Complete Spec Target & Iteration Comparison (3 crisp columns — never clips!)
     if (Array.isArray(data?.specs) && data.specs.length) {
       const sec = el('section', 'cd-ms-ins-sec');
       sec.append(el('h4', 'cd-ms-ins-title', '指标达标对照'));
+      const tblWrap = el('div', 'cd-ms-ins-table-wrap');
       const tbl = doc.createElement('table');
-      tbl.className = 'cd-ms-ins-table';
+      tbl.className = 'cd-ms-ins-table cd-ms-ins-spec-table';
       const hdr = tbl.createTHead().insertRow();
-      for (const h of ['指标', '当前', '目标', '上一版']) hdr.append(el('th', '', h));
+      for (const h of ['指标', '当前', '目标']) hdr.append(el('th', '', h));
       const tb = tbl.createTBody();
       for (const sp of data.specs) {
         const r = tb.insertRow();
-        r.insertCell().textContent = sp.label || '';
+        const nameCell = r.insertCell();
+        nameCell.className = 'cd-ms-ins-name';
+        nameCell.textContent = sp.label || '';
         const vCell = r.insertCell();
-        vCell.textContent = sp.value || '—';
-        vCell.className = sp.pass === true ? 'is-sat' : sp.pass === false ? 'is-warn' : '';
-        r.insertCell().textContent = sp.target || '—';
-        r.insertCell().textContent = sp.prev || '—';
+        const mainVal = el('div', 'cd-ms-ins-val' + (sp.pass === true ? ' is-sat' : sp.pass === false ? ' is-warn' : ''), sp.value || '—');
+        vCell.append(mainVal);
+        if (comparePrev && sp.prev) {
+          const subText = sp.delta ? `v1 ${sp.prev} (${sp.delta})` : `v1 ${sp.prev}`;
+          vCell.append(el('div', 'cd-ms-ins-sub', subText));
+        }
+        const tCell = r.insertCell();
+        tCell.className = 'cd-ms-ins-target';
+        tCell.textContent = sp.target || '—';
       }
-      sec.append(tbl);
+      tblWrap.append(tbl);
+      sec.append(tblWrap);
       inspectorBody.append(sec);
     }
 
     // Section 3: DC Operating Point quick summary when viewing AC/TRAN/Noise
-    const opView = data?.views?.find(v => v.kind === 'op' && Array.isArray(v.rows));
-    if (opView && view?.kind !== 'op') {
+    if (dcData?.devices?.length && view?.kind !== 'op') {
       const sec = el('section', 'cd-ms-ins-sec');
-      sec.append(el('h4', 'cd-ms-ins-title', '器件直流工作点'));
+      const secHead = el('div', 'cd-ms-ins-head');
+      secHead.append(el('h4', 'cd-ms-ins-title', '器件直流工作点'));
+      const pinBtn = el(
+        'button',
+        'cd-ms-mini-pin' + (dcConfig.enabled ? ' is-active' : ''),
+        dcConfig.enabled ? '已标注原理图 ✓' : '标注到原理图',
+      );
+      pinBtn.type = 'button';
+      pinBtn.title = '一键切换原理图上的 Virtuoso DC 标注';
+      pinBtn.onclick = () => {
+        if (dcConfig.enabled) {
+          dcConfig = { ...dcConfig, enabled: false, preset: 'off' };
+        } else {
+          dcConfig = createDcAnnotationConfig(dcConfig.preset && dcConfig.preset !== 'off' ? dcConfig.preset : 'compact');
+        }
+        dcControl?.setConfig(dcConfig);
+        emitDcAnnotation();
+        updateInspector(view, xA);
+      };
+      secHead.append(pinBtn);
+      sec.append(secHead);
+      const tblWrap = el('div', 'cd-ms-ins-table-wrap');
       const tbl = doc.createElement('table');
       tbl.className = 'cd-ms-ins-table';
       const hdr = tbl.createTHead().insertRow();
-      for (const h of ['管', 'Id(µA)', 'gm(µS)', '区']) hdr.append(el('th', '', h));
+      for (const h of ['器件', 'Id(µA)', 'gm(µS)', 'gm/Id', '区']) hdr.append(el('th', '', h));
       const tb = tbl.createTBody();
-      for (const row of opView.rows) {
+      for (const dev of dcData.devices) {
         const r = tb.insertRow();
-        r.insertCell().textContent = row.device || '';
-        r.insertCell().textContent = String(row.id_uA ?? '—');
-        r.insertCell().textContent = String(row.gm_uS ?? '—');
+        const dCell = r.insertCell();
+        dCell.className = 'cd-ms-ins-name';
+        dCell.textContent = normalizeInstanceId(dev.id);
+        dCell.title = dev.displayName + (dev.wl ? ` (${dev.wl})` : '');
+        r.insertCell().textContent = Number.isFinite(dev.id_A) ? (dev.id_A * 1e6).toFixed(1) : '—';
+        r.insertCell().textContent = Number.isFinite(dev.gm_S) ? (dev.gm_S * 1e6).toFixed(0) : '—';
+        r.insertCell().textContent = Number.isFinite(dev.gm_over_id) ? dev.gm_over_id.toFixed(1) : '—';
         const reg = r.insertCell();
-        reg.textContent = row.region || '—';
-        reg.className = row.region === 'SAT' ? 'is-sat' : 'is-warn';
+        reg.textContent = dev.region || '—';
+        reg.className = dev.region === 'SAT' ? 'is-sat' : 'is-warn';
       }
-      sec.append(tbl);
+      tblWrap.append(tbl);
+      sec.append(tblWrap);
       inspectorBody.append(sec);
     }
   }
@@ -589,6 +667,8 @@ export function mountMultiStripView(container, {
   function render() {
     if (disposed) return;
     stripCanvases.length = 0;
+    dcControl?.destroy?.();
+    dcControl = null;
     root.replaceChildren();
     if (!data || !data.views?.length) {
       root.append(el('div', 'cd-ms-empty', '暂无已关联的仿真波形数据'));
@@ -598,7 +678,7 @@ export function mountMultiStripView(container, {
     const view = activeView();
     if (cursorA === null) cursorA = defaultCursorFor(view);
 
-    // 1. Compact single-row Control Bar (Tabs + Compare + Back-annotation toggle)
+    // 1. Compact Control Bar: Tabs + Always-accessible Virtuoso DC Annotate control + Expanded tools
     const bar = el('div', 'cd-ms-bar');
     const tabs = el('div', 'cd-ms-tabs');
     tabs.setAttribute('role', 'tablist');
@@ -620,6 +700,22 @@ export function mountMultiStripView(container, {
     }
     bar.append(tabs);
 
+    const actionsRight = el('div', 'cd-ms-bar-right');
+
+    // Virtuoso DC schematic annotation toggle + field menu (always accessible, even in compact mode!)
+    if (dcData) {
+      dcControl = createDcAnnotateControl(doc, {
+        hasData: Boolean(dcData),
+        config: dcConfig,
+        onChange: next => {
+          dcConfig = next;
+          emitDcAnnotation();
+          updateInspector(activeView(), cursorA ?? defaultCursorFor(activeView()));
+        },
+      });
+      actionsRight.append(dcControl.element);
+    }
+
     const toggles = el('div', 'cd-ms-toggles');
     if (data.previous_iteration) {
       const cmpLabel = el('label', 'cd-ms-check');
@@ -627,7 +723,7 @@ export function mountMultiStripView(container, {
       cmpInput.type = 'checkbox';
       cmpInput.checked = comparePrev;
       cmpInput.onchange = () => { comparePrev = cmpInput.checked; render(); };
-      cmpLabel.append(cmpInput, doc.createTextNode('对比上一版'));
+      cmpLabel.append(cmpInput, doc.createTextNode('对比 v1'));
       toggles.append(cmpLabel);
     }
     const annLabel = el('label', 'cd-ms-check');
@@ -635,7 +731,7 @@ export function mountMultiStripView(container, {
     annInput.type = 'checkbox';
     annInput.checked = annotateSchematic;
     annInput.onchange = () => { annotateSchematic = annInput.checked; emitCursorAnnotation(); };
-    annLabel.append(annInput, doc.createTextNode('原理图标注光标 A'));
+    annLabel.append(annInput, doc.createTextNode('标注光标 A'));
     toggles.append(annLabel);
 
     clearBBtn = el('button', 'cd-ms-tool-btn', '清除 B');
@@ -645,19 +741,32 @@ export function mountMultiStripView(container, {
     toggles.append(clearBBtn);
 
     if (view.kind !== 'op') {
-      const csvBtn = el('button', 'cd-ms-tool-btn', '导出 CSV');
+      const csvBtn = el('button', 'cd-ms-tool-btn', 'CSV');
       csvBtn.type = 'button';
+      csvBtn.title = '导出当前波形视图为 CSV';
       csvBtn.onclick = () => exportActiveCsv();
       toggles.append(csvBtn);
     }
 
+    inspectorBtn = el('button', 'cd-ms-tool-btn', '详情栏');
+    inspectorBtn.type = 'button';
+    inspectorBtn.dataset.action = 'toggle-inspector';
+    inspectorBtn.title = '展开或收起右侧详细测量与指标对照栏';
+    inspectorBtn.onclick = () => {
+      inspectorPref = !isInspectorVisible();
+      syncInspectorVisibility();
+      updateStripReadouts();
+    };
+    toggles.append(inspectorBtn);
+
     if (data.provenance_badge) {
       toggles.append(el('span', 'cd-ms-prov', data.provenance_badge));
     }
-    bar.append(toggles);
+    actionsRight.append(toggles);
+    bar.append(actionsRight);
     root.append(bar);
 
-    // 2. Crisp Specs Summary Strip (shown in expanded mode)
+    // 2. Single-row Specs Ribbon (hidden automatically when right inspector is open to prevent duplication)
     if (Array.isArray(data.specs) && data.specs.length) {
       const specsBar = el('div', 'cd-ms-specs');
       for (const sp of data.specs) {
@@ -675,33 +784,48 @@ export function mountMultiStripView(container, {
       root.append(specsBar);
     }
 
-    // 3. View Body: compact = pure waveforms; expanded = plots + right detailed analysis inspector
+    // 3. View Body: compact = pure waveforms; expanded = plots + collapsible right inspector
     const workspace = el('div', 'cd-ms-workspace');
     const body = el('div', 'cd-ms-body');
     inspectorBody = el('aside', 'cd-ms-inspector');
     inspectorBody.setAttribute('aria-label', '详细测量与器件工作点');
-    inspectorBody.hidden = densityMode !== 'expanded';
+    syncInspectorVisibility();
 
     if (view.kind === 'op' && Array.isArray(view.rows)) {
       const tableWrap = el('div', 'cd-ms-op-wrap');
       const table = doc.createElement('table');
       table.className = 'cd-ms-op-table';
       const thead = table.createTHead().insertRow();
-      for (const h of ['器件', '类型', 'W / L (µm)', 'Id (µA)', 'Vgs (V)', 'Vds (V)', 'Vdsat (V)', 'gm (µS)', 'gds (µS)', '工作区']) {
+      for (const h of ['器件', '类型', 'W / L', 'Id (µA)', 'gm (µS)', 'gm/Id', 'Vgs (V)', 'Vds (V)', 'Vdsat (V)', 'ΔV 裕度', 'ro', 'A0 (dB)', '工作区']) {
         thead.append(el('th', '', h));
       }
       const tbody = table.createTBody();
-      for (const row of view.rows) {
+      const devList = dcData?.devices || [];
+      view.rows.forEach((row, idx) => {
+        const dev = devList[idx];
         const tr = tbody.insertRow();
         const cells = [
-          row.device, row.type, row.wl, row.id_uA, row.vgs, row.vds, row.vdsat, row.gm_uS, row.gds_uS, row.region,
+          row.device,
+          row.type,
+          row.wl,
+          row.id_uA,
+          row.gm_uS,
+          Number.isFinite(dev?.gm_over_id) ? dev.gm_over_id.toFixed(1) : '—',
+          row.vgs,
+          row.vds,
+          row.vdsat,
+          Number.isFinite(dev?.vmargin_V) ? fmtVoltageCompact(dev.vmargin_V) : '—',
+          Number.isFinite(dev?.ro_ohm) ? fmtEngUnit(dev.ro_ohm, 'Ω', 3) : '—',
+          Number.isFinite(dev?.intrinsic_gain_db) ? dev.intrinsic_gain_db.toFixed(1) : '—',
+          row.region,
         ];
         cells.forEach((val, ci) => {
           const td = tr.insertCell();
           td.textContent = String(val ?? '—');
-          if (ci === 9) td.className = row.region === 'SAT' ? 'is-sat' : 'is-warn';
+          if (ci === 12) td.className = row.region === 'SAT' ? 'is-sat' : 'is-warn';
+          if (ci === 9 && dev?.lowMargin) td.className = 'is-warn';
         });
-      }
+      });
       tableWrap.append(table);
       if (view.note) tableWrap.append(el('p', 'cd-ms-note', view.note));
       body.append(tableWrap);
@@ -775,7 +899,7 @@ export function mountMultiStripView(container, {
     onChange(next) {
       if (densityMode !== next) {
         densityMode = next;
-        if (inspectorBody) inspectorBody.hidden = next !== 'expanded';
+        syncInspectorVisibility();
         updateStripReadouts();
       }
     },
@@ -786,17 +910,22 @@ export function mountMultiStripView(container, {
   if (typeof ResizeObs === 'function') {
     try {
       resizeObserver = new ResizeObs(() => {
-        if (!disposed) updateStripReadouts();
+        if (!disposed) {
+          syncInspectorVisibility();
+          updateStripReadouts();
+        }
       });
       resizeObserver.observe(root);
     } catch {}
   }
 
   render();
+  emitDcAnnotation();
 
   return Object.freeze({
     setDataset(nextData, { viewId = null, compare = null } = {}) {
       data = nextData;
+      dcData = extractDcAnnotationData(nextData);
       if (viewId) activeViewId = viewId;
       else if (!data?.views?.some(v => v.id === activeViewId)) {
         activeViewId = data?.default_view || data?.views?.[0]?.id || '';
@@ -805,7 +934,16 @@ export function mountMultiStripView(container, {
       cursorA = null;
       cursorB = null;
       render();
+      emitDcAnnotation();
     },
+    setDcConfig(nextConfig) {
+      if (!nextConfig) return;
+      dcConfig = { ...dcConfig, ...nextConfig };
+      dcControl?.setConfig(dcConfig);
+      emitDcAnnotation();
+      updateInspector(activeView(), cursorA ?? defaultCursorFor(activeView()));
+    },
+    getDcConfig: () => ({ ...dcConfig }),
     setView(viewId, { compare = null } = {}) {
       if (typeof compare === 'boolean') comparePrev = compare;
       if (viewId && data?.views?.some(v => v.id === viewId)) {
@@ -827,6 +965,8 @@ export function mountMultiStripView(container, {
     paint: () => updateStripReadouts(),
     destroy() {
       disposed = true;
+      dcControl?.destroy?.();
+      dcControl = null;
       densityObserver?.destroy?.();
       densityObserver = null;
       resizeObserver?.disconnect?.();

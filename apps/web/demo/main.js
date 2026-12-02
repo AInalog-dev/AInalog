@@ -443,6 +443,9 @@ export async function mountStudio({ui:providedUI}={}) {
   window.addEventListener('pagehide',()=>{liveActivityStrip?.destroy();liveSync?.destroy();schematicOverlay?.destroy();offOnboardingSync?.();offOnboardingState?.();spiceowlPanel?.destroy();host.spiceowl?.destroy();verilogaJump?.destroy();verilogaPanel?.destroy();importedLayoutActions?.destroy();projectImporter?.destroy();welcomeGuide?.destroy();workspaceHub?.destroy();agentAssistance.destroy();aiLoader.dispose();environmentLoader.dispose();unregisterEnvironment?.();environmentMount?.destroy();host.onboardingSync.destroy();host.onboarding.disconnect();},{once:true});
   let waveModule=null,waveMountTask=null;
   const schematicOverlay=mountSchematicLiveOverlay(document.getElementById('canvas')||document.getElementById('app'));
+  host.setSchematicDcAnnotation=(data,config)=>schematicOverlay.setDcAnnotation(data,config);
+  host.setSchematicDcConfig=config=>schematicOverlay.setDcConfig(config);
+  host.getSchematicDcState=()=>schematicOverlay.getDcState();
   const liveSync=createLiveCoDesignSync({
     initialSteps:otaResults?.codesign_steps||[],
     isHumanEditing:()=>Boolean(dirtyPaths().length||unappliedPaths().length||schematicEditor?.isDirty?.()),
@@ -501,6 +504,7 @@ export async function mountStudio({ui:providedUI}={}) {
         multiStripMount=mountMultiStripView(root,{
           dataset:otaResults,
           onCursorChange:ann=>schematicOverlay.setAnnotations(ann),
+          onDcAnnotationChange:({data,config})=>schematicOverlay.setDcAnnotation(data,config),
         });
         waveformMount=multiStripMount;
         return;
@@ -734,7 +738,7 @@ export async function mountStudio({ui:providedUI}={}) {
   register({id:'project.reference',menu:'project',label:'返回 5T-OTA 示例',run:openReference});
   function stopReference(){
     onboardingWaves=false;
-    setMode('none');referenceObserver?.disconnect();referenceObserver=null;multiStripMount=null;waveformMount?.destroy();waveformMount=null;plotController=null;schematicOverlay.setAnnotations(null);
+    setMode('none');referenceObserver?.disconnect();referenceObserver=null;multiStripMount=null;waveformMount?.destroy();waveformMount=null;plotController=null;schematicOverlay.setAnnotations(null);schematicOverlay.setDcAnnotation(null);
     const root=ui.slots.waveforms.element;root.replaceChildren();root.classList.remove('wf-panel','wf-minimal');root.removeAttribute('title');root.setAttribute('aria-label','库视图的数据状态');
     const empty=document.createElement('section');empty.className='cg-library-empty-wave';
     const heading=document.createElement('strong'),note=document.createElement('p');heading.textContent='此视图尚未关联仿真波形';note.textContent='公开原理图与仿真运行分别管理；连接本机即可通过 ngspice 或 SpiceOwl 实跑仿真。';empty.append(heading,note);root.append(empty);
