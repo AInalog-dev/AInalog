@@ -19,6 +19,7 @@ import {
   mapSpiceOwlEventToCoDesign,
   mapSpiceOwlUiPatchToCoDesign,
   mountSpiceOwlAiPanel,
+  shortBackendName,
 } from '../../apps/web/remote/spiceowl-ai.js';
 
 function makePopupFixture({ baseUrl = SPICEOWL_DEFAULT_BASE, blocked = false } = {}) {
@@ -358,7 +359,16 @@ test('mountSpiceOwlAiPanel offers ACP/MCP mode toggle without standalone MCP ins
       async request(path, opts = {}) {
         calls.push({ path, method: opts.method || 'GET', body: opts.body || null });
         if (path === '/api/codex/status') return { connected: true, state: 'ready', active_backend: 'codex' };
-        if (path === '/api/codex/backends') return { active_backend: 'codex', backends: [{ id: 'codex', label: 'Codex', installed: true }] };
+        if (path === '/api/codex/backends') {
+        return {
+          active_backend: 'codex',
+          backends: [
+            { id: 'codex', label: 'Codex（原生）', installed: true },
+            { id: 'claude', label: 'Claude Code (ACP)', installed: true },
+            { id: 'opencode', label: 'OpenCode (ACP · DeepSeek / GLM / 通用)', installed: true },
+          ],
+        };
+      }
         if (path === '/api/mcp/status') return makeMcpPayload();
         if (path === '/api/mcp/install') {
           assert.deepEqual(opts.body, { backend: 'codex' });
@@ -379,9 +389,12 @@ test('mountSpiceOwlAiPanel offers ACP/MCP mode toggle without standalone MCP ins
   const flush = () => new Promise(r => setTimeout(r, 0));
   await flush();
 
-  // Default is ACP and there is NO standalone "安装 MCP" button
+  // Default is ACP and there is NO standalone "安装 MCP" button; backend options strip redundant (ACP)/(原生) tags
   assert.equal(panel.getConnectMode(), 'acp');
   assert.equal(container.queryAll(n => n.tagName === 'BUTTON' && /安装\s*MCP/.test(n.textContent)).length, 0);
+  const optLabels = container.queryAll(n => n.tagName === 'OPTION').map(n => n.textContent);
+  assert.deepEqual(optLabels, ['Codex', 'Claude Code', 'OpenCode']);
+  assert.equal(shortBackendName({ id: 'custom_x', label: 'MyAgent (ACP · Local)' }), 'MyAgent');
 
   // Switch to MCP protocol mode right from header toggle
   const mcpBtn = container.queryAll(n => n.dataset?.mode === 'mcp')[0];

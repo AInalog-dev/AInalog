@@ -18,17 +18,23 @@ import { observePanelDensity } from '../../../modules/workspace/panel-density.js
 const AGENT_LABELS = {
   codex: 'Codex',
   claude: 'Claude Code',
-  gemini: 'Gemini CLI',
+  gemini: 'Gemini',
   opencode: 'OpenCode',
-  cursor: 'Cursor Agent',
-  deepseek: 'DeepSeek',
+  cursor: 'Cursor',
+  deepseek: 'DeepSeek Harness',
   kimi: 'Kimi CLI',
-  custom: '自定义 ACP',
+  custom: '自定义 Agent',
+  acp_custom: '自定义 Agent',
 };
 
-function shortBackendName(row) {
+export function shortBackendName(row) {
   if (!row) return 'Agent';
-  return row.label || AGENT_LABELS[row.id] || row.id || 'Agent';
+  if (row.id && AGENT_LABELS[row.id]) return AGENT_LABELS[row.id];
+  const raw = String(row.label || row.id || 'Agent').trim();
+  const cleaned = raw
+    .replace(/\s*[（(]\s*(?:ACP|原生)(?:\s*[·•,/|-]\s*[^)）]*)?\s*[)）]/gi, '')
+    .trim();
+  return cleaned || raw || 'Agent';
 }
 
 function makeRequestKey() {
