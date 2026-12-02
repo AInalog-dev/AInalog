@@ -336,6 +336,9 @@ test('mountSpiceOwlAiPanel offers ACP/MCP mode toggle without standalone MCP ins
   const container = doc.createElement('div');
   const calls = [];
   let configured = false;
+  let threadCounter = 1;
+  let activeThreadId = 'th-1';
+  let permissionMode = 'safe';
   const makeMcpPayload = () => ({
     schema: 'spiceowl.mcp-setup.v1',
     enabled: true,
@@ -358,17 +361,43 @@ test('mountSpiceOwlAiPanel offers ACP/MCP mode toggle without standalone MCP ins
       sseUrl: p => 'http://127.0.0.1:8765' + p,
       async request(path, opts = {}) {
         calls.push({ path, method: opts.method || 'GET', body: opts.body || null });
-        if (path === '/api/codex/status') return { connected: true, state: 'ready', active_backend: 'codex' };
+        if (path === '/api/codex/status') {
+          return { connected: true, state: 'ready', active_backend: 'codex', thread_id: activeThreadId, permission_mode: permissionMode };
+        }
         if (path === '/api/codex/backends') {
-        return {
-          active_backend: 'codex',
-          backends: [
-            { id: 'codex', label: 'Codex（原生）', installed: true },
-            { id: 'claude', label: 'Claude Code (ACP)', installed: true },
-            { id: 'opencode', label: 'OpenCode (ACP · DeepSeek / GLM / 通用)', installed: true },
-          ],
-        };
-      }
+          return {
+            active_backend: 'codex',
+            backends: [
+              { id: 'codex', label: 'Codex（原生）', installed: true },
+              { id: 'claude', label: 'Claude Code (ACP)', installed: true },
+              { id: 'opencode', label: 'OpenCode (ACP · DeepSeek / GLM / 通用)', installed: true },
+            ],
+          };
+        }
+        if (path === '/api/codex/models') {
+          return {
+            default_model: 'gpt-5.4',
+            models: [
+              { id: 'gpt-5.4', displayName: 'GPT-5.4', supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh'] },
+              { id: 'o4-mini', displayName: 'o4-mini', supportedReasoningEfforts: ['low', 'medium', 'high'] },
+            ],
+          };
+        }
+        if (path === '/api/codex/auth') {
+          return { account: { account_type: 'chatgpt', plan_type: 'Pro' } };
+        }
+        if (path === '/api/codex/thread') {
+          threadCounter += 1;
+          activeThreadId = `th-${threadCounter}`;
+          return { thread_id: activeThreadId };
+        }
+        if (path === '/api/codex/permission') {
+          permissionMode = opts.body?.permission_mode || permissionMode;
+          return { permission_mode: permissionMode };
+        }
+        if (path === '/api/codex/message') {
+          return { ok: true, turn_id: 'turn-1' };
+        }
         if (path === '/api/mcp/status') return makeMcpPayload();
         if (path === '/api/mcp/install') {
           assert.deepEqual(opts.body, { backend: 'codex' });
@@ -388,30 +417,85 @@ test('mountSpiceOwlAiPanel offers ACP/MCP mode toggle without standalone MCP ins
   const panel = mountSpiceOwlAiPanel(container, { connector });
   const flush = () => new Promise(r => setTimeout(r, 0));
   await flush();
+  await flush();
 
-  // Default is ACP and there is NO standalone "安装 MCP" button; backend options strip redundant (ACP)/(原生) tags
+  // Compact mode: no standalone "安装 MCP" button, settings drawer hidden until ⚙ clicked
   assert.equal(panel.getConnectMode(), 'acp');
   assert.equal(container.queryAll(n => n.tagName === 'BUTTON' && /安装\s*MCP/.test(n.textContent)).length, 0);
-  const optLabels = container.queryAll(n => n.tagName === 'OPTION').map(n => n.textContent);
-  assert.deepEqual(optLabels, ['Codex', 'Claude Code', 'OpenCode']);
   assert.equal(shortBackendName({ id: 'custom_x', label: 'MyAgent (ACP · Local)' }), 'MyAgent');
 
-  // Switch to MCP protocol mode right from header toggle
+  // Open Settings drawer (⚙): clean backend names, Model + Reasoning Effort + Permission controls
+  const gearBtn = container.queryAll(n => n.dataset?.action === 'toggle-settings')[0];
+  assert.ok(gearBtn);
+  gearBtn.click();
+  const bkSelect = container.queryAll(n => n.dataset?.control === 'settings-backend')[0];
+  assert.ok(bkSelect);
+  assert.deepEqual(bkSelect.options.map(o => o.textContent), ['Codex', 'Claude Code', 'OpenCode']);
+
+  const modelSel = container.queryAll(n => n.dataset?.control === 'settings-model')[0];
+  const effortSel = container.queryAll(n => n.dataset?.control === 'settings-effort')[0];
+  assert.ok(modelSel && effortSel);
+  assert.ok(modelSel.options.some(o => o.value === 'gpt-5.4'));
+  modelSel.value = 'o4-mini';
+  modelSel.onchange();
+  const effortSel2 = container.queryAll(n => n.dataset?.control === 'settings-effort')[0];
+  effortSel2.value = 'high';
+  effortSel2.onchange();
+  assert.equal(panel.getSelection().model, 'o4-mini');
+  assert.equal(panel.getSelection().reasoningEffort, 'high');
+
+  // Permission switch to supervised
+  const supBtn = container.queryAll(n => n.dataset?.action === 'set-permission' && n.dataset.permission === 'supervised')[0];
+  supBtn.click();
+  await flush();
+  assert.ok(calls.some(c => c.path === '/api/codex/permission' && c.body?.permission_mode === 'supervised'));
+
+  // Send message carries selected model + reasoning_effort
+  const textarea = container.queryAll(n => n.tagName === 'TEXTAREA')[0];
+  const form = container.queryAll(n => n.tagName === 'FORM')[0];
+  textarea.value = '检查 5T-OTA 的噪声和相位裕度';
+  await form.onsubmit({ preventDefault() {} });
+  const msgCall = calls.find(c => c.path === '/api/codex/message');
+  assert.equal(msgCall?.body?.model, 'o4-mini');
+  assert.equal(msgCall?.body?.reasoning_effort, 'high');
+  assert.equal(msgCall?.body?.thread_id, 'th-1');
+
+  // Once turn settles, New conversation creates th-2 and retains th-1 in Conversation Manager
+  await panel.refresh();
+  const newBtn = container.queryAll(n => n.dataset?.action === 'new-thread')[0];
+  newBtn.click();
+  await flush();
+  assert.equal(panel.getSelection().threadId, 'th-2');
+  assert.equal(panel.getSelection().threadsCount, 2);
+
+  // Expanded workstation mode shows inline Model/Effort + focused right sidebar (Conversations + Trajectory, NO agent backend list)
+  panel.setDensityForTest(820, 620);
+  assert.equal(panel.getDensity(), 'expanded');
+  const aside = container.queryAll(n => n.tagName === 'ASIDE')[0];
+  assert.equal(aside.hidden, false);
+  const asideHeadings = aside.queryAll(n => n.tagName === 'H4').map(n => n.textContent);
+  assert.ok(asideHeadings.some(h => h.includes('对话管理')));
+  assert.ok(asideHeadings.some(h => h.includes('实时协同轨迹')));
+  assert.equal(asideHeadings.some(h => /Agent\s*后端/.test(h)), false);
+
+  // Clicking historical thread th-1 in sidebar switches to read-only archive view cleanly
+  const oldThreadBtn = aside.queryAll(n => n.dataset?.action === 'select-thread' && n.dataset.threadId === 'th-1')[0];
+  assert.ok(oldThreadBtn);
+  oldThreadBtn.click();
+  assert.equal(panel.getSelection().threadId, 'th-1');
+  assert.equal(container.queryAll(n => n.classList.contains('cg-so-ai-archive-bar'))[0].hidden, false);
+
+  // Switch to MCP protocol mode & test connect / disconnect
   const mcpBtn = container.queryAll(n => n.dataset?.mode === 'mcp')[0];
-  assert.ok(mcpBtn);
   mcpBtn.click();
   assert.equal(panel.getConnectMode(), 'mcp');
 
-  // One-click connect sends exact { backend: 'codex' } to /api/mcp/install
   const connectMcpBtn = container.queryAll(n => n.dataset?.action === 'mcp-connect')[0];
-  assert.ok(connectMcpBtn);
   connectMcpBtn.click();
   await flush();
   assert.ok(calls.some(c => c.path === '/api/mcp/install' && c.body?.backend === 'codex'));
 
-  // Disconnect sends exact { backend: 'codex' } to /api/mcp/uninstall
   const disconnectMcpBtn = container.queryAll(n => n.dataset?.action === 'mcp-disconnect')[0];
-  assert.ok(disconnectMcpBtn);
   disconnectMcpBtn.click();
   await flush();
   assert.ok(calls.some(c => c.path === '/api/mcp/uninstall' && c.body?.backend === 'codex'));

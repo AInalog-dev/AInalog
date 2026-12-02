@@ -153,7 +153,7 @@ export function mountRemoteNode(host) {
     target:root,
     thresholds:'ai',
     onChange(next){
-      if(destroyed||ai||client)return;
+      if(destroyed||ai||client||spiceOwlAi||isSpiceOwlAiActive())return;
       if(next==='expanded'){
         settingsHome.hidden=false;connectionSettings.open=true;initialToggle.setAttribute('aria-expanded','true');
       }else if(!manualSettingsToggle){

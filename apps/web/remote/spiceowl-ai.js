@@ -1,13 +1,16 @@
 /**
- * Direct SpiceOwl Connector AI / ACP Agent panel for ChipDock Web.
+ * Direct SpiceOwl Connector AI Workstation panel for ChipDock Web.
  *
  * - Talks directly to the paired SpiceOwl Connector (127.0.0.1:8765):
- *   /api/codex/backends, /status, /connect, /thread, /message, /approval,
- *   /interrupt, /permission, /events (SSE), /ui-patches, and /api/mcp/*.
+ *   /api/codex/backends, /status, /models, /auth, /connect, /thread, /message,
+ *   /approval, /interrupt, /permission, /events (SSE), /ui-patches, and /api/mcp/*.
  * - Adaptive container density via observePanelDensity (thresholds: 'ai'):
- *   - compact (docked small or shrunk floating window): clean single-column chat.
- *   - expanded (popped out / enlarged >= 620x420): 2-column AI Co-Design Workstation
- *     with Agent/MCP/Context/Live-Steps inspector on the right; auto-degrades on shrink.
+ *   - compact (docked small or shrunk floating window): minimal 1-row header with
+ *     Conversation Manager (☰), New Chat (+), status badge, and Settings (⚙) drawer.
+ *   - expanded (maximized / popped out >= 620x420): inline Model & Reasoning Effort
+ *     selectors + ACP/MCP switch in the top bar, plus a focused right sidebar with
+ *     Conversation Manager, Circuit Context, and Live Co-Design Trajectory (no raw
+ *     backend dump). Auto-degrades back to compact when resized small.
  * - Real-time Co-Design Event Bridge: translates live SSE file edits, tool calls,
  *   and ui/workspace_patch records into ChipDock liveSync events so the Schematic,
  *   Simulation, and Waveform windows update step-by-step alongside the AI.
@@ -27,6 +30,25 @@ const AGENT_LABELS = {
   acp_custom: '自定义 Agent',
 };
 
+const EFFORT_LABELS = {
+  none: '关闭',
+  off: '关闭',
+  minimal: '极简',
+  low: '低',
+  medium: '中',
+  high: '高',
+  xhigh: '很高',
+  max: '极高',
+};
+
+const VALID_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+
+const PERMISSION_META = {
+  safe: { label: '安全托管', short: '安全', desc: '仅读查库与对话，远端仿真变更与写入需人工批准。' },
+  supervised: { label: '满血受控', short: '受控', desc: '开放本地工具与网页联动，高危写入与远端提交需人工批准。' },
+  full_access: { label: '满血全权', short: '全权', desc: '与本机终端一致的工具与提交权限，随时可点「停止」急停。' },
+};
+
 export function shortBackendName(row) {
   if (!row) return 'Agent';
   if (row.id && AGENT_LABELS[row.id]) return AGENT_LABELS[row.id];
@@ -37,12 +59,158 @@ export function shortBackendName(row) {
   return cleaned || raw || 'Agent';
 }
 
+function normalizeEffortValue(v) {
+  const s = String(v || '').trim().toLowerCase();
+  if (!s) return '';
+  if (s === 'off') return 'none';
+  return VALID_EFFORTS.has(s) ? s : '';
+}
+
+function stripContextPrefix(text) {
+  const s = String(text || '');
+  return s.replace(/^\[ChipDock 当前原理图：[^\]]*\]\s*/i, '').trim();
+}
+
+function deriveThreadTitle(text, fallbackIndex = 1) {
+  const clean = stripContextPrefix(text).replace(/\s+/g, ' ').trim();
+  if (!clean) return `新对话 #${fallbackIndex}`;
+  return clean.length > 24 ? clean.slice(0, 24) + '…' : clean;
+}
+
+function formatClock(ts) {
+  if (!ts) return '';
+  try {
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return '';
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  } catch {
+    return '';
+  }
+}
+
+function formatAccountLabel(account, agentName) {
+  if (!account) return `使用本机 ${agentName} 登录态`;
+  if (account.account_type === 'acp') {
+    const detail = account.plan_type && account.plan_type !== account.backend_label ? ` · ${account.plan_type}` : '';
+    return `${agentName}${detail} · 已就绪`;
+  }
+  if (account.account_type === 'chatgpt' || account.account_type === 'chatgptAuthTokens') {
+    const plan = account.plan_type && account.plan_type !== 'unknown' ? ` · ${account.plan_type}` : '';
+    return `Codex 已登录${plan}`;
+  }
+  if (account.login_status === 'signed_out') return `${agentName} 尚未在本机登录`;
+  if (account.login_status === 'signed_in') return `${agentName} 已登录`;
+  return `使用本机 ${agentName} 配置`;
+}
+
 function makeRequestKey() {
   try {
     return 'cd-' + globalThis.crypto.randomUUID();
   } catch {
     return 'cd-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
   }
+}
+
+/** Safe DOM-only inline markdown renderer (bold, inline code, safe http(s) links). */
+function appendInlineMarkdown(doc, parent, text) {
+  const str = String(text || '');
+  const re = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/g;
+  let last = 0;
+  let m;
+  while ((m = re.exec(str)) !== null) {
+    if (m.index > last) {
+      const plain = doc.createElement('span');
+      plain.textContent = str.slice(last, m.index);
+      parent.append(plain);
+    }
+    const tok = m[0];
+    if (tok.startsWith('**') && tok.endsWith('**')) {
+      const strong = doc.createElement('strong');
+      strong.textContent = tok.slice(2, -2);
+      parent.append(strong);
+    } else if (tok.startsWith('`') && tok.endsWith('`')) {
+      const code = doc.createElement('code');
+      code.textContent = tok.slice(1, -1);
+      parent.append(code);
+    } else {
+      const lm = tok.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
+      if (lm) {
+        const [, label, href] = lm;
+        if (/^https?:\/\//i.test(href)) {
+          const a = doc.createElement('a');
+          a.href = href;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          a.textContent = label;
+          parent.append(a);
+        } else {
+          const badge = doc.createElement('span');
+          badge.className = 'cg-so-ai-file-ref';
+          badge.title = href;
+          badge.textContent = label;
+          parent.append(badge);
+        }
+      }
+    }
+    last = m.index + tok.length;
+  }
+  if (last < str.length) {
+    const tail = doc.createElement('span');
+    tail.textContent = str.slice(last);
+    parent.append(tail);
+  }
+}
+
+function renderMarkdownMessage(doc, text) {
+  const wrap = doc.createElement('div');
+  wrap.className = 'cg-so-ai-md';
+  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (line.trim().startsWith('```')) {
+      const codeLines = [];
+      i++;
+      while (i < lines.length && !lines[i].trim().startsWith('```')) {
+        codeLines.push(lines[i]);
+        i++;
+      }
+      if (i < lines.length) i++;
+      const pre = doc.createElement('pre');
+      pre.className = 'cg-so-ai-code-block';
+      pre.textContent = codeLines.join('\n');
+      wrap.append(pre);
+      continue;
+    }
+    if (!line.trim()) {
+      i++;
+      continue;
+    }
+    if (/^\s*[-*•]\s+/.test(line)) {
+      const ul = doc.createElement('ul');
+      while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
+        const li = doc.createElement('li');
+        appendInlineMarkdown(doc, li, lines[i].replace(/^\s*[-*•]\s+/, ''));
+        ul.append(li);
+        i++;
+      }
+      wrap.append(ul);
+      continue;
+    }
+    if (/^#{1,4}\s+/.test(line)) {
+      const h = doc.createElement('div');
+      h.className = 'cg-so-ai-md-h';
+      appendInlineMarkdown(doc, h, line.replace(/^#{1,4}\s+/, ''));
+      wrap.append(h);
+      i++;
+      continue;
+    }
+    const p = doc.createElement('p');
+    appendInlineMarkdown(doc, p, line);
+    wrap.append(p);
+    i++;
+  }
+  return wrap;
 }
 
 export function mapSpiceOwlEventToCoDesign(ev) {
@@ -156,136 +324,189 @@ export function mountSpiceOwlAiPanel(container, {
   const doc = container.ownerDocument;
   const win = doc.defaultView || globalThis.window;
 
-  const root = doc.createElement('section');
-  root.className = 'cg-so-ai';
+  const el = (tag, cls, text) => {
+    const n = doc.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = text;
+    return n;
+  };
+
+  const root = el('section', 'cg-so-ai');
   root.dataset.density = 'compact';
   root.setAttribute('aria-label', 'ChipDock AI（复用 SpiceOwl Connector）');
 
-  const head = doc.createElement('header');
-  head.className = 'cg-so-ai-head';
+  // --- 1. Sleek Adaptive Top Header ---
+  const head = el('header', 'cg-so-ai-head');
+  const headLeft = el('div', 'cg-so-ai-head-left');
+  const headRight = el('div', 'cg-so-ai-head-right');
 
-  const backendSelect = doc.createElement('select');
-  backendSelect.className = 'cg-so-ai-backend';
-  backendSelect.setAttribute('aria-label', '选择本机 AI 后端');
+  const threadsBtn = el('button', 'cg-so-ai-icon-btn', '☰');
+  threadsBtn.type = 'button';
+  threadsBtn.dataset.action = 'toggle-threads';
+  threadsBtn.title = '对话管理（切换历史对话 / 新建对话）';
+  threadsBtn.setAttribute('aria-label', '对话管理');
+  threadsBtn.setAttribute('aria-expanded', 'false');
 
-  const protoToggle = doc.createElement('div');
-  protoToggle.className = 'cg-so-ai-proto';
+  const newChatBtn = el('button', 'cg-so-ai-btn cg-so-ai-new-btn', '+ 新对话');
+  newChatBtn.type = 'button';
+  newChatBtn.dataset.action = 'new-thread';
+  newChatBtn.title = '开启全新对话上下文';
+
+  const statusPill = el('span', 'cg-so-ai-pill', '就绪');
+
+  headLeft.append(threadsBtn, newChatBtn, statusPill);
+
+  // Expanded-only quick controls (inline Model + Effort + ACP/MCP toggle)
+  const quickControls = el('div', 'cg-so-ai-quick');
+
+  const headModelSelect = el('select', 'cg-so-ai-select cg-so-ai-model-sel');
+  headModelSelect.dataset.control = 'head-model';
+  headModelSelect.setAttribute('aria-label', '选择模型');
+
+  const headEffortSelect = el('select', 'cg-so-ai-select cg-so-ai-effort-sel');
+  headEffortSelect.dataset.control = 'head-effort';
+  headEffortSelect.setAttribute('aria-label', '选择思考强度');
+
+  const protoToggle = el('div', 'cg-so-ai-proto');
   protoToggle.setAttribute('role', 'group');
   protoToggle.setAttribute('aria-label', 'AI 连接协议');
 
-  const acpModeBtn = doc.createElement('button');
+  const acpModeBtn = el('button', 'cg-so-ai-proto-btn is-active', 'ACP');
   acpModeBtn.type = 'button';
-  acpModeBtn.className = 'cg-so-ai-proto-btn is-active';
   acpModeBtn.dataset.mode = 'acp';
-  acpModeBtn.textContent = 'ACP';
-  acpModeBtn.title = '网页内对话：自动挂载全部仿真 MCP 工具，无需任何额外配置';
+  acpModeBtn.title = '网页内对话（自动挂载全部仿真 MCP 工具）';
 
-  const mcpModeBtn = doc.createElement('button');
+  const mcpModeBtn = el('button', 'cg-so-ai-proto-btn', 'MCP');
   mcpModeBtn.type = 'button';
-  mcpModeBtn.className = 'cg-so-ai-proto-btn';
   mcpModeBtn.dataset.mode = 'mcp';
-  mcpModeBtn.textContent = 'MCP';
-  mcpModeBtn.title = '接入外部客户端（Codex / Claude / Cursor 等），通过本地 MCP 端点直连并实时联动';
+  mcpModeBtn.title = '接入外部客户端（Codex / Claude / Cursor 等）';
 
   protoToggle.append(acpModeBtn, mcpModeBtn);
+  quickControls.append(headModelSelect, headEffortSelect, protoToggle);
 
-  const statusPill = doc.createElement('span');
-  statusPill.className = 'cg-so-ai-pill';
-  statusPill.textContent = '就绪';
+  const settingsBtn = el('button', 'cg-so-ai-icon-btn', '⚙');
+  settingsBtn.type = 'button';
+  settingsBtn.dataset.action = 'toggle-settings';
+  settingsBtn.title = 'AI 设置（Agent 后端、模型、思考强度、权限、连接管理）';
+  settingsBtn.setAttribute('aria-label', 'AI 设置');
+  settingsBtn.setAttribute('aria-expanded', 'false');
 
-  const connectBtn = doc.createElement('button');
-  connectBtn.type = 'button';
-  connectBtn.className = 'cg-so-ai-btn';
-  connectBtn.textContent = '启动 Agent';
+  headRight.append(quickControls, settingsBtn);
+  head.append(headLeft, headRight);
 
-  const disconnectBtn = doc.createElement('button');
-  disconnectBtn.type = 'button';
-  disconnectBtn.className = 'cg-so-ai-btn cg-so-ai-btn-ghost';
-  disconnectBtn.textContent = '断开';
-  disconnectBtn.title = '断开本机 SpiceOwl Connector';
+  // --- 2. Collapsible Drawers (Conversation Manager & Settings) ---
+  const threadsDrawer = el('div', 'cg-so-ai-drawer cg-so-ai-threads-drawer');
+  threadsDrawer.setAttribute('aria-label', '对话管理');
+  threadsDrawer.hidden = true;
 
-  head.append(backendSelect, protoToggle, statusPill, connectBtn, disconnectBtn);
+  const settingsDrawer = el('div', 'cg-so-ai-drawer cg-so-ai-settings-drawer');
+  settingsDrawer.setAttribute('aria-label', 'AI 与模型设置');
+  settingsDrawer.hidden = true;
 
-  const note = doc.createElement('p');
-  note.className = 'cg-so-ai-note';
+  const note = el('p', 'cg-so-ai-note');
   note.hidden = true;
 
-  const approvalsBox = doc.createElement('div');
-  approvalsBox.className = 'cg-so-ai-approvals';
+  const approvalsBox = el('div', 'cg-so-ai-approvals');
   approvalsBox.hidden = true;
 
-  const bodyWrap = doc.createElement('div');
-  bodyWrap.className = 'cg-so-ai-main';
+  // --- 3. Main Area (Chat / MCP Column + Focused Expanded Trajectory Sidebar) ---
+  const bodyWrap = el('div', 'cg-so-ai-main');
+  const chatCol = el('div', 'cg-so-ai-chat-col');
 
-  const chatCol = doc.createElement('div');
-  chatCol.className = 'cg-so-ai-chat-col';
-
-  const mcpView = doc.createElement('div');
-  mcpView.className = 'cg-so-ai-mcp-view';
+  const mcpView = el('div', 'cg-so-ai-mcp-view');
   mcpView.hidden = true;
 
-  const transcript = doc.createElement('div');
-  transcript.className = 'cg-so-ai-transcript';
+  const archiveBanner = el('div', 'cg-so-ai-archive-bar');
+  archiveBanner.hidden = true;
 
-  const form = doc.createElement('form');
-  form.className = 'cg-so-ai-form';
+  const transcript = el('div', 'cg-so-ai-transcript');
 
-  const input = doc.createElement('textarea');
+  const form = el('form', 'cg-so-ai-form');
+
+  const input = el('textarea');
   input.rows = 2;
   input.placeholder = '向本机 AI 提问或协作调试当前电路（Enter 发送，Shift+Enter 换行）…';
   input.setAttribute('aria-label', 'AI 对话输入');
 
-  const formActions = doc.createElement('div');
-  formActions.className = 'cg-so-ai-form-actions';
+  const formActions = el('div', 'cg-so-ai-form-actions');
 
-  const contextTag = doc.createElement('span');
-  contextTag.className = 'cg-so-ai-ctx';
+  const metaChipBtn = el('button', 'cg-so-ai-meta-chip');
+  metaChipBtn.type = 'button';
+  metaChipBtn.dataset.action = 'composer-settings';
+  metaChipBtn.title = '点击调整模型、思考强度或执行权限';
 
-  const stopBtn = doc.createElement('button');
+  const stopBtn = el('button', 'cg-so-ai-btn', '停止');
   stopBtn.type = 'button';
-  stopBtn.className = 'cg-so-ai-btn';
-  stopBtn.textContent = '停止';
   stopBtn.hidden = true;
 
-  const sendBtn = doc.createElement('button');
+  const sendBtn = el('button', 'cg-so-ai-send', '发送');
   sendBtn.type = 'submit';
-  sendBtn.className = 'cg-so-ai-send';
-  sendBtn.textContent = '发送';
 
-  formActions.append(contextTag, stopBtn, sendBtn);
+  formActions.append(metaChipBtn, stopBtn, sendBtn);
   form.append(input, formActions);
-  chatCol.append(mcpView, transcript, form);
+  chatCol.append(mcpView, archiveBanner, transcript, form);
 
-  // Expanded workstation inspector sidebar (hidden in compact mode or when shrunk small)
-  const aside = doc.createElement('aside');
-  aside.className = 'cg-so-ai-aside';
-  aside.setAttribute('aria-label', 'AI 协同状态与工具栏');
+  const aside = el('aside', 'cg-so-ai-aside');
+  aside.setAttribute('aria-label', '对话管理与协同轨迹');
   aside.hidden = true;
 
   bodyWrap.append(chatCol, aside);
-  root.append(head, note, approvalsBox, bodyWrap);
+  root.append(head, threadsDrawer, settingsDrawer, note, approvalsBox, bodyWrap);
   container.replaceChildren(root);
 
+  // --- State ---
   let destroyed = false;
   let busy = false;
   let connectMode = 'acp';
   let densityMode = 'compact';
+  let settingsOpen = false;
+  let threadsOpen = false;
+  let fullAccessConfirm = false;
+
   let backends = [];
-  let status = { connected: false, state: 'disconnected', thread_id: null, turn_id: null, active_backend: null, permission_mode: 'manual' };
+  let selectedBackend = '';
+  let models = [];
+  let defaultModel = '';
+  let selectedModel = '';
+  let selectedEffort = '';
+  let authAccount = null;
+  let modelsLoaded = false;
+
+  let status = {
+    connected: false,
+    state: 'disconnected',
+    thread_id: null,
+    turn_id: null,
+    active_backend: null,
+    permission_mode: 'safe',
+  };
   let mcpSetup = null;
   let mcpPatchTimer = null;
   let cursor = 0;
   let uiPatchRevision = 0;
   let stream = null;
   let reconnectTimer = null;
-  let messages = [];
+
+  /** @type {Array<{id: string, title: string, createdAt: number, updatedAt: number, items: Array<object>}>} */
+  let threads = [];
+  let viewingThreadId = '';
   let liveSteps = [];
   const approvals = new Map();
 
   const client = () => connector?.getClient?.() || null;
 
   function activeBackendId() {
-    return backendSelect.value || status?.active_backend || backends.find(b => b.installed)?.id || backends[0]?.id || 'codex';
+    return selectedBackend || status?.active_backend || status?.backend || backends.find(b => b.installed)?.id || backends[0]?.id || 'codex';
+  }
+
+  function activeAgentName() {
+    const bid = activeBackendId();
+    return shortBackendName(backends.find(b => b.id === bid) || { id: bid });
+  }
+
+  function currentPermissionMode() {
+    const m = status?.permission_mode;
+    return ['safe', 'supervised', 'full_access'].includes(m) ? m : 'safe';
   }
 
   function currentMcpClient() {
@@ -293,6 +514,46 @@ export function mountSpiceOwlAiPanel(container, {
     if (!clients) return null;
     const bid = activeBackendId();
     return clients[bid] || Object.values(clients)[0] || null;
+  }
+
+  function availableEfforts() {
+    const targetId = selectedModel || defaultModel;
+    const modelObj = models.find(m => m.id === targetId) || models[0];
+    const raw = Array.isArray(modelObj?.supportedReasoningEfforts) && modelObj.supportedReasoningEfforts.length
+      ? modelObj.supportedReasoningEfforts
+      : ['low', 'medium', 'high', 'xhigh'];
+    const out = [];
+    const seen = new Set();
+    for (const v of raw) {
+      const norm = normalizeEffortValue(v);
+      if (norm && !seen.has(norm)) {
+        seen.add(norm);
+        out.push(norm);
+      }
+    }
+    return out.length ? out : ['low', 'medium', 'high', 'xhigh'];
+  }
+
+  function ensureThread(id, { selectIfEmpty = false } = {}) {
+    if (!id) return null;
+    let t = threads.find(row => row.id === id);
+    if (!t) {
+      const now = Date.now();
+      t = { id, title: `新对话 #${threads.length + 1}`, createdAt: now, updatedAt: now, items: [] };
+      threads.unshift(t);
+    }
+    if (selectIfEmpty && !viewingThreadId) viewingThreadId = id;
+    return t;
+  }
+
+  function activeThread() {
+    const tid = viewingThreadId || status?.thread_id || threads[0]?.id || '';
+    return threads.find(t => t.id === tid) || null;
+  }
+
+  function isViewingArchivedThread() {
+    const cur = activeThread();
+    return Boolean(cur && status?.thread_id && cur.id !== status.thread_id);
   }
 
   function syncMcpPoller() {
@@ -318,30 +579,282 @@ export function mountSpiceOwlAiPanel(container, {
     note.classList.toggle('is-error', Boolean(isError));
   }
 
-  function updateContextTag() {
-    const active = getActiveCircuit?.();
-    contextTag.textContent = active?.label ? `上下文：${active.label}` : '通过 SpiceOwl Connector 直连本机 Agent';
-  }
-
   function isRunning() {
     return ['starting', 'running', 'awaiting_approval'].includes(status?.state);
+  }
+
+  function populateModelAndEffortSelects(modelSel, effortSel) {
+    if (modelSel) {
+      modelSel.replaceChildren();
+      const defOpt = el('option', '', `默认模型${defaultModel ? ' · ' + defaultModel : ''}`);
+      defOpt.value = '';
+      modelSel.append(defOpt);
+      for (const m of models) {
+        const opt = el('option', '', m.displayName || m.id);
+        opt.value = m.id;
+        modelSel.append(opt);
+      }
+      if (selectedModel && !models.some(m => m.id === selectedModel)) {
+        const extra = el('option', '', selectedModel);
+        extra.value = selectedModel;
+        modelSel.append(extra);
+      }
+      modelSel.value = selectedModel;
+      modelSel.disabled = busy || isRunning();
+    }
+    if (effortSel) {
+      const efforts = availableEfforts();
+      if (selectedEffort && !efforts.includes(selectedEffort)) selectedEffort = '';
+      effortSel.replaceChildren();
+      const defEff = el('option', '', '思考: 默认');
+      defEff.value = '';
+      effortSel.append(defEff);
+      for (const eff of efforts) {
+        const opt = el('option', '', `思考: ${EFFORT_LABELS[eff] || eff}`);
+        opt.value = eff;
+        effortSel.append(opt);
+      }
+      effortSel.value = selectedEffort;
+      effortSel.disabled = busy || isRunning();
+    }
+  }
+
+  function renderThreadListItems(targetEl, { compact = false } = {}) {
+    targetEl.replaceChildren();
+    if (!threads.length) {
+      targetEl.append(el('div', 'cg-so-ai-empty-mini', '尚无对话记录，点击「+ 新对话」或直接发送消息即可开始。'));
+      return;
+    }
+    const curId = activeThread()?.id || '';
+    const liveId = status?.thread_id || '';
+    for (const t of threads) {
+      const isSelected = t.id === curId;
+      const isLive = Boolean(liveId && t.id === liveId);
+      const row = el('div', `cg-so-ai-thread-row${isSelected ? ' is-selected' : ''}`);
+      const btn = el('button', 'cg-so-ai-thread-btn');
+      btn.type = 'button';
+      btn.dataset.action = 'select-thread';
+      btn.dataset.threadId = t.id;
+      const top = el('span', 'cg-so-ai-thread-top');
+      top.append(
+        el('span', `cg-so-ai-dot ${isLive ? 'is-ok' : ''}`, ''),
+        el('span', 'cg-so-ai-thread-title', t.title),
+      );
+      const meta = el('span', 'cg-so-ai-thread-meta', [
+        isLive ? '当前' : '历史',
+        `${t.items.filter(x => x.role !== 'tool').length} 条`,
+        formatClock(t.updatedAt),
+      ].filter(Boolean).join(' · '));
+      btn.append(top, meta);
+      btn.onclick = () => {
+        viewingThreadId = t.id;
+        if (compact) threadsOpen = false;
+        renderAll();
+      };
+      row.append(btn);
+      if (!isLive) {
+        const del = el('button', 'cg-so-ai-thread-del', '×');
+        del.type = 'button';
+        del.title = '从当前会话列表移除此历史记录';
+        del.onclick = () => {
+          threads = threads.filter(x => x.id !== t.id);
+          if (viewingThreadId === t.id) viewingThreadId = status?.thread_id || threads[0]?.id || '';
+          renderAll();
+        };
+        row.append(del);
+      }
+      targetEl.append(row);
+    }
+  }
+
+  function renderThreadsDrawer() {
+    const show = threadsOpen && densityMode === 'compact' && connectMode === 'acp';
+    threadsDrawer.hidden = !show;
+    threadsBtn.setAttribute('aria-expanded', String(show));
+    if (!show) return;
+    threadsDrawer.replaceChildren();
+
+    const bar = el('div', 'cg-so-ai-drawer-head');
+    bar.append(el('strong', '', `对话管理 (${threads.length})`));
+    const actions = el('div', 'cg-so-ai-row');
+    const addBtn = el('button', 'cg-so-ai-send cg-so-ai-xs', '+ 新对话');
+    addBtn.type = 'button';
+    addBtn.disabled = busy || isRunning();
+    addBtn.onclick = () => {
+      threadsOpen = false;
+      void startNewConversation();
+    };
+    const closeBtn = el('button', 'cg-so-ai-icon-btn cg-so-ai-xs-icon', '×');
+    closeBtn.type = 'button';
+    closeBtn.onclick = () => { threadsOpen = false; renderAll(); };
+    actions.append(addBtn, closeBtn);
+    bar.append(actions);
+
+    const list = el('div', 'cg-so-ai-thread-list');
+    renderThreadListItems(list, { compact: true });
+    threadsDrawer.append(bar, list);
+  }
+
+  function renderSettingsDrawer() {
+    settingsDrawer.hidden = !settingsOpen;
+    settingsBtn.setAttribute('aria-expanded', String(settingsOpen));
+    settingsBtn.classList.toggle('is-active', settingsOpen);
+    if (!settingsOpen) return;
+    settingsDrawer.replaceChildren();
+
+    const bar = el('div', 'cg-so-ai-drawer-head');
+    bar.append(el('strong', '', 'AI 与模型设置'));
+    const closeBtn = el('button', 'cg-so-ai-icon-btn cg-so-ai-xs-icon', '×');
+    closeBtn.type = 'button';
+    closeBtn.onclick = () => { settingsOpen = false; fullAccessConfirm = false; renderAll(); };
+    bar.append(closeBtn);
+    settingsDrawer.append(bar);
+
+    // 1. Protocol Mode + Agent Backend
+    const row1 = el('div', 'cg-so-ai-set-grid');
+
+    const bkField = el('label', 'cg-so-ai-set-field');
+    bkField.append(el('span', 'cg-so-ai-set-label', 'Agent 后端'));
+    const bkSel = el('select', 'cg-so-ai-select');
+    bkSel.dataset.control = 'settings-backend';
+    const curBid = activeBackendId();
+    if (backends.length) {
+      for (const row of backends) {
+        const opt = el('option', '', shortBackendName(row) + (row.installed ? '' : '（未装）'));
+        opt.value = row.id;
+        bkSel.append(opt);
+      }
+      bkSel.value = curBid;
+    } else {
+      const opt = el('option', '', activeAgentName());
+      opt.value = curBid;
+      bkSel.append(opt);
+    }
+    bkSel.disabled = busy || isRunning();
+    bkSel.onchange = () => { void switchBackend(bkSel.value); };
+    bkField.append(bkSel);
+
+    const modeField = el('div', 'cg-so-ai-set-field');
+    modeField.append(el('span', 'cg-so-ai-set-label', '连接协议'));
+    const seg = el('div', 'cg-so-ai-seg');
+    const sAcp = el('button', 'cg-so-ai-seg-btn' + (connectMode === 'acp' ? ' is-active' : ''), 'ACP 网页');
+    sAcp.type = 'button';
+    sAcp.dataset.mode = 'acp';
+    sAcp.onclick = () => setConnectMode('acp');
+    const sMcp = el('button', 'cg-so-ai-seg-btn' + (connectMode === 'mcp' ? ' is-active' : ''), 'MCP 客户端');
+    sMcp.type = 'button';
+    sMcp.dataset.mode = 'mcp';
+    sMcp.onclick = () => setConnectMode('mcp');
+    seg.append(sAcp, sMcp);
+    modeField.append(seg);
+
+    row1.append(bkField, modeField);
+    settingsDrawer.append(row1);
+
+    // 2. Model & Reasoning Effort (in ACP mode)
+    if (connectMode === 'acp') {
+      const row2 = el('div', 'cg-so-ai-set-grid');
+
+      const mField = el('label', 'cg-so-ai-set-field');
+      const mHead = el('span', 'cg-so-ai-set-label-row');
+      mHead.append(el('span', 'cg-so-ai-set-label', '模型'));
+      const mRef = el('button', 'cg-so-ai-link-btn', '刷新');
+      mRef.type = 'button';
+      mRef.disabled = busy;
+      mRef.onclick = () => { void loadModelsAndAuth({ force: true }); };
+      mHead.append(mRef);
+      const mSel = el('select', 'cg-so-ai-select');
+      mSel.dataset.control = 'settings-model';
+      mField.append(mHead, mSel);
+
+      const eField = el('label', 'cg-so-ai-set-field');
+      eField.append(el('span', 'cg-so-ai-set-label', '思考强度'));
+      const eSel = el('select', 'cg-so-ai-select');
+      eSel.dataset.control = 'settings-effort';
+      eField.append(eSel);
+
+      populateModelAndEffortSelects(mSel, eSel);
+      mSel.onchange = () => {
+        selectedModel = mSel.value;
+        renderAll();
+      };
+      eSel.onchange = () => {
+        selectedEffort = eSel.value;
+        renderAll();
+      };
+
+      row2.append(mField, eField);
+      settingsDrawer.append(row2);
+
+      // 3. Execution Permission Bar
+      const permField = el('div', 'cg-so-ai-set-field');
+      const permMode = currentPermissionMode();
+      permField.append(el('span', 'cg-so-ai-set-label', '执行权限'));
+      const permBar = el('div', 'cg-so-ai-seg');
+      for (const pid of ['safe', 'supervised', 'full_access']) {
+        const b = el('button', 'cg-so-ai-seg-btn' + (permMode === pid ? ' is-active' : ''), PERMISSION_META[pid].label);
+        b.type = 'button';
+        b.dataset.action = 'set-permission';
+        b.dataset.permission = pid;
+        b.disabled = busy || isRunning();
+        b.onclick = () => { void requestPermissionChange(pid); };
+        permBar.append(b);
+      }
+      permField.append(permBar, el('div', 'cg-so-ai-set-hint', PERMISSION_META[permMode].desc));
+
+      if (fullAccessConfirm && permMode !== 'full_access') {
+        const cbox = el('div', 'cg-so-ai-confirm');
+        cbox.append(el('p', '', '确认开启「满血全权」？开启后 Agent 将自动执行本机工具与远端提交，不再逐项弹窗（仅限受信任本机环境，可随时点击「停止」急停）。'));
+        const cRow = el('div', 'cg-so-ai-row');
+        const okBtn = el('button', 'cg-so-ai-send cg-so-ai-xs', '确认开启');
+        okBtn.type = 'button';
+        okBtn.dataset.action = 'confirm-full-access';
+        okBtn.onclick = () => { void applyPermissionMode('full_access', true); };
+        const noBtn = el('button', 'cg-so-ai-btn cg-so-ai-xs', '取消');
+        noBtn.type = 'button';
+        noBtn.onclick = () => { fullAccessConfirm = false; renderSettingsDrawer(); };
+        cRow.append(okBtn, noBtn);
+        cbox.append(cRow);
+        permField.append(cbox);
+      }
+      settingsDrawer.append(permField);
+    }
+
+    // 4. Account & Connection Lifecycle
+    const foot = el('div', 'cg-so-ai-set-foot');
+    foot.append(el('span', 'cg-so-ai-set-account', formatAccountLabel(authAccount, activeAgentName())));
+    const fBtns = el('div', 'cg-so-ai-row');
+    if (connectMode === 'acp') {
+      const reconnBtn = el('button', 'cg-so-ai-btn', status?.connected ? '重启 Agent' : '启动 Agent');
+      reconnBtn.type = 'button';
+      reconnBtn.dataset.action = 'reconnect-agent';
+      reconnBtn.disabled = busy;
+      reconnBtn.onclick = () => { void connectAgent(); };
+      fBtns.append(reconnBtn);
+    }
+    const discBtn = el('button', 'cg-so-ai-btn cg-so-ai-btn-ghost', '断开连接器');
+    discBtn.type = 'button';
+    discBtn.dataset.action = 'disconnect-connector';
+    discBtn.onclick = () => {
+      closeStream();
+      onDisconnectConnector?.();
+    };
+    fBtns.append(discBtn);
+    foot.append(fBtns);
+    settingsDrawer.append(foot);
   }
 
   function renderMcpView() {
     const isMcp = connectMode === 'mcp';
     mcpView.hidden = !isMcp;
+    archiveBanner.hidden = isMcp || !isViewingArchivedThread();
     transcript.hidden = isMcp;
     form.hidden = isMcp;
     if (!isMcp) return;
     mcpView.replaceChildren();
-    const el = (tag, cls, text) => {
-      const n = doc.createElement(tag);
-      if (cls) n.className = cls;
-      if (text !== undefined) n.textContent = text;
-      return n;
-    };
+
     const bid = activeBackendId();
-    const bLabel = shortBackendName(backends.find(b => b.id === bid) || { id: bid });
+    const bLabel = activeAgentName();
     const card = el('section', 'cg-so-ai-mcp-card');
     if (!mcpSetup) {
       card.append(el('p', 'cg-so-ai-mcp-note', `正在读取本地 MCP 服务与 ${bLabel} 连接状态…`));
@@ -361,10 +874,7 @@ export function mountSpiceOwlAiPanel(container, {
     const top = el('div', 'cg-so-ai-mcp-head');
     const mcpPill = el('span', 'cg-so-ai-pill', configured ? '已接入' : '待连接');
     mcpPill.dataset.state = configured ? 'ok' : 'idle';
-    top.append(
-      el('strong', 'cg-so-ai-mcp-title', `MCP 直连 · ${bLabel}`),
-      mcpPill,
-    );
+    top.append(el('strong', 'cg-so-ai-mcp-title', `MCP 直连 · ${bLabel}`), mcpPill);
     card.append(top);
 
     const ep = el('div', 'cg-so-ai-mcp-ep');
@@ -432,160 +942,192 @@ export function mountSpiceOwlAiPanel(container, {
     mcpView.append(card);
   }
 
+  function renderArchiveBanner() {
+    const archived = connectMode === 'acp' && isViewingArchivedThread();
+    archiveBanner.hidden = !archived;
+    if (!archived) return;
+    archiveBanner.replaceChildren();
+    archiveBanner.append(el('span', '', '正在查看历史对话（只读）'));
+    const btns = el('div', 'cg-so-ai-row');
+    if (status?.thread_id) {
+      const backBtn = el('button', 'cg-so-ai-btn cg-so-ai-xs', '回到当前对话');
+      backBtn.type = 'button';
+      backBtn.onclick = () => { viewingThreadId = status.thread_id; renderAll(); };
+      btns.append(backBtn);
+    }
+    const newBtn = el('button', 'cg-so-ai-send cg-so-ai-xs', '+ 新对话');
+    newBtn.type = 'button';
+    newBtn.onclick = () => { void startNewConversation(); };
+    btns.append(newBtn);
+    archiveBanner.append(btns);
+  }
+
+  function renderTranscript() {
+    transcript.replaceChildren();
+    const cur = activeThread();
+    const items = cur?.items || [];
+    if (!items.length) {
+      const empty = el('div', 'cg-so-ai-empty');
+      empty.append(
+        el('strong', '', `${activeAgentName()} 已就绪`),
+        el('p', '', '直接描述你的电路设计或仿真需求；AI 修改原理图、调整配置与跑完波形后，都会实时联动对应窗口。'),
+      );
+      transcript.append(empty);
+      return;
+    }
+    for (const item of items) {
+      if (item.role === 'tool') {
+        // Keep tool payloads collapsed by default (clean 1-line status pill; click to inspect JSON)
+        const det = el('details', 'cg-so-ai-tool');
+        const stIcon = item.status === 'failed' ? '✗' : item.status === 'running' ? '⋯' : '✓';
+        const stLabel = item.status === 'failed' ? '失败' : item.status === 'running' ? '执行中' : '已完成';
+        const sum = el('summary', '');
+        sum.append(
+          el('span', `cg-so-ai-tool-mark is-${item.status || 'completed'}`, stIcon),
+          el('span', 'cg-so-ai-tool-name', item.name || '工具调用'),
+          el('span', 'cg-so-ai-tool-state', stLabel),
+        );
+        const pre = el('pre', '', item.text || '');
+        det.append(sum, pre);
+        transcript.append(det);
+      } else {
+        const bubble = el('article', 'cg-so-ai-msg is-' + item.role);
+        const label = el('span', 'cg-so-ai-role', item.role === 'user' ? '你' : activeAgentName());
+        bubble.append(label);
+        if (item.role === 'user') {
+          bubble.append(el('div', 'cg-so-ai-user-text', stripContextPrefix(item.text || '')));
+        } else if (!item.text && item.status === 'running') {
+          bubble.append(el('div', 'cg-so-ai-thinking', '思考中…'));
+        } else {
+          bubble.append(renderMarkdownMessage(doc, item.text || ''));
+        }
+        transcript.append(bubble);
+      }
+    }
+    transcript.scrollTop = transcript.scrollHeight;
+  }
+
   function renderAside() {
     aside.hidden = densityMode !== 'expanded';
     if (densityMode !== 'expanded') return;
     aside.replaceChildren();
-    const el = (tag, cls, text) => {
-      const n = doc.createElement(tag);
-      if (cls) n.className = cls;
-      if (text !== undefined) n.textContent = text;
-      return n;
-    };
 
-    // 1. Active Circuit & Connector Context
+    // 1. Conversation Manager (in expanded sidebar, quick 1-click thread switcher)
+    const convSec = el('section', 'cg-so-ai-aside-sec');
+    const convHead = el('div', 'cg-so-ai-aside-head');
+    convHead.append(el('h4', 'cg-so-ai-aside-title', `对话管理 (${threads.length})`));
+    const convNew = el('button', 'cg-so-ai-link-btn', '+ 新建');
+    convNew.type = 'button';
+    convNew.dataset.action = 'aside-new-thread';
+    convNew.disabled = busy || isRunning();
+    convNew.onclick = () => { void startNewConversation(); };
+    convHead.append(convNew);
+    convSec.append(convHead);
+    const list = el('div', 'cg-so-ai-thread-list');
+    renderThreadListItems(list, { compact: false });
+    convSec.append(list);
+    aside.append(convSec);
+
+    // 2. Active Circuit & Model Context (concise, circuit-focused — NO redundant agent backend list!)
     const ctxSec = el('section', 'cg-so-ai-aside-sec');
-    ctxSec.append(el('h4', 'cg-so-ai-aside-title', '协同上下文'));
+    ctxSec.append(el('h4', 'cg-so-ai-aside-title', '当前协同上下文'));
     const active = getActiveCircuit?.();
-    const mcpInfo = currentMcpClient();
+    const modelLabel = selectedModel || defaultModel || '默认模型';
+    const effLabel = selectedEffort ? (EFFORT_LABELS[selectedEffort] || selectedEffort) : '默认';
     ctxSec.append(
       el('div', 'cg-so-ai-aside-kv', `电路：${active?.label || '当前画布'}`),
-      el('div', 'cg-so-ai-aside-kv', `连接器：${client()?.baseUrl || '127.0.0.1:8765'}`),
-      el('div', 'cg-so-ai-aside-kv', connectMode === 'mcp'
-        ? `通道：MCP 外部客户端（${mcpInfo?.configured ? '已接入' : '待一键连接'}）`
-        : '通道：ACP 网页直连（内置 MCP 工具已自动挂载）'),
+      el('div', 'cg-so-ai-aside-kv', `模型：${modelLabel} · 思考 ${effLabel}`),
+      el('div', 'cg-so-ai-aside-kv', `权限：${PERMISSION_META[currentPermissionMode()].label}`),
     );
     aside.append(ctxSec);
 
-    // 2. Installed Agent Backends
-    if (backends.length) {
-      const bkSec = el('section', 'cg-so-ai-aside-sec');
-      bkSec.append(el('h4', 'cg-so-ai-aside-title', '本机 AI Agent 后端'));
-      const list = el('div', 'cg-so-ai-aside-list');
-      const curId = activeBackendId();
-      for (const row of backends) {
-        const b = el('button', 'cg-so-ai-aside-item' + (row.id === curId ? ' is-active' : ''));
-        b.type = 'button';
-        b.append(
-          el('span', '', shortBackendName(row)),
-          el('span', 'cg-so-ai-aside-tag' + (row.installed ? ' is-ok' : ''), row.installed ? '已安装' : '未装'),
-        );
-        b.onclick = () => {
-          backendSelect.value = row.id;
-          renderHeader();
-        };
-        list.append(b);
-      }
-      bkSec.append(list);
-      aside.append(bkSec);
-    }
-
-    // 3. Live Co-Design Steps Timeline
-    const stepSec = el('section', 'cg-so-ai-aside-sec');
-    stepSec.append(el('h4', 'cg-so-ai-aside-title', `实时协同步骤 (${liveSteps.length})`));
+    // 3. Live Co-Design Trajectory (primary value in expanded sidebar)
+    const stepSec = el('section', 'cg-so-ai-aside-sec cg-so-ai-aside-traj');
+    stepSec.append(el('h4', 'cg-so-ai-aside-title', `实时协同轨迹 (${liveSteps.length})`));
     if (liveSteps.length) {
-      const list = el('div', 'cg-so-ai-aside-steps');
-      for (const st of [...liveSteps].slice(-6).reverse()) {
+      const sList = el('div', 'cg-so-ai-aside-steps');
+      for (const st of [...liveSteps].slice(-12).reverse()) {
         const row = el('div', 'cg-so-ai-aside-step');
         row.append(
           el('span', 'cg-so-ai-aside-seq', `#${st.seq}`),
           el('span', 'cg-so-ai-aside-stitle', st.title || st.kind),
         );
-        list.append(row);
+        sList.append(row);
       }
-      stepSec.append(list);
+      stepSec.append(sList);
     } else {
-      stepSec.append(el('div', 'cg-so-ai-aside-kv', 'AI 改电路、配仿真或跑完波形后会实时记录在此，并同步更新原理图、仿真与波形窗口。'));
+      stepSec.append(el('div', 'cg-so-ai-aside-kv', 'AI 修改原理图、调整仿真配置或跑完波形后，每一步协同轨迹将实时记录在此。'));
     }
     aside.append(stepSec);
   }
 
-  function renderHeader() {
+  function renderHeaderAndComposer() {
+    const isExpanded = densityMode === 'expanded';
     const isMcp = connectMode === 'mcp';
+
+    root.dataset.density = densityMode;
+    root.dataset.connectMode = connectMode;
+
+    // Compact: show ☰ threads toggle & compact "+" button; Expanded: threads live in right sidebar, show "+ 新对话" + inline Model/Effort/ACP-MCP
+    threadsBtn.hidden = isExpanded || isMcp;
+    newChatBtn.hidden = isMcp;
+    newChatBtn.textContent = isExpanded ? '+ 新对话' : '+';
+    newChatBtn.disabled = busy || isRunning();
+
+    quickControls.hidden = !isExpanded;
+    headModelSelect.hidden = isMcp;
+    headEffortSelect.hidden = isMcp;
+    if (isExpanded && !isMcp) {
+      populateModelAndEffortSelects(headModelSelect, headEffortSelect);
+    }
+
     acpModeBtn.classList.toggle('is-active', !isMcp);
     acpModeBtn.setAttribute('aria-pressed', String(!isMcp));
     mcpModeBtn.classList.toggle('is-active', isMcp);
     mcpModeBtn.setAttribute('aria-pressed', String(isMcp));
 
     const connected = Boolean(status?.connected);
-    const activeId = status?.active_backend || status?.backend || backendSelect.value || '';
-    if (!isMcp && activeId && [...backendSelect.options].some(o => o.value === activeId)) {
-      backendSelect.value = activeId;
-    }
-
     if (isMcp) {
-      const mcpInfo = currentMcpClient();
-      const mcpReady = Boolean(mcpInfo?.configured);
-      statusPill.textContent = mcpReady ? 'MCP 已接入' : 'MCP 待连接';
+      const mcpReady = Boolean(currentMcpClient()?.configured);
+      statusPill.textContent = `${activeAgentName()} · ${mcpReady ? 'MCP 已接入' : 'MCP 待连'}`;
       statusPill.dataset.state = mcpReady ? 'ok' : 'idle';
-      connectBtn.textContent = mcpReady ? '重新连接' : '一键连接';
-      connectBtn.disabled = busy;
     } else {
       const stateText = status?.state === 'awaiting_approval'
         ? '待批准'
         : isRunning()
-          ? '执行中…'
+          ? '思考中…'
           : connected
-            ? 'Agent 已连接'
+            ? '已就绪'
             : '待启动';
-      statusPill.textContent = stateText;
+      statusPill.textContent = `${activeAgentName()} · ${stateText}`;
       statusPill.dataset.state = status?.state === 'awaiting_approval' ? 'warn' : connected ? 'ok' : 'idle';
-      connectBtn.textContent = connected ? '重启 Agent' : '启动 Agent';
-      connectBtn.disabled = busy;
     }
+
+    const archived = isViewingArchivedThread();
     stopBtn.hidden = isMcp || !isRunning();
-    sendBtn.disabled = busy || isRunning();
-    updateContextTag();
+    sendBtn.disabled = busy || isRunning() || archived;
+    input.disabled = archived;
+    input.placeholder = archived
+      ? '当前为历史对话（只读），请回到当前对话或新建对话后发送…'
+      : '向本机 AI 提问或协作调试当前电路（Enter 发送，Shift+Enter 换行）…';
+
+    // Compact summary chip in composer footer (model + effort + permission; click opens Settings)
+    const modelShort = selectedModel || defaultModel || '默认模型';
+    const effShort = selectedEffort ? ` · ${EFFORT_LABELS[selectedEffort] || selectedEffort}` : '';
+    const permShort = PERMISSION_META[currentPermissionMode()].short;
+    metaChipBtn.textContent = `${modelShort}${effShort} · ${permShort} ▾`;
+  }
+
+  function renderAll() {
+    if (destroyed) return;
+    renderHeaderAndComposer();
+    renderThreadsDrawer();
+    renderSettingsDrawer();
     renderMcpView();
+    renderArchiveBanner();
+    renderTranscript();
     renderAside();
     syncMcpPoller();
-  }
-
-  function upsertItem(id, role, patch = {}) {
-    let row = messages.find(m => m.id === id);
-    if (!row) {
-      row = { id, role, text: '', name: '', status: '' };
-      messages.push(row);
-    }
-    Object.assign(row, patch);
-    renderTranscript();
-    return row;
-  }
-
-  function renderTranscript() {
-    transcript.replaceChildren();
-    if (!messages.length) {
-      const empty = doc.createElement('div');
-      empty.className = 'cg-so-ai-empty';
-      empty.innerHTML = '<strong>已复用本机 SpiceOwl Connector</strong><p>直接发送消息即可拉起本机 Agent（Codex / Claude / Gemini 等），每一步电路修改、仿真提交与波形收集都会实时联动原理图、仿真与波形窗口。</p>';
-      transcript.append(empty);
-      return;
-    }
-    for (const item of messages) {
-      if (item.role === 'tool') {
-        const det = doc.createElement('details');
-        det.className = 'cg-so-ai-tool';
-        if (densityMode === 'expanded') det.open = true;
-        const sum = doc.createElement('summary');
-        sum.textContent = `${item.name || '工具调用'}${item.status ? ' · ' + item.status : ''}`;
-        const pre = doc.createElement('pre');
-        pre.textContent = item.text || '';
-        det.append(sum, pre);
-        transcript.append(det);
-      } else {
-        const bubble = doc.createElement('article');
-        bubble.className = 'cg-so-ai-msg is-' + item.role;
-        const label = doc.createElement('span');
-        label.className = 'cg-so-ai-role';
-        label.textContent = item.role === 'user' ? '你' : (shortBackendName(backends.find(b => b.id === (status?.active_backend || backendSelect.value))) || 'Agent');
-        const body = doc.createElement('pre');
-        body.className = 'cg-so-ai-body';
-        body.textContent = item.text || (item.status === 'running' ? '思考中…' : '');
-        bubble.append(label, body);
-        transcript.append(bubble);
-      }
-    }
-    transcript.scrollTop = transcript.scrollHeight;
   }
 
   function renderApprovals() {
@@ -593,22 +1135,14 @@ export function mountSpiceOwlAiPanel(container, {
     const pending = [...approvals.values()].filter(a => a && a.status !== 'resolved');
     approvalsBox.hidden = !pending.length;
     for (const item of pending) {
-      const card = doc.createElement('div');
-      card.className = 'cg-so-ai-approval';
-      const title = doc.createElement('strong');
-      title.textContent = `待确认：${item.params?.tool || item.method || '执行本机操作'}`;
-      const pre = doc.createElement('pre');
-      pre.textContent = JSON.stringify(item.params ?? {}, null, 2).slice(0, 1200);
-      const row = doc.createElement('div');
-      row.className = 'cg-so-ai-approval-actions';
-      const allow = doc.createElement('button');
+      const card = el('div', 'cg-so-ai-approval');
+      card.append(el('strong', '', `待确认：${item.params?.tool || item.method || '执行本机操作'}`));
+      card.append(el('pre', '', JSON.stringify(item.params ?? {}, null, 2).slice(0, 1200)));
+      const row = el('div', 'cg-so-ai-approval-actions');
+      const allow = el('button', 'cg-so-ai-send', '批准');
       allow.type = 'button';
-      allow.className = 'cg-so-ai-send';
-      allow.textContent = '批准';
-      const deny = doc.createElement('button');
+      const deny = el('button', 'cg-so-ai-btn', '拒绝');
       deny.type = 'button';
-      deny.className = 'cg-so-ai-btn';
-      deny.textContent = '拒绝';
       const decide = async (decision) => {
         const c = client();
         if (!c) return;
@@ -630,9 +1164,29 @@ export function mountSpiceOwlAiPanel(container, {
       allow.onclick = () => void decide('approve');
       deny.onclick = () => void decide('deny');
       row.append(allow, deny);
-      card.append(title, pre, row);
+      card.append(row);
       approvalsBox.append(card);
     }
+  }
+
+  function upsertItem(threadId, id, role, patch = {}) {
+    const tid = threadId || status?.thread_id || viewingThreadId || 'default';
+    const th = ensureThread(tid, { selectIfEmpty: true });
+    if (!th) return null;
+    let row = th.items.find(m => m.id === id);
+    if (!row) {
+      row = { id, role, text: '', name: '', status: '' };
+      th.items.push(row);
+    }
+    Object.assign(row, patch);
+    th.updatedAt = Date.now();
+    if (role === 'user' && patch.text && /^新对话 #/.test(th.title)) {
+      th.title = deriveThreadTitle(patch.text, threads.length);
+    }
+    if (activeThread()?.id === th.id) renderTranscript();
+    if (densityMode === 'expanded') renderAside();
+    if (threadsOpen) renderThreadsDrawer();
+    return row;
   }
 
   async function syncUiPatches(minRev = 0) {
@@ -659,28 +1213,30 @@ export function mountSpiceOwlAiPanel(container, {
     if (!ev || typeof ev.method !== 'string') return;
     if (Number.isSafeInteger(ev.id) && ev.id > cursor) cursor = ev.id;
     const params = ev.params && typeof ev.params === 'object' ? ev.params : {};
+    const tid = ev.thread_id || params.threadId || params.thread_id || status?.thread_id || '';
     const turnId = ev.turn_id || params.turnId || params.turn_id || 't';
 
     const mapped = mapSpiceOwlEventToCoDesign(ev);
     if (mapped) onCoDesignEvent?.(mapped);
 
     if (ev.method === 'ui/workspace_patch') {
-      const rev = Number(params.revision) || 0;
-      void syncUiPatches(rev);
+      void syncUiPatches(Number(params.revision) || 0);
     } else if (ev.method === 'bridge/user_message' && typeof params.text === 'string') {
       const id = 'user:' + (ev.request_key || params.request_key || ev.id);
-      upsertItem(id, 'user', { text: params.text });
+      upsertItem(tid, id, 'user', { text: params.text });
     } else if (ev.method === 'item/agentMessage/delta' && typeof params.delta === 'string') {
       const id = params.itemId || `assistant:${turnId}`;
-      const prev = messages.find(m => m.id === id);
-      upsertItem(id, 'assistant', { text: (prev?.text || '') + params.delta, status: 'running' });
+      const th = ensureThread(tid || status?.thread_id || 'default', { selectIfEmpty: true });
+      const prev = th?.items.find(m => m.id === id);
+      upsertItem(tid, id, 'assistant', { text: (prev?.text || '') + params.delta, status: 'running' });
     } else if (ev.method === 'item/started' || ev.method === 'item/completed') {
       const item = params.item || {};
       const complete = ev.method === 'item/completed';
       if (item.type === 'agentMessage') {
         const id = item.id || `assistant:${turnId}`;
-        const prev = messages.find(m => m.id === id);
-        upsertItem(id, 'assistant', {
+        const th = ensureThread(tid || status?.thread_id || 'default', { selectIfEmpty: true });
+        const prev = th?.items.find(m => m.id === id);
+        upsertItem(tid, id, 'assistant', {
           text: typeof item.text === 'string' ? item.text : (prev?.text || ''),
           status: complete ? 'completed' : 'running',
         });
@@ -688,14 +1244,16 @@ export function mountSpiceOwlAiPanel(container, {
         const name = item.type === 'fileChange'
           ? '编辑电路/源码文件'
           : (item.name || item.tool || item.type || '工具调用');
-        upsertItem(item.id, 'tool', {
+        upsertItem(tid, item.id, 'tool', {
           name,
-          text: typeof item.output === 'string' ? item.output : JSON.stringify(item.changes ?? item.arguments ?? item.command ?? item, null, 2).slice(0, 4000),
+          text: typeof item.output === 'string'
+            ? item.output
+            : JSON.stringify(item.changes ?? item.arguments ?? item.command ?? item, null, 2).slice(0, 4000),
           status: complete ? (item.status || 'completed') : 'running',
         });
       }
     } else if (ev.method === 'tool/result') {
-      upsertItem(params.call_id || `tool:${ev.id}`, 'tool', {
+      upsertItem(tid, params.call_id || `tool:${ev.id}`, 'tool', {
         name: params.tool || '工具调用',
         text: JSON.stringify(params.result ?? {}, null, 2).slice(0, 4000),
         status: params.success === true ? 'completed' : 'failed',
@@ -707,7 +1265,7 @@ export function mountSpiceOwlAiPanel(container, {
       approvals.set(params.approval_id, { ...params, status: 'pending' });
       status = { ...status, state: 'awaiting_approval' };
       renderApprovals();
-      renderHeader();
+      renderHeaderAndComposer();
     } else if (ev.method === 'approval/resolved' && typeof params.approval_id === 'string') {
       const row = approvals.get(params.approval_id);
       if (row) row.status = 'resolved';
@@ -715,10 +1273,16 @@ export function mountSpiceOwlAiPanel(container, {
       void refreshStatus();
     } else if (ev.method === 'bridge/connected') {
       status = { ...status, connected: true, state: 'connected' };
-      renderHeader();
+      void loadModelsAndAuth({ force: true });
+      renderAll();
     } else if (ev.method === 'bridge/thread') {
-      status = { ...status, thread_id: ev.thread_id || params.thread_id || status.thread_id, state: 'ready' };
-      renderHeader();
+      const nextTid = ev.thread_id || params.thread_id || status.thread_id;
+      status = { ...status, thread_id: nextTid, state: 'ready' };
+      if (nextTid) {
+        ensureThread(nextTid, { selectIfEmpty: true });
+        if (!viewingThreadId) viewingThreadId = nextTid;
+      }
+      renderAll();
     } else if (ev.method === 'turn/completed' || ev.method === 'bridge/interrupted' || ev.method === 'bridge/disconnected') {
       void refreshStatus();
     }
@@ -755,6 +1319,27 @@ export function mountSpiceOwlAiPanel(container, {
     } catch {}
   }
 
+  async function loadModelsAndAuth({ force = false } = {}) {
+    const c = client();
+    if (!c || destroyed || (!force && modelsLoaded)) return;
+    modelsLoaded = true;
+    try {
+      const [mRes, aRes] = await Promise.all([
+        c.request('/api/codex/models', { timeout: 10000 }).catch(() => null),
+        c.request('/api/codex/auth', { timeout: 10000 }).catch(() => null),
+      ]);
+      if (destroyed) return;
+      if (mRes && Array.isArray(mRes.models)) {
+        models = mRes.models;
+        defaultModel = mRes.default_model || '';
+      }
+      if (aRes && aRes.account) {
+        authAccount = aRes.account;
+      }
+      renderAll();
+    } catch {}
+  }
+
   async function refreshStatus() {
     const c = client();
     if (!c || destroyed) return;
@@ -767,18 +1352,19 @@ export function mountSpiceOwlAiPanel(container, {
       if (destroyed) return;
       if (bk && Array.isArray(bk.backends)) {
         backends = bk.backends;
-        backendSelect.replaceChildren();
-        for (const row of backends) {
-          const opt = doc.createElement('option');
-          opt.value = row.id;
-          opt.textContent = shortBackendName(row) + (row.installed ? '' : '（未检测到）');
-          backendSelect.append(opt);
+        if (!selectedBackend) {
+          selectedBackend = bk.active_backend || bk.recommended || backends.find(b => b.installed)?.id || backends[0]?.id || 'codex';
         }
-        const preferred = bk.active_backend || bk.recommended || backends.find(b => b.installed)?.id || backends[0]?.id;
-        if (preferred) backendSelect.value = preferred;
       }
       if (st && typeof st === 'object') {
         status = { ...status, ...st };
+        if (st.active_backend || st.backend) {
+          selectedBackend = st.active_backend || st.backend;
+        }
+        if (st.thread_id) {
+          ensureThread(st.thread_id, { selectIfEmpty: true });
+          if (!viewingThreadId) viewingThreadId = st.thread_id;
+        }
         if (Array.isArray(st.pending_approvals)) {
           approvals.clear();
           for (const a of st.pending_approvals) {
@@ -790,7 +1376,10 @@ export function mountSpiceOwlAiPanel(container, {
       if (mcp && typeof mcp === 'object') {
         mcpSetup = mcp;
       }
-      renderHeader();
+      renderAll();
+      if (status?.connected && !modelsLoaded) {
+        void loadModelsAndAuth();
+      }
     } catch (err) {
       setNote(err?.message || '读取本机 Agent 状态失败', true);
     }
@@ -799,20 +1388,130 @@ export function mountSpiceOwlAiPanel(container, {
   async function ensureAgentReady() {
     const c = client();
     if (!c) throw Error('请先连接本机 SpiceOwl Connector。');
-    const chosen = backendSelect.value || undefined;
+    const chosen = activeBackendId();
     if (!status?.connected || (chosen && status.active_backend && status.active_backend !== chosen)) {
-      const payload = chosen ? { backend: chosen } : {};
+      const payload = {};
+      if (chosen) payload.backend = chosen;
+      if (selectedModel) payload.model = selectedModel;
       await c.request('/api/codex/connect', { method: 'POST', body: payload, timeout: 30000 });
+      modelsLoaded = false;
       await refreshStatus();
     }
     if (!status?.thread_id) {
       const created = await c.request('/api/codex/thread', { method: 'POST', body: {}, timeout: 20000 });
       const tid = created?.thread_id || created?.thread?.id || null;
-      if (tid) status = { ...status, thread_id: tid, connected: true };
-      else await refreshStatus();
+      if (tid) {
+        status = { ...status, thread_id: tid, connected: true };
+        ensureThread(tid, { selectIfEmpty: false });
+        viewingThreadId = tid;
+      } else {
+        await refreshStatus();
+      }
     }
     if (!stream) openStream();
     return status.thread_id;
+  }
+
+  async function connectAgent() {
+    if (busy || destroyed) return;
+    busy = true;
+    setNote('正在启动本机 Agent…');
+    renderAll();
+    try {
+      const c = client();
+      if (!c) throw Error('未连接本机 SpiceOwl Connector。');
+      const payload = {};
+      if (activeBackendId()) payload.backend = activeBackendId();
+      if (selectedModel) payload.model = selectedModel;
+      await c.request('/api/codex/connect', { method: 'POST', body: payload, timeout: 30000 });
+      modelsLoaded = false;
+      await refreshStatus();
+      await loadModelsAndAuth({ force: true });
+      openStream();
+      setNote('');
+      notify(`已连接 ${activeAgentName()}。`);
+    } catch (err) {
+      setNote(err?.message || '启动 Agent 失败', true);
+    } finally {
+      busy = false;
+      renderAll();
+    }
+  }
+
+  async function switchBackend(nextId) {
+    if (!nextId || nextId === selectedBackend || busy || isRunning()) return;
+    selectedBackend = nextId;
+    selectedModel = '';
+    selectedEffort = '';
+    models = [];
+    defaultModel = '';
+    authAccount = null;
+    modelsLoaded = false;
+    if (connectMode === 'mcp' || !status?.connected) {
+      renderAll();
+      return;
+    }
+    await connectAgent();
+  }
+
+  async function startNewConversation() {
+    if (busy || isRunning() || destroyed) return;
+    busy = true;
+    setNote('');
+    renderAll();
+    try {
+      const c = client();
+      if (!c) throw Error('请先连接本机 SpiceOwl Connector。');
+      if (!status?.connected) {
+        const payload = activeBackendId() ? { backend: activeBackendId() } : {};
+        await c.request('/api/codex/connect', { method: 'POST', body: payload, timeout: 30000 });
+      }
+      const res = await c.request('/api/codex/thread', { method: 'POST', body: {}, timeout: 20000 });
+      const tid = res?.thread_id || res?.thread?.id || '';
+      if (tid) {
+        status = { ...status, connected: true, thread_id: tid, state: 'ready' };
+        ensureThread(tid, { selectIfEmpty: false });
+        viewingThreadId = tid;
+      }
+      await refreshStatus();
+      openStream();
+      notify('已开启新对话。');
+    } catch (err) {
+      setNote(err?.message || '新建对话失败', true);
+    } finally {
+      busy = false;
+      renderAll();
+    }
+  }
+
+  async function requestPermissionChange(mode) {
+    if (busy || isRunning() || mode === currentPermissionMode()) return;
+    if (mode === 'full_access') {
+      fullAccessConfirm = true;
+      renderSettingsDrawer();
+      return;
+    }
+    fullAccessConfirm = false;
+    await applyPermissionMode(mode, false);
+  }
+
+  async function applyPermissionMode(mode, confirmedFull) {
+    const c = client();
+    if (!c || busy) return;
+    busy = true;
+    fullAccessConfirm = false;
+    renderAll();
+    try {
+      const body = confirmedFull ? { permission_mode: mode, confirmed_full_access: true } : { permission_mode: mode };
+      await c.request('/api/codex/permission', { method: 'POST', body, timeout: 20000 });
+      await refreshStatus();
+      notify(`AI 权限已切换为「${PERMISSION_META[mode]?.label || mode}」。`);
+    } catch (err) {
+      setNote(err?.message || '切换权限模式失败', true);
+    } finally {
+      busy = false;
+      renderAll();
+    }
   }
 
   async function connectExternalMcp() {
@@ -820,19 +1519,19 @@ export function mountSpiceOwlAiPanel(container, {
     if (!c || busy) return;
     busy = true;
     setNote('');
-    renderHeader();
+    renderAll();
     try {
       const backend = activeBackendId();
       const res = await c.request('/api/mcp/install', { method: 'POST', body: { backend }, timeout: 20000 });
       if (res?.setup && typeof res.setup === 'object') mcpSetup = res.setup;
       else await refreshStatus();
       setNote('');
-      notify(`已将本地 MCP 端点接入 ${shortBackendName(backends.find(b => b.id === backend) || { id: backend })}。`);
+      notify(`已将本地 MCP 端点接入 ${activeAgentName()}。`);
     } catch (err) {
       setNote(err?.message || 'MCP 端点连接失败。', true);
     } finally {
       busy = false;
-      renderHeader();
+      renderAll();
     }
   }
 
@@ -841,19 +1540,19 @@ export function mountSpiceOwlAiPanel(container, {
     if (!c || busy) return;
     busy = true;
     setNote('');
-    renderHeader();
+    renderAll();
     try {
       const backend = activeBackendId();
       const res = await c.request('/api/mcp/uninstall', { method: 'POST', body: { backend }, timeout: 20000 });
       if (res?.setup && typeof res.setup === 'object') mcpSetup = res.setup;
       else await refreshStatus();
       setNote('');
-      notify(`已移除 ${backend} 的本地 MCP 端点接入。`);
+      notify(`已移除 ${activeAgentName()} 的本地 MCP 端点接入。`);
     } catch (err) {
       setNote(err?.message || '移除 MCP 接入失败。', true);
     } finally {
       busy = false;
-      renderHeader();
+      renderAll();
     }
   }
 
@@ -861,68 +1560,72 @@ export function mountSpiceOwlAiPanel(container, {
     const c = client();
     if (!c || busy) return;
     busy = true;
-    renderHeader();
+    renderAll();
     try {
       const backend = activeBackendId();
       await c.request('/api/mcp/launch', { method: 'POST', body: { backend }, timeout: 15000 });
-      notify(`已唤起 ${shortBackendName(backends.find(b => b.id === backend) || { id: backend })} 客户端。`);
+      notify(`已唤起 ${activeAgentName()} 客户端。`);
     } catch (err) {
       setNote(err?.message || '唤起外部客户端失败。', true);
     } finally {
       busy = false;
-      renderHeader();
+      renderAll();
     }
   }
 
-  acpModeBtn.onclick = () => {
-    if (connectMode === 'acp') return;
-    connectMode = 'acp';
+  function setConnectMode(next) {
+    const target = next === 'mcp' ? 'mcp' : 'acp';
+    if (connectMode === target) return;
+    connectMode = target;
+    threadsOpen = false;
     setNote('');
-    renderHeader();
+    renderAll();
+    if (target === 'mcp' && !mcpSetup) void refreshStatus();
+  }
+
+  // --- Event wiring ---
+  threadsBtn.onclick = () => {
+    threadsOpen = !threadsOpen;
+    if (threadsOpen) settingsOpen = false;
+    renderAll();
   };
 
-  mcpModeBtn.onclick = () => {
-    if (connectMode === 'mcp') return;
-    connectMode = 'mcp';
-    setNote('');
-    renderHeader();
-    if (!mcpSetup) void refreshStatus();
+  newChatBtn.onclick = () => {
+    threadsOpen = false;
+    void startNewConversation();
   };
 
-  backendSelect.onchange = () => {
-    renderHeader();
-  };
-
-  connectBtn.onclick = async () => {
-    if (busy || destroyed) return;
-    if (connectMode === 'mcp') {
-      await connectExternalMcp();
-      return;
+  settingsBtn.onclick = () => {
+    settingsOpen = !settingsOpen;
+    if (settingsOpen) {
+      threadsOpen = false;
+      if (status?.connected && !modelsLoaded) void loadModelsAndAuth();
     }
-    busy = true;
-    setNote('正在启动本机 Agent…');
-    renderHeader();
-    try {
-      const c = client();
-      if (!c) throw Error('未连接本机 SpiceOwl Connector。');
-      const payload = backendSelect.value ? { backend: backendSelect.value } : {};
-      await c.request('/api/codex/connect', { method: 'POST', body: payload, timeout: 30000 });
-      await refreshStatus();
-      openStream();
-      setNote('');
-      notify('已通过 SpiceOwl Connector 启动本机 AI Agent。');
-    } catch (err) {
-      setNote(err?.message || '启动 Agent 失败', true);
-    } finally {
-      busy = false;
-      renderHeader();
-    }
+    fullAccessConfirm = false;
+    renderAll();
   };
 
-  disconnectBtn.onclick = () => {
-    closeStream();
-    onDisconnectConnector?.();
+  metaChipBtn.onclick = () => {
+    settingsOpen = !settingsOpen;
+    if (settingsOpen) {
+      threadsOpen = false;
+      if (status?.connected && !modelsLoaded) void loadModelsAndAuth();
+    }
+    renderAll();
   };
+
+  headModelSelect.onchange = () => {
+    selectedModel = headModelSelect.value;
+    renderAll();
+  };
+
+  headEffortSelect.onchange = () => {
+    selectedEffort = headEffortSelect.value;
+    renderAll();
+  };
+
+  acpModeBtn.onclick = () => setConnectMode('acp');
+  mcpModeBtn.onclick = () => setConnectMode('mcp');
 
   stopBtn.onclick = async () => {
     const c = client();
@@ -938,22 +1641,31 @@ export function mountSpiceOwlAiPanel(container, {
   form.onsubmit = async (event) => {
     event.preventDefault();
     const raw = input.value.trim();
-    if (!raw || busy || isRunning()) return;
+    if (!raw || busy || isRunning() || isViewingArchivedThread()) return;
     busy = true;
     setNote('');
-    renderHeader();
+    renderHeaderAndComposer();
     try {
       const threadId = await ensureAgentReady();
       if (!threadId) throw Error('未能创建本机 Agent 会话，请检查所选 CLI 是否已安装并登录。');
+      viewingThreadId = threadId;
       const active = getActiveCircuit?.();
       const ctxPrefix = active?.label ? `[ChipDock 当前原理图：${active.label}${active.meta ? ' · ' + active.meta : ''}]\n` : '';
       const requestKey = makeRequestKey();
       input.value = '';
-      upsertItem('user:' + requestKey, 'user', { text: raw });
+      upsertItem(threadId, 'user:' + requestKey, 'user', { text: raw });
+      const body = {
+        thread_id: threadId,
+        text: ctxPrefix + raw,
+        request_key: requestKey,
+      };
+      if (selectedModel) body.model = selectedModel;
+      const normEff = normalizeEffortValue(selectedEffort);
+      if (normEff) body.reasoning_effort = normEff;
       const c = client();
       await c.request('/api/codex/message', {
         method: 'POST',
-        body: { thread_id: threadId, text: ctxPrefix + raw, request_key: requestKey },
+        body,
         timeout: 30000,
       });
       status = { ...status, state: 'running' };
@@ -963,7 +1675,7 @@ export function mountSpiceOwlAiPanel(container, {
       setNote(err?.message || '发送失败', true);
     } finally {
       busy = false;
-      renderHeader();
+      renderAll();
     }
   };
 
@@ -981,8 +1693,8 @@ export function mountSpiceOwlAiPanel(container, {
     onChange(next) {
       if (densityMode !== next) {
         densityMode = next;
-        renderAside();
-        renderTranscript();
+        if (next === 'expanded') threadsOpen = false;
+        renderAll();
       }
     },
   });
@@ -993,8 +1705,7 @@ export function mountSpiceOwlAiPanel(container, {
     if (densityMode === 'expanded') renderAside();
   });
 
-  renderTranscript();
-  renderHeader();
+  renderAll();
   void refreshStatus().then(() => {
     if (!destroyed && client()) openStream();
   });
@@ -1003,9 +1714,10 @@ export function mountSpiceOwlAiPanel(container, {
     queueDraft(request) {
       const prompt = typeof request?.prompt === 'string' ? request.prompt.trim() : '';
       if (prompt) {
-        if (connectMode !== 'acp') {
-          connectMode = 'acp';
-          renderHeader();
+        if (connectMode !== 'acp') setConnectMode('acp');
+        if (isViewingArchivedThread() && status?.thread_id) {
+          viewingThreadId = status.thread_id;
+          renderAll();
         }
         input.value = input.value.trim() ? `${input.value.trim()}\n\n${prompt}` : prompt;
         input.focus();
@@ -1015,15 +1727,19 @@ export function mountSpiceOwlAiPanel(container, {
       input.focus();
     },
     refresh: refreshStatus,
-    setConnectMode(next) {
-      connectMode = next === 'mcp' ? 'mcp' : 'acp';
-      renderHeader();
-    },
+    setConnectMode,
     getConnectMode: () => connectMode,
     setDensityForTest(width, height) {
       return densityObserver.setSizeForTest(width, height);
     },
     getDensity: () => densityMode,
+    getSelection: () => ({
+      backend: activeBackendId(),
+      model: selectedModel,
+      reasoningEffort: selectedEffort,
+      threadId: activeThread()?.id || '',
+      threadsCount: threads.length,
+    }),
     destroy() {
       destroyed = true;
       if (mcpPatchTimer) {
