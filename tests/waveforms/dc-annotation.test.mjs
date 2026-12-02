@@ -8,6 +8,7 @@ import {
   enrichDeviceOp,
   extractDcAnnotationData,
   formatDeviceCallout,
+  parseNumericValue,
   pickDeviceCalloutRect,
   resolveSchematicAnchors,
 } from '../../modules/waveforms/dc-annotation.js';
@@ -38,6 +39,9 @@ test('extractDcAnnotationData parses real 5T-OTA ngspice DC nodes and derives Vi
   // Intrinsic gain A0 = 20*log10(524.5/1.10) ≈ 53.57 dB
   assert.ok(m1.intrinsic_gain_db > 53.4 && m1.intrinsic_gain_db < 53.7);
   assert.equal(m1.lowMargin, false);
+  assert.equal(parseNumericValue('10 MHz'), 1e7);
+  assert.equal(parseNumericValue('2.5 Meg'), 2.5e6);
+  assert.equal(parseNumericValue('120 mV'), 0.12);
 });
 
 test('formatDeviceCallout respects Virtuoso presets, ultraCompact zoom mode, and low-margin warning', () => {

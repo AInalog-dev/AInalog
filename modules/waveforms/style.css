@@ -36,7 +36,7 @@
   min-width: 0;
 }
 .wf-panel .wf-top { justify-content: space-between; }
-.wf-panel button,
+.wf-panel button:not(.cd-dc-btn):not(.cd-dc-caret),
 .wf-panel select,
 .wf-panel input {
   font: inherit;

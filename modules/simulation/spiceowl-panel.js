@@ -406,7 +406,15 @@ export function mountSpiceOwlPanel(container, {
     } finally {
       if (!disposed && ticket === refreshSeq) {
         state.loading = false;
-        render();
+        const activeEl = doc?.activeElement;
+        const editingForm = Boolean(
+          silent
+          && activeEl
+          && typeof root.contains === 'function'
+          && root.contains(activeEl)
+          && ['INPUT', 'SELECT', 'TEXTAREA'].includes(activeEl.tagName),
+        );
+        if (!editingForm) render();
         syncPoll();
       }
     }
@@ -602,6 +610,8 @@ export function mountSpiceOwlPanel(container, {
     }
   }
 
+  const hasDirectApi = () => (typeof adapter?.isDirectConnector === 'function' ? Boolean(adapter.isDirectConnector()) : true);
+
   async function toggleHostAlias(alias, isConnected) {
     if (!alias || state.busyHost) return;
     state.busyHost = alias;
@@ -609,7 +619,7 @@ export function mountSpiceOwlPanel(container, {
     render();
     try {
       if (isConnected) {
-        if (typeof adapter?.disconnectHost !== 'function') {
+        if (!hasDirectApi() || typeof adapter?.disconnectHost !== 'function') {
           notify('当前连接模式不支持原地断开主机。', { kind: 'warning' });
           return;
         }
@@ -618,7 +628,7 @@ export function mountSpiceOwlPanel(container, {
         state.hostBanner = { kind: 'info', text: `已断开 ${alias}（保留本机 SSH 配置，再次点击可重连）。` };
         notify(`已断开服务器 ${alias}。`);
       } else {
-        if (typeof adapter?.quickConnectHost !== 'function') {
+        if (!hasDirectApi() || typeof adapter?.quickConnectHost !== 'function') {
           openSshWizard(alias);
           return;
         }
@@ -652,7 +662,11 @@ export function mountSpiceOwlPanel(container, {
   }
 
   async function scanPoolResources(hostIds = null) {
-    if (state.scanningHosts || typeof adapter?.scanResources !== 'function') return;
+    if (state.scanningHosts) return;
+    if (!hasDirectApi() || typeof adapter?.scanResources !== 'function') {
+      void expand({ page: 'hosts' });
+      return;
+    }
     state.scanningHosts = true;
     render();
     try {
@@ -671,7 +685,11 @@ export function mountSpiceOwlPanel(container, {
   }
 
   async function probeSingleHost(hostId) {
-    if (!hostId || state.busyHost || typeof adapter?.probeHost !== 'function') return;
+    if (!hostId || state.busyHost) return;
+    if (!hasDirectApi() || typeof adapter?.probeHost !== 'function') {
+      void expand({ page: 'hosts' });
+      return;
+    }
     state.busyHost = hostId;
     render();
     try {
@@ -690,7 +708,11 @@ export function mountSpiceOwlPanel(container, {
   }
 
   async function submitDirectSimulation() {
-    if (state.submittingRun || typeof adapter?.submitRun !== 'function') return;
+    if (state.submittingRun) return;
+    if (!hasDirectApi() || typeof adapter?.submitRun !== 'function') {
+      void expand({ page: 'direct', tab: 'setup' });
+      return;
+    }
     const circuit = getActiveCircuit?.();
     const entry = circuit?.entryPayload;
     if (!entry?.netlist_text) {
@@ -759,7 +781,7 @@ export function mountSpiceOwlPanel(container, {
       openExternalUrl(directUrl);
       return;
     }
-    if (typeof adapter?.generateFastReport === 'function') {
+    if (hasDirectApi() && typeof adapter?.generateFastReport === 'function') {
       state.busyRunId = run.run_id;
       render();
       try {
@@ -785,7 +807,7 @@ export function mountSpiceOwlPanel(container, {
   }
 
   async function performRunAction(runId, op, label) {
-    if (!runId || state.busyRunId || typeof adapter?.runAction !== 'function') return;
+    if (!runId || state.busyRunId || !hasDirectApi() || typeof adapter?.runAction !== 'function') return;
     state.busyRunId = runId;
     render();
     try {
@@ -813,14 +835,24 @@ export function mountSpiceOwlPanel(container, {
     }
     state.expandedRunId = runId;
     render();
-    if (!state.runDetails.has(runId) && typeof adapter?.inspectRun === 'function') {
+    if (!state.runDetails.has(runId)) {
+      if (!hasDirectApi() || typeof adapter?.inspectRun !== 'function') {
+        state.runDetails.set(runId, { error: '当前连接模式仅提供摘要，点击右上角 ⤢ 可展开完整详情。' });
+        render();
+        return;
+      }
       try {
         const detail = await adapter.inspectRun(runId);
-        if (!disposed && detail) {
-          state.runDetails.set(runId, detail);
+        if (!disposed) {
+          state.runDetails.set(runId, detail || { error: '暂未返回更多运行详情。' });
           render();
         }
-      } catch {}
+      } catch (err) {
+        if (!disposed) {
+          state.runDetails.set(runId, { error: err?.message || '读取任务详情失败，请稍后重试。' });
+          render();
+        }
+      }
     }
   }
 
@@ -1283,7 +1315,9 @@ export function mountSpiceOwlPanel(container, {
       cpuInp.max = '64';
       cpuInp.value = String(state.simDraft.cpus || 2);
       cpuInp.dataset.field = 'cpus';
-      cpuInp.onchange = () => { state.simDraft.cpus = Number(cpuInp.value) || 2; };
+      const syncCpu = () => { state.simDraft.cpus = Number(cpuInp.value) || 2; };
+      cpuInp.oninput = syncCpu;
+      cpuInp.onchange = syncCpu;
       cpuField.append(cpuInp);
 
       const memField = el('label', 'cg-so-field');
@@ -1294,7 +1328,9 @@ export function mountSpiceOwlPanel(container, {
       memInp.max = '512';
       memInp.value = String(state.simDraft.memory_gib || 8);
       memInp.dataset.field = 'memory_gib';
-      memInp.onchange = () => { state.simDraft.memory_gib = Number(memInp.value) || 8; };
+      const syncMem = () => { state.simDraft.memory_gib = Number(memInp.value) || 8; };
+      memInp.oninput = syncMem;
+      memInp.onchange = syncMem;
       memField.append(memInp);
       grid2.append(cpuField, memField);
       form.append(grid2);
@@ -1308,10 +1344,12 @@ export function mountSpiceOwlPanel(container, {
         qInp.placeholder = isLsf ? '如 normal / analog' : '如 compute';
         qInp.value = isLsf ? state.simDraft.queue : state.simDraft.partition;
         qInp.dataset.field = isLsf ? 'queue' : 'partition';
-        qInp.onchange = () => {
+        const syncQueue = () => {
           if (isLsf) state.simDraft.queue = qInp.value;
           else state.simDraft.partition = qInp.value;
         };
+        qInp.oninput = syncQueue;
+        qInp.onchange = syncQueue;
         qField.append(qInp);
         form.append(qField);
       }
@@ -1380,6 +1418,8 @@ export function mountSpiceOwlPanel(container, {
             const detail = state.runDetails.get(run.run_id);
             if (!detail) {
               detailBox.append(el('span', 'cg-so-note', '正在读取任务详情…'));
+            } else if (detail.error) {
+              detailBox.append(el('div', 'cg-so-run-detail-line', detail.error));
             } else {
               const dRun = detail.run || run;
               const dRep = detail.report || null;
@@ -1435,7 +1475,7 @@ export function mountSpiceOwlPanel(container, {
             cancelBtn.disabled = Boolean(state.busyRunId);
             cancelBtn.onclick = () => { void performRunAction(run.run_id, 'cancel', '停止仿真'); };
             btns.append(cancelBtn);
-          } else if (!run.has_waveforms && !['failed', 'simulator_failed', 'cancelled'].includes(run.status)) {
+          } else if (!run.has_waveforms && !['failed', 'simulator_failed', 'cancelled', 'canceled', 'job_setup_failed', 'input_hash_failure', 'error'].includes(run.status)) {
             const colBtn = el('button', '', '收集');
             colBtn.type = 'button';
             colBtn.dataset.action = 'run-collect';

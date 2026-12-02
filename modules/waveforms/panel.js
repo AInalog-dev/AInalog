@@ -102,7 +102,7 @@ export function mountWaveformPanel(root,{contextAdapter,api,maxTraces=16,followS
     for(const t of traces.values()){const m=!t.pending&&t.data?.measurement;if(!m)continue;const r=table.insertRow();const a=m.cursors?.a,b=m.cursors?.b;
       for(const text of [t.signal.label,engineering(a?.y===undefined?null:a.y*t.scale,t.signal.unit,5),engineering(b?.y===undefined?null:b.y*t.scale,t.signal.unit,5),engineering(m.delta?.dt,'s',5),engineering(m.delta?.dy===undefined?null:m.delta.dy*t.scale,t.signal.unit,5),labels.measurement||(m.basis==='PSFXL_native_samples'?'PSFXL原始样本 / 线性插值':'OCEAN重采样 CSV / 线性插值')])r.insertCell().textContent=text;}
     container.append(table);
-    const counts=[...traces.values()].filter(t=>t.data).map(t=>`${t.signal.label}: ${t.data.display.returned_points}/${t.data.display.input_points}`);
+    const counts=[...traces.values()].filter(t=>t.data?.display).map(t=>`${t.signal.label}: ${t.data.display.returned_points}/${t.data.display.input_points}`);
     $('.wf-data-note').textContent=labels.dataNote||`${counts.join(' · ')}${counts.length?' · ':''}显示为窗口 min/max 保峰抽样；游标读取完整 CSV 并明确插值，不使用绘图抽样。原 CSV 已经可能经过 OCEAN 5 ps 插值。`;
   }
   function markPending(){viewGeneration++;let changed=false;for(const t of traces.values()){if(!t.pending)changed=true;t.pending=true;}if(changed)renderMeasurements();paint();}

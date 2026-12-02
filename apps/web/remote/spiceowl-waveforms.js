@@ -95,6 +95,24 @@ export async function extractSpiceOwlRunDcData(adapter, runId, signals) {
   };
 }
 
+function sampleLinear(points, x) {
+  if (!Array.isArray(points) || !points.length || !Number.isFinite(x)) return null;
+  if (x <= points[0][0]) return points[0][1];
+  const last = points[points.length - 1];
+  if (x >= last[0]) return last[1];
+  let lo = 0;
+  let hi = points.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (points[mid][0] <= x) lo = mid;
+    else hi = mid;
+  }
+  const [x0, y0] = points[lo];
+  const [x1, y1] = points[hi];
+  if (x1 === x0) return y0;
+  return y0 + ((x - x0) / (x1 - x0)) * (y1 - y0);
+}
+
 export async function openSpiceOwlRunWaveforms(host, adapter, runId, runMeta = null) {
   if (!adapter?.isConnected?.()) throw Error('请先连接本机连接器后再查看 SpiceOwl 波形。');
   if (!runId) throw Error('缺少 SpiceOwl 运行编号。');
@@ -118,6 +136,7 @@ export async function openSpiceOwlRunWaveforms(host, adapter, runId, runMeta = n
     catalog: async () => ({
       schema: 'ic.waveforms.v1',
       run_id: runId,
+      datasets: Array.isArray(catalog?.datasets) ? catalog.datasets : [],
       signals,
     }),
     mapping: async () => ({
@@ -150,11 +169,32 @@ export async function openSpiceOwlRunWaveforms(host, adapter, runId, runMeta = n
         const yv = Number(ys[i]);
         if (Number.isFinite(xv) && Number.isFinite(yv)) points.push([xv, yv]);
       }
+      const inputPoints = Number.isFinite(Number(res?.total_points)) ? Number(res.total_points) : Math.max(count, points.length);
+      const cursors = {};
+      if (typeof params.cursor_a === 'number' && Number.isFinite(params.cursor_a)) {
+        const ya = sampleLinear(points, params.cursor_a);
+        if (ya !== null) cursors.a = { x: params.cursor_a, y: ya };
+      }
+      if (typeof params.cursor_b === 'number' && Number.isFinite(params.cursor_b)) {
+        const yb = sampleLinear(points, params.cursor_b);
+        if (yb !== null) cursors.b = { x: params.cursor_b, y: yb };
+      }
+      const measurement = (cursors.a || cursors.b)
+        ? {
+            basis: 'PSFXL_native_samples',
+            cursors,
+            delta: (cursors.a && cursors.b)
+              ? { dt: cursors.b.x - cursors.a.x, dy: cursors.b.y - cursors.a.y }
+              : {},
+          }
+        : null;
       return {
         schema: 'ic.waveforms.v1',
         run_id: runId,
         signal: sig,
         points,
+        display: { returned_points: points.length, input_points: inputPoints },
+        measurement,
         axis: { name: res?.x_name || 'time', unit: res?.x_unit || 's' },
       };
     },

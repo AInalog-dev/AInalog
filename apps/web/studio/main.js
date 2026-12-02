@@ -340,7 +340,11 @@ export async function mountStudio({ui:providedUI}={}){
   };
   const emitLibrarySelection=()=>{const scope=librarySelectionScope();for(const fn of librarySelectionListeners)try{fn(scope);}catch{}};
   const getSimulationMode=()=>!state.active?.configurations?.length||!!doc&&(!manifest||!doc.path.startsWith('/'+manifest.id+'/'))?'environment':'project';
+  let schematicOverlay=null;
   const host=Object.freeze({version:1,agentAssistance,requestAgentAssistance:request=>agentAssistance.request(request),context:contextOwner.api,gateway:api,slots:ui.slots,registerCommand:register,notify,plot,onboarding,onboardingSync,spiceowl,openExternalUrl,getSpiceOwlCircuit,onImportRnl:importSpiceOwlRnl,libraryBridge,getSimulationMode,
+    setSchematicDcAnnotation:(data,config)=>schematicOverlay?.setDcAnnotation(data,config),
+    setSchematicDcConfig:config=>schematicOverlay?.setDcConfig(config),
+    getSchematicDcState:()=>schematicOverlay?.getDcState()||null,
     openLibraryManager:()=>libraryManager?.show?.(),getLibrarySelection:librarySelectionScope,subscribeLibrarySelection:fn=>{librarySelectionListeners.add(fn);return()=>librarySelectionListeners.delete(fn);},
     ...(ui.slots.waveforms?{openOnboardingWaveforms,openSpiceOwlWaveforms}:{}),getOnboardingSource,getProject:identity,getRuns:()=>clone(state.jobs),selectRun,openSource:openCanonicalEditor,createCommitMessage:options=>createCommitMessage({gateway:api,...options}),versioning:Object.freeze({sync:syncRepository}),async refresh({project=false,runs=false}={}){if(project)await loadProject();if(runs)await refreshRuns();}});
   let healthCaps=null;
@@ -719,10 +723,7 @@ export async function mountStudio({ui:providedUI}={}){
     void libraryManager.ensureLoaded().then(()=>{syncStudioVerilogA();schematicSidebar?.refresh();}).catch(()=>{});
     register({id:'project.library',menu:'project',label:'电路库 (Library Manager)…',run:()=>libraryManager.show()});
   }
-  const schematicOverlay=mountSchematicLiveOverlay(document.getElementById('canvas')||document.getElementById('app'));
-  host.setSchematicDcAnnotation=(data,config)=>schematicOverlay.setDcAnnotation(data,config);
-  host.setSchematicDcConfig=config=>schematicOverlay.setDcConfig(config);
-  host.getSchematicDcState=()=>schematicOverlay.getDcState();
+  schematicOverlay=mountSchematicLiveOverlay(document.getElementById('canvas')||document.getElementById('app'));
   let liveSync=null,liveActivityStrip=null;
   setPane('files');
   controls();addonsReady=mountAddons();void addonsReady.catch(error=>notify(error.message,{kind:'warning'}));

@@ -40,8 +40,6 @@ import {createOnboardingSync} from '../remote/onboarding-sync.js';
 import {createSpiceOwlAdapter} from '../remote/spiceowl-adapter.js';
 import {openSpiceOwlRunWaveforms} from '../remote/spiceowl-waveforms.js';
 import {mountSpiceOwlPanel} from '../../../modules/simulation/spiceowl-panel.js';
-import {onboardingWaveformsAvailable} from '../../../modules/simulation/environment/model.js';
-import {environmentAgentAssistance} from '../../../modules/simulation/agent-assistance.js';
 import {mountMultiStripView} from '../../../modules/waveforms/strips.js';
 import {applyDesignVariableEdit,createLiveCoDesignSync} from '../../../modules/workspace/live-sync.js';
 import {mountSchematicLiveOverlay} from '../studio/schematic-editor/live-diff.js';
@@ -53,9 +51,9 @@ const REPO='https://github.com/ChipDock-dev/ChipDock';
 const RUN='ota-5t-ngspice-v2';
 const PATH='/five-t-ota.scs';
 const signals=[
-  {id:'vinp',label:'V(vinp)',psf_name:'vinp',unit:'V',quantity:'voltage'},
+  {id:'vin',label:'V(vinp)',psf_name:'vinp',unit:'V',quantity:'voltage'},
   {id:'vout',label:'V(vout)',psf_name:'vout',unit:'V',quantity:'voltage'},
-  {id:'tail',label:'V(tail)',psf_name:'tail',unit:'V',quantity:'voltage'},
+  {id:'ir',label:'I(M5:d)',psf_name:'M5:d',unit:'A',quantity:'current'},
 ].map(s=>({...s,status:'available',analysis:'tran',domain:[0,180e-9]}));
 
 function dialog(title,content) {
@@ -310,7 +308,7 @@ export async function mountStudio({ui:providedUI}={}) {
     ui.slots.simulation.setVisible(true);
     if(opts.expand)void spiceowlPanel.expand(opts);
   }
-  async function showEnvironment(){showSpiceOwl({page:'direct'});}
+  function showEnvironment(){showSpiceOwl({page:'direct'});}
   function showRuns(){showSpiceOwl({page:'overview'});}
   renderSimulationPage();
   window.addEventListener('pagehide',()=>{liveActivityStrip?.destroy();liveSync?.destroy();schematicOverlay?.destroy();offOnboardingState?.();spiceowlPanel?.destroy();host.spiceowl?.destroy();verilogaJump?.destroy();verilogaPanel?.destroy();importedLayoutActions?.destroy();projectImporter?.destroy();welcomeGuide?.destroy();workspaceHub?.destroy();agentAssistance.destroy();aiLoader.dispose();host.onboardingSync.destroy();host.onboarding.disconnect();},{once:true});
@@ -322,11 +320,6 @@ export async function mountStudio({ui:providedUI}={}) {
   const liveSync=createLiveCoDesignSync({
     initialSteps:otaResults?.codesign_steps||[],
     isHumanEditing:()=>Boolean(dirtyPaths().length||unappliedPaths().length||schematicEditor?.isDirty?.()),
-    pollFn:async afterSeq=>{
-      const client=remoteAI?.getClient?.()||pairedFromOnboarding?.client;
-      if(!client)return {events:[]};
-      return client.request(`/api/workspace/activity?after=${afterSeq}`);
-    },
   });
   const liveActivityStrip=mountLiveActivityStrip(document.querySelector('body > .statusbar'),liveSync);
   host.liveSync=liveSync;
@@ -387,7 +380,7 @@ export async function mountStudio({ui:providedUI}={}) {
       waveformMount=waveModule.mount(host,{api,labels:{loaded:'已加载 5T-OTA 参考仿真数据。',
         catalog:'5T-OTA 仿真信号。',provenance:'ngspice-47 BSIM3v3 5T-OTA reference',
         measurement:'线性插值',dataNote:'由本机 ngspice-47 实跑提取。'}});
-      showReferenceTraces();
+      if(!otaResults?.views?.length)showReferenceTraces();
     })();
     try{await waveMountTask;}finally{waveMountTask=null;}
   }
@@ -403,9 +396,9 @@ export async function mountStudio({ui:providedUI}={}) {
     }
     mode=value;plotController?.setPlotMode(value);if(onboardingWaves)waveformMount?.controller?.setPlotMode?.(value);
     $('studio-plot-state').hidden=value==='none';
-    $('studio-plot-state').textContent=value==='voltage'?'电压探针 · Esc退出':value==='current'?(onboardingWaves?'电流探针 · Esc退出':'电流探针 · R0 端口1 · Esc退出'):'';
+    $('studio-plot-state').textContent=value==='voltage'?'电压探针 · Esc退出':value==='current'?'电流探针 · Esc退出':'';
   }
-  for(const [value,label] of [['voltage','电压探针：点击节点'],['current','电流探针：点击器件']])register({id:'plot.'+value,menu:'plot',label,enabled:()=>(referenceActive()&&!onboardingWaves)||canOnboardingProbe(),run:async()=>{
+  for(const [value,label] of [['voltage','电压探针：点击节点'],['current','电流探针：点击器件']])register({id:'plot.'+value,menu:'plot',label,enabled:()=>(referenceActive()&&!onboardingWaves&&Boolean(plotController))||canOnboardingProbe(),run:async()=>{
     if(canOnboardingProbe()){ui.slots.waveforms.setVisible(true);waveformMount.controller.openWindow();setMode(value);ui.notify(value==='voltage'?'远端波形电压探针：点击原理图节点；Esc 退出。':'远端波形电流探针：点击原理图器件；Esc 退出。');return;}
     if(!referenceActive()||onboardingWaves)throw Error('当前波形未建立电路节点映射。');
     ui.slots.waveforms.setVisible(true);await mountReferenceWaves();if(!referenceActive()||!plotController)return;plotController.openWindow();setMode(value);ui.notify(label);
@@ -436,9 +429,9 @@ export async function mountStudio({ui:providedUI}={}) {
     if(doc?.path!==PATH||dirtyPaths().length||unappliedPaths().length){ui.notify('示例源已修改或已切换文档；请重置示例后使用参考探针。',{kind:'warning'});return;}
     const object=doc?.objects[selected];if(!object)return;
     const kind=mode==='voltage'?'net':'instance';if(object.kind!==kind)return;
-    if(mode==='voltage'&&!['in','out'].includes(object.name)||mode==='current'&&object.name!=='R0'){ui.notify('此公开示例提供 V(in)、V(out) 与 I(R0:1)。');return;}
-    context.selection={kind:mode==='current'?'terminal':'net',name:object.name,terminalName:mode==='current'?'1':null,
-      scope:'(top)',viewerSourcePath:PATH,nativeEntryId:'rc-demo',occurrencePath:[]};emit();plotController.onSelection(contextAdapter.getContext());
+    if(mode==='voltage'&&!['vinp','vout'].includes(object.name)||mode==='current'&&object.name!=='M5'){ui.notify('此参考视图提供 V(vinp)、V(vout) 与 I(M5:d)。');return;}
+    context.selection={kind:mode==='current'?'terminal':'net',name:object.name,terminalName:mode==='current'?'d':null,
+      scope:'(top)',viewerSourcePath:PATH,nativeEntryId:'five-t-ota',occurrencePath:[]};emit();plotController?.onSelection(contextAdapter.getContext());
   });
   function showSource(){
     if(schematicEditor){schematicEditor.openSourceEditor();return;}
@@ -633,29 +626,32 @@ export async function mountStudio({ui:providedUI}={}) {
       : `本地 · ${payload.projectName||payload.fileName}`;
     const projectBadge=payload.origin==='ssh'?`SSH · ${payload.sshTarget}`:`本地 · ${payload.projectName||payload.fileName}`;
     if(isVerilogAFile(payload.fileName)){
-      importedProject={
-        origin:payload.origin||'local',
-        name:payload.projectName||payload.fileName,
-        fileName:payload.fileName,
-        label:displayLabel,
-        sshTarget:payload.sshTarget||null,
-        remotePath:payload.remotePath||null,
-        supportCount,
-        supportFiles,
-        rnlSnapshot:rnlSource.snapshot,
-        text:payload.text,
-      };
-      syncAvailableVerilogA();
-      await verilogaPanel.openModel({
-        path:payload.remotePath||payload.entryPath||payload.fileName,
-        text:payload.text,
-        origin:payload.origin==='ssh'?`SSH · ${payload.sshTarget||''}`:'本地导入',
-      },{reveal:true});
-      switching=false;
-      welcomeGuide?.setStep?.(3);
-      welcomeGuide?.update();
-      ui.notify(`已在 Verilog-A 代码面板打开「${payload.fileName}」。`);
-      return true;
+      try{
+        importedProject={
+          origin:payload.origin||'local',
+          name:payload.projectName||payload.fileName,
+          fileName:payload.fileName,
+          label:displayLabel,
+          sshTarget:payload.sshTarget||null,
+          remotePath:payload.remotePath||null,
+          supportCount,
+          supportFiles,
+          rnlSnapshot:rnlSource.snapshot,
+          text:payload.text,
+        };
+        syncAvailableVerilogA();
+        await verilogaPanel.openModel({
+          path:payload.remotePath||payload.entryPath||payload.fileName,
+          text:payload.text,
+          origin:payload.origin==='ssh'?`SSH · ${payload.sshTarget||''}`:'本地导入',
+        },{reveal:true});
+        welcomeGuide?.setStep?.(3);
+        welcomeGuide?.update();
+        ui.notify(`已在 Verilog-A 代码面板打开「${payload.fileName}」。`);
+        return true;
+      }finally{
+        switching=false;
+      }
     }
     $('studio-project').replaceChildren(new Option(projectBadge,'imported-netlist'));
     $('studio-entry').replaceChildren(new Option(payload.fileName,rnlSource.path));
@@ -879,12 +875,12 @@ export async function mountStudio({ui:providedUI}={}) {
     // stays in the same document and must not discard library context or overwrite project state.
     if(activeLibrary&&doc.path===activeLibrary.bundle?.source?.path)return;
     if(importedProject&&doc.path===context.file?.path)return;
-    const openedDoc=doc,snapshot=host.getOnboardingSource();hotController?.abort();loadedWatch?.();loadedWatch=null;activeLibrary=null;
-    ++onboardingWaveEpoch;stopReference();renderCircuitSummary();schematicSidebar?.refresh();
+    const openedDoc=doc,snapshot=host.getOnboardingSource();hotController?.abort();loadedWatch?.();loadedWatch=null;activeLibrary=null;importedProject=null;
+    ++onboardingWaveEpoch;stopReference();importedLayoutActions?.update();syncAvailableVerilogA();renderCircuitSummary();schematicSidebar?.refresh();welcomeGuide?.update();
     context={project:{id:'imported-netlist',sourceCommit:null},run:null,selection:null,loading:false,loadState:'ready',
       file:{path:openedDoc.path,currentTextSha256:null,dirty:false},geometry:{bundleCommit:null,manifestSha256:null,sourceMatch:null,state:'snapshot'}};
     $('studio-project').replaceChildren(new Option('已导入网表','imported-netlist'));$('studio-entry').replaceChildren(new Option(openedDoc.name||openedDoc.path,openedDoc.path));$('studio-run').replaceChildren(new Option('未关联仿真运行',''));
-    $('studio-native-note').textContent='已导入网表 · 在 Simulation 配置服务器与 PDK';emit();void showEnvironment().catch(panelError);
+    $('studio-native-note').textContent='已导入网表 · 在 Simulation 配置服务器与 PDK';emit();showEnvironment();
     if(snapshot)void sha256(snapshot.text).then(hash=>{if(doc===openedDoc&&context.file?.path===openedDoc.path){context={...context,file:{...context.file,currentTextSha256:hash}};emit();}});
   });
   const aiLoader=whenVisible(ui.slots.ai,async()=>{
@@ -1154,7 +1150,7 @@ export async function mountStudio({ui:providedUI}={}) {
     const ready=()=>{if(!referenceActive()||onboardingWaves)return true;const buttons=ui.slots.waveforms.element.querySelectorAll('[data-signal-id]');if(buttons.length>=2){buttons[0].click();buttons[1].click();return true;}return false;};
     if(!ready()){const observer=new MutationObserver(()=>{if(ready())observer.disconnect();});referenceObserver=observer;observer.observe(ui.slots.waveforms.element,{subtree:true,childList:true});setTimeout(()=>observer.disconnect(),10000);}
   }
-  showReferenceTraces();
+  if(!otaResults?.views?.length)showReferenceTraces();
   window.CircuitGitDemo=Object.freeze({getContext:contextAdapter.getContext,get reference(){return referenceActive();},getLibrarySelection:()=>activeLibrary?{library:activeLibrary.library.id,cell:activeLibrary.cell.id,view:activeLibrary.view.id,files:[...activeLibrary.bundle.paths]}:null});
   return host;
 }

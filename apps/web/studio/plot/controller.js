@@ -1,4 +1,4 @@
-import {CHANNEL,MODES,token,validContext,copyContext,bindingOf,same,probeReason,validEnvelope} from './protocol.js';
+import {CHANNEL,MODES,validContext,copyContext,bindingOf,same,probeReason,validEnvelope} from './protocol.js';
 
 export function createPlotController({contextAdapter,notify=()=>{},exitMode=()=>{},hostWindow=window,clock=()=>Date.now(),randomID=()=>hostWindow.crypto.randomUUID()}={}){
   if(!contextAdapter?.getContext||!contextAdapter?.subscribe)throw Error('Shared context adapter required');

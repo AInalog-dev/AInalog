@@ -200,6 +200,7 @@ export function mountRemoteNode(host) {
       spiceOwlAiHost.hidden=true;
       chat.hidden=false;
       initialSettings.hidden=false;
+      initialToggle.setAttribute('aria-expanded',String(!settingsHome.hidden));
       emitConn();
     }
   }
@@ -250,7 +251,7 @@ export function mountRemoteNode(host) {
       if(projectByLibraryId.has(p.libraryId))return projectByLibraryId.get(p.libraryId);
       return exact;
     }
-    return !p||p.id==='rc-demo'?'library:basics/rc-smoke':null;
+    return !p||p.id==='rc-demo'||p.id==='five-t-ota'?'library:basics/rc-smoke':null;
   }
   function drop(){for(const draft of ai?.takePendingDrafts?.()||[])pendingDrafts.enqueue(draft);++epoch;const prev=client,owned=ownsClient;host.libraryBridge?.unbind();if(prev){if(!host.onboarding?.unbindClient(prev)&&!owned)host.onboarding?.disconnect?.();}nodeConnectionId=null;onboardingChoice=null;pairing?.cancel();pairing=null;clearTimeout(loginTimer);clearInterval(ownerTimer);ownerTimer=null;ownerWindow?.close();ownerWindow=null;ownerResolve?.();ownerResolve=null;if(owned)prev?.close();client=null;ownsClient=true;ai?.destroy();ai=null;projectBar.hidden=true;settingsHome.append(connectionSettings);initialSettings.hidden=false;context=null;listeners.clear();chat.replaceChildren();parent.setBadge(null);pendingDrafts.render();emitConn();}
   async function refreshOnboardingChoice(){

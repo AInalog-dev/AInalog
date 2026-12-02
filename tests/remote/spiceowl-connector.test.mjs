@@ -391,6 +391,10 @@ test('mountSpiceOwlAiPanel offers ACP/MCP mode toggle without standalone MCP ins
           activeThreadId = `th-${threadCounter}`;
           return { thread_id: activeThreadId };
         }
+        if (path === '/api/codex/thread-select') {
+          activeThreadId = opts.body?.thread_id || activeThreadId;
+          return { thread_id: activeThreadId, state: 'ready', resumed: true };
+        }
         if (path === '/api/codex/permission') {
           permissionMode = opts.body?.permission_mode || permissionMode;
           return { permission_mode: permissionMode };
@@ -414,7 +418,13 @@ test('mountSpiceOwlAiPanel offers ACP/MCP mode toggle without standalone MCP ins
     }),
   };
 
-  const panel = mountSpiceOwlAiPanel(container, { connector });
+  const storeMap = new Map();
+  const fakeStorage = {
+    getItem: k => storeMap.get(k) ?? null,
+    setItem: (k, v) => storeMap.set(k, String(v)),
+    removeItem: k => storeMap.delete(k),
+  };
+  const panel = mountSpiceOwlAiPanel(container, { connector, storage: fakeStorage });
   const flush = () => new Promise(r => setTimeout(r, 0));
   await flush();
   await flush();
@@ -478,12 +488,33 @@ test('mountSpiceOwlAiPanel offers ACP/MCP mode toggle without standalone MCP ins
   assert.ok(asideHeadings.some(h => h.includes('实时协同轨迹')));
   assert.equal(asideHeadings.some(h => /Agent\s*后端/.test(h)), false);
 
-  // Clicking historical thread th-1 in sidebar switches to read-only archive view cleanly
+  // Clicking historical thread th-1 in sidebar switches AND resumes it natively (NEVER read-only!)
   const oldThreadBtn = aside.queryAll(n => n.dataset?.action === 'select-thread' && n.dataset.threadId === 'th-1')[0];
   assert.ok(oldThreadBtn);
   oldThreadBtn.click();
+  await flush();
   assert.equal(panel.getSelection().threadId, 'th-1');
-  assert.equal(container.queryAll(n => n.classList.contains('cg-so-ai-archive-bar'))[0].hidden, false);
+  assert.equal(textarea.disabled, false);
+  assert.ok(calls.some(c => c.path === '/api/codex/thread-select' && c.body?.thread_id === 'th-1'));
+
+  // Continuing on historical thread th-1 works directly and persists to localStorage
+  textarea.value = '继续优化 M1/M2 尺寸';
+  await form.onsubmit({ preventDefault() {} });
+  assert.ok(calls.some(c => c.path === '/api/codex/message' && c.body?.thread_id === 'th-1' && c.body?.text?.includes('继续优化')));
+  await panel.refresh();
+
+  // Deleting the currently active new thread th-2 returns cleanly to th-1
+  const th2Btn = aside.queryAll(n => n.dataset?.action === 'select-thread' && n.dataset.threadId === 'th-2')[0];
+  th2Btn.click();
+  await flush();
+  assert.equal(panel.getSelection().threadId, 'th-2');
+  const delTh2 = aside.queryAll(n => n.dataset?.action === 'delete-thread' && n.dataset.threadId === 'th-2')[0];
+  assert.ok(delTh2);
+  delTh2.click();
+  await flush();
+  assert.equal(panel.getSelection().threadId, 'th-1');
+  assert.equal(panel.getSelection().threadsCount, 1);
+  assert.ok(storeMap.size >= 1);
 
   // Switch to MCP protocol mode & test connect / disconnect
   const mcpBtn = container.queryAll(n => n.dataset?.mode === 'mcp')[0];

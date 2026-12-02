@@ -108,9 +108,7 @@ export function parseNumericValue(raw) {
   if (!Number.isFinite(base)) return null;
   const unit = m[2] || '';
   if (unit.startsWith('G')) return base * 1e9;
-  if (unit.startsWith('M') && !unit.startsWith('MHz') && !unit.startsWith('Meg')) {
-    return /^M(?:ohm|Ω|eg)?$/i.test(unit) && unit[0] === 'M' ? base * 1e6 : base * 1e-3;
-  }
+  if (/^M(?:Hz|eg|ohm|Ω)?$/i.test(unit) && unit[0] === 'M') return base * 1e6;
   if (unit.startsWith('k') || unit.startsWith('K')) return base * 1e3;
   if (unit.startsWith('m')) return base * 1e-3;
   if (unit.startsWith('u') || unit.startsWith('µ') || unit.startsWith('μ')) return base * 1e-6;
@@ -704,8 +702,14 @@ export function createDcAnnotateControl(doc, {
       emit({ ...state, enabled: false, preset: 'off' });
     } else {
       const anyField = DC_FIELD_DEFS.some(f => state[f.key]);
-      if (anyField) emit({ ...state, enabled: true });
-      else emit(applyDcPreset('compact'));
+      if (anyField) {
+        const matched = Object.entries(DC_PRESETS).find(([id, p]) => (
+          id !== 'off' && DC_FIELD_DEFS.every(f => Boolean(state[f.key]) === Boolean(p[f.key]))
+        ));
+        emit({ ...state, enabled: true, preset: matched ? matched[0] : 'custom' });
+      } else {
+        emit(applyDcPreset('compact'));
+      }
     }
   };
 

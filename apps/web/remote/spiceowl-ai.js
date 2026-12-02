@@ -67,8 +67,10 @@ function normalizeEffortValue(v) {
 }
 
 function stripContextPrefix(text) {
-  const s = String(text || '');
-  return s.replace(/^\[ChipDock 当前原理图：[^\]]*\]\s*/i, '').trim();
+  let s = String(text || '');
+  s = s.replace(/^\[ChipDock 当前原理图：[^\]]*\]\s*/i, '');
+  s = s.replace(/^\[续接历史对话[^\]]*\]\n(?:- (?:用户|助手): [^\n]*\n)+\s*/i, '');
+  return s.trim();
 }
 
 function deriveThreadTitle(text, fallbackIndex = 1) {
@@ -109,6 +111,130 @@ function makeRequestKey() {
   } catch {
     return 'cd-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
   }
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const ICON_PATHS = {
+  threads: ['M2.5 4h11', 'M2.5 8h11', 'M2.5 12h7.5'],
+  plus: ['M8 3.2v9.6', 'M3.2 8h9.6'],
+  settings: [
+    'M8 5.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6Z',
+    'M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1',
+  ],
+  trash: [
+    'M3 4.5h10',
+    'M6 4.5V3.2a.7.7 0 0 1 .7-.7h2.6a.7.7 0 0 1 .7.7v1.3',
+    'M4.5 4.5l.6 8.2a1 1 0 0 0 1 .8h3.8a1 1 0 0 0 1-.8l.6-8.2',
+  ],
+  collapse: ['M4.5 10L8 6.5 11.5 10'],
+};
+
+const ICON_FALLBACK = {
+  threads: '☰',
+  plus: '+',
+  settings: '⚙',
+  trash: '删除',
+  collapse: '▴',
+};
+
+function makeUiIcon(doc, kind, size = 14) {
+  const paths = ICON_PATHS[kind];
+  if (!paths || typeof doc?.createElementNS !== 'function') {
+    const span = doc.createElement('span');
+    span.className = 'cg-so-ai-ico-fallback';
+    span.textContent = ICON_FALLBACK[kind] || '';
+    return span;
+  }
+  const svg = doc.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.5');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', 'cg-so-ai-ico');
+  for (const d of paths) {
+    const p = doc.createElementNS(SVG_NS, 'path');
+    p.setAttribute('d', d);
+    svg.append(p);
+  }
+  return svg;
+}
+
+const THREAD_STORE_PREFIX = 'chipdock.spiceowl-ai.threads.v1';
+
+function readStoredThreads(storage, key) {
+  if (!storage || !key) return { threads: [], viewingThreadId: '' };
+  try {
+    const raw = storage.getItem(key);
+    if (!raw) return { threads: [], viewingThreadId: '' };
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.threads)) return { threads: [], viewingThreadId: '' };
+    const clean = [];
+    for (const row of parsed.threads.slice(0, 30)) {
+      if (!row || typeof row.id !== 'string' || !row.id) continue;
+      const items = Array.isArray(row.items)
+        ? row.items.slice(-80).filter(it => it && typeof it.id === 'string' && typeof it.role === 'string').map(it => ({
+            id: it.id,
+            role: it.role,
+            text: typeof it.text === 'string' ? it.text.slice(0, 8000) : '',
+            name: typeof it.name === 'string' ? it.name : '',
+            status: typeof it.status === 'string' ? it.status : 'completed',
+          }))
+        : [];
+      clean.push({
+        id: row.id,
+        title: typeof row.title === 'string' && row.title.trim() ? row.title.trim() : `对话 #${clean.length + 1}`,
+        createdAt: Number(row.createdAt) || Date.now(),
+        updatedAt: Number(row.updatedAt) || Date.now(),
+        items,
+      });
+    }
+    return {
+      threads: clean,
+      viewingThreadId: typeof parsed.viewingThreadId === 'string' ? parsed.viewingThreadId : '',
+    };
+  } catch {
+    return { threads: [], viewingThreadId: '' };
+  }
+}
+
+function writeStoredThreads(storage, key, threads, viewingThreadId) {
+  if (!storage || !key) return;
+  try {
+    const payload = {
+      v: 1,
+      viewingThreadId: viewingThreadId || '',
+      threads: threads.slice(0, 30).map(t => ({
+        id: t.id,
+        title: t.title,
+        createdAt: t.createdAt,
+        updatedAt: t.updatedAt,
+        items: (t.items || []).slice(-80).map(it => ({
+          id: it.id,
+          role: it.role,
+          text: String(it.text || '').slice(0, 8000),
+          name: it.name || '',
+          status: it.status || 'completed',
+        })),
+      })),
+    };
+    storage.setItem(key, JSON.stringify(payload));
+  } catch {}
+}
+
+function buildResumeRecapPrefix(thread) {
+  const history = (thread?.items || []).filter(it => (it.role === 'user' || it.role === 'assistant') && String(it.text || '').trim());
+  if (!history.length) return '';
+  const recent = history.slice(-6).map(it => {
+    const who = it.role === 'user' ? '用户' : '助手';
+    const body = stripContextPrefix(it.text).replace(/\s+/g, ' ').slice(0, 420);
+    return `- ${who}: ${body}`;
+  });
+  return `[续接历史对话「${thread.title}」的最近上下文，请在此基础上继续回答]\n${recent.join('\n')}\n\n`;
 }
 
 /** Safe DOM-only inline markdown renderer (bold, inline code, safe http(s) links). */
@@ -320,9 +446,11 @@ export function mountSpiceOwlAiPanel(container, {
   onDisconnectConnector = null,
   onCoDesignEvent = null,
   liveSync = null,
+  storage = null,
 } = {}) {
   const doc = container.ownerDocument;
   const win = doc.defaultView || globalThis.window;
+  const persistStore = storage || (() => { try { return win?.localStorage || null; } catch { return null; } })();
 
   const el = (tag, cls, text) => {
     const n = doc.createElement(tag);
@@ -335,22 +463,24 @@ export function mountSpiceOwlAiPanel(container, {
   root.dataset.density = 'compact';
   root.setAttribute('aria-label', 'ChipDock AI（复用 SpiceOwl Connector）');
 
-  // --- 1. Sleek Adaptive Top Header ---
+  // --- 1. Sleek Adaptive Top Header (crisp centered SVG icons) ---
   const head = el('header', 'cg-so-ai-head');
   const headLeft = el('div', 'cg-so-ai-head-left');
   const headRight = el('div', 'cg-so-ai-head-right');
 
-  const threadsBtn = el('button', 'cg-so-ai-icon-btn', '☰');
+  const threadsBtn = el('button', 'cg-so-ai-icon-btn');
   threadsBtn.type = 'button';
   threadsBtn.dataset.action = 'toggle-threads';
-  threadsBtn.title = '对话管理（切换历史对话 / 新建对话）';
+  threadsBtn.title = '对话管理（切换历史对话 / 新建 / 删除）';
   threadsBtn.setAttribute('aria-label', '对话管理');
   threadsBtn.setAttribute('aria-expanded', 'false');
+  threadsBtn.append(makeUiIcon(doc, 'threads', 14));
 
-  const newChatBtn = el('button', 'cg-so-ai-btn cg-so-ai-new-btn', '+ 新对话');
+  const newChatBtn = el('button', 'cg-so-ai-btn cg-so-ai-new-btn');
   newChatBtn.type = 'button';
   newChatBtn.dataset.action = 'new-thread';
   newChatBtn.title = '开启全新对话上下文';
+  newChatBtn.setAttribute('aria-label', '新建对话');
 
   const statusPill = el('span', 'cg-so-ai-pill', '就绪');
 
@@ -384,12 +514,13 @@ export function mountSpiceOwlAiPanel(container, {
   protoToggle.append(acpModeBtn, mcpModeBtn);
   quickControls.append(headModelSelect, headEffortSelect, protoToggle);
 
-  const settingsBtn = el('button', 'cg-so-ai-icon-btn', '⚙');
+  const settingsBtn = el('button', 'cg-so-ai-icon-btn');
   settingsBtn.type = 'button';
   settingsBtn.dataset.action = 'toggle-settings';
   settingsBtn.title = 'AI 设置（Agent 后端、模型、思考强度、权限、连接管理）';
   settingsBtn.setAttribute('aria-label', 'AI 设置');
   settingsBtn.setAttribute('aria-expanded', 'false');
+  settingsBtn.append(makeUiIcon(doc, 'settings', 14));
 
   headRight.append(quickControls, settingsBtn);
   head.append(headLeft, headRight);
@@ -416,9 +547,6 @@ export function mountSpiceOwlAiPanel(container, {
   const mcpView = el('div', 'cg-so-ai-mcp-view');
   mcpView.hidden = true;
 
-  const archiveBanner = el('div', 'cg-so-ai-archive-bar');
-  archiveBanner.hidden = true;
-
   const transcript = el('div', 'cg-so-ai-transcript');
 
   const form = el('form', 'cg-so-ai-form');
@@ -444,7 +572,7 @@ export function mountSpiceOwlAiPanel(container, {
 
   formActions.append(metaChipBtn, stopBtn, sendBtn);
   form.append(input, formActions);
-  chatCol.append(mcpView, archiveBanner, transcript, form);
+  chatCol.append(mcpView, transcript, form);
 
   const aside = el('aside', 'cg-so-ai-aside');
   aside.setAttribute('aria-label', '对话管理与协同轨迹');
@@ -490,6 +618,7 @@ export function mountSpiceOwlAiPanel(container, {
   /** @type {Array<{id: string, title: string, createdAt: number, updatedAt: number, items: Array<object>}>} */
   let threads = [];
   let viewingThreadId = '';
+  let hydratedKey = '';
   let liveSteps = [];
   const approvals = new Map();
 
@@ -497,6 +626,39 @@ export function mountSpiceOwlAiPanel(container, {
 
   function activeBackendId() {
     return selectedBackend || status?.active_backend || status?.backend || backends.find(b => b.installed)?.id || backends[0]?.id || 'codex';
+  }
+
+  function storeKey() {
+    const base = client()?.baseUrl || 'local';
+    return `${THREAD_STORE_PREFIX}::${base}::${activeBackendId()}`;
+  }
+
+  function saveThreads() {
+    writeStoredThreads(persistStore, storeKey(), threads, viewingThreadId);
+  }
+
+  function hydrateThreadsIfNeeded() {
+    const key = storeKey();
+    if (key === hydratedKey) return;
+    hydratedKey = key;
+    const saved = readStoredThreads(persistStore, key);
+    if (saved.threads.length) {
+      const byId = new Map(threads.map(t => [t.id, t]));
+      for (const st of saved.threads) {
+        const existing = byId.get(st.id);
+        if (!existing) {
+          threads.push(st);
+          byId.set(st.id, st);
+        } else if (!existing.items.length && st.items.length) {
+          existing.items = st.items;
+          if (/^新对话 #/.test(existing.title)) existing.title = st.title;
+        }
+      }
+      threads.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      if (!viewingThreadId && saved.viewingThreadId && byId.has(saved.viewingThreadId)) {
+        viewingThreadId = saved.viewingThreadId;
+      }
+    }
   }
 
   function activeAgentName() {
@@ -551,9 +713,66 @@ export function mountSpiceOwlAiPanel(container, {
     return threads.find(t => t.id === tid) || null;
   }
 
-  function isViewingArchivedThread() {
-    const cur = activeThread();
-    return Boolean(cur && status?.thread_id && cur.id !== status.thread_id);
+  async function trySelectBackendThread(threadId) {
+    const c = client();
+    if (!c || !threadId || !status?.connected || isRunning()) return false;
+    if (status.thread_id === threadId) return true;
+    try {
+      const res = await c.request('/api/codex/thread-select', {
+        method: 'POST',
+        body: { thread_id: threadId },
+        timeout: 15000,
+      });
+      if (destroyed) return false;
+      const resolvedId = res?.thread_id || threadId;
+      status = { ...status, thread_id: resolvedId, state: res?.state || 'ready' };
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function selectConversation(threadId, { closeDrawer = false } = {}) {
+    if (!threadId) return;
+    viewingThreadId = threadId;
+    if (closeDrawer) threadsOpen = false;
+    saveThreads();
+    renderAll();
+    if (status?.connected && !isRunning() && status.thread_id !== threadId) {
+      void trySelectBackendThread(threadId).then(ok => {
+        if (ok && !destroyed) renderAll();
+      });
+    }
+  }
+
+  function deleteConversation(threadId) {
+    if (!threadId || busy || isRunning()) return;
+    const idx = threads.findIndex(x => x.id === threadId);
+    if (idx < 0) return;
+    const wasSelected = activeThread()?.id === threadId;
+    if (threads.length === 1) {
+      // Sole conversation: reset its messages cleanly rather than leaving an empty void
+      threads[0].items = [];
+      threads[0].title = '新对话 #1';
+      threads[0].updatedAt = Date.now();
+      saveThreads();
+      renderAll();
+      return;
+    }
+    threads.splice(idx, 1);
+    const next = threads[Math.min(idx, threads.length - 1)] || threads[0] || null;
+    if (wasSelected && next) {
+      viewingThreadId = next.id;
+    } else if (!threads.some(t => t.id === viewingThreadId)) {
+      viewingThreadId = next?.id || '';
+    }
+    saveThreads();
+    renderAll();
+    if (wasSelected && next && status?.connected && !isRunning() && status.thread_id !== next.id) {
+      void trySelectBackendThread(next.id).then(ok => {
+        if (ok && !destroyed) renderAll();
+      });
+    }
   }
 
   function syncMcpPoller() {
@@ -626,10 +845,10 @@ export function mountSpiceOwlAiPanel(container, {
       return;
     }
     const curId = activeThread()?.id || '';
-    const liveId = status?.thread_id || '';
+    const canDeleteAny = threads.length > 1;
     for (const t of threads) {
       const isSelected = t.id === curId;
-      const isLive = Boolean(liveId && t.id === liveId);
+      const msgCount = t.items.filter(x => x.role !== 'tool').length;
       const row = el('div', `cg-so-ai-thread-row${isSelected ? ' is-selected' : ''}`);
       const btn = el('button', 'cg-so-ai-thread-btn');
       btn.type = 'button';
@@ -637,30 +856,27 @@ export function mountSpiceOwlAiPanel(container, {
       btn.dataset.threadId = t.id;
       const top = el('span', 'cg-so-ai-thread-top');
       top.append(
-        el('span', `cg-so-ai-dot ${isLive ? 'is-ok' : ''}`, ''),
+        el('span', `cg-so-ai-dot ${isSelected ? 'is-ok' : ''}`, ''),
         el('span', 'cg-so-ai-thread-title', t.title),
       );
       const meta = el('span', 'cg-so-ai-thread-meta', [
-        isLive ? '当前' : '历史',
-        `${t.items.filter(x => x.role !== 'tool').length} 条`,
+        isSelected ? '当前' : '可续聊',
+        `${msgCount} 条`,
         formatClock(t.updatedAt),
       ].filter(Boolean).join(' · '));
       btn.append(top, meta);
-      btn.onclick = () => {
-        viewingThreadId = t.id;
-        if (compact) threadsOpen = false;
-        renderAll();
-      };
+      btn.onclick = () => selectConversation(t.id, { closeDrawer: compact });
       row.append(btn);
-      if (!isLive) {
-        const del = el('button', 'cg-so-ai-thread-del', '×');
+      if (canDeleteAny || msgCount > 0) {
+        const del = el('button', 'cg-so-ai-thread-del');
         del.type = 'button';
-        del.title = '从当前会话列表移除此历史记录';
-        del.onclick = () => {
-          threads = threads.filter(x => x.id !== t.id);
-          if (viewingThreadId === t.id) viewingThreadId = status?.thread_id || threads[0]?.id || '';
-          renderAll();
-        };
+        del.dataset.action = 'delete-thread';
+        del.dataset.threadId = t.id;
+        del.title = canDeleteAny ? '删除此对话' : '清空对话记录';
+        del.setAttribute('aria-label', canDeleteAny ? '删除对话' : '清空对话');
+        del.disabled = busy || isRunning();
+        del.append(makeUiIcon(doc, 'trash', 13));
+        del.onclick = () => deleteConversation(t.id);
         row.append(del);
       }
       targetEl.append(row);
@@ -671,6 +887,7 @@ export function mountSpiceOwlAiPanel(container, {
     const show = threadsOpen && densityMode === 'compact' && connectMode === 'acp';
     threadsDrawer.hidden = !show;
     threadsBtn.setAttribute('aria-expanded', String(show));
+    threadsBtn.classList.toggle('is-active', show);
     if (!show) return;
     threadsDrawer.replaceChildren();
 
@@ -684,10 +901,13 @@ export function mountSpiceOwlAiPanel(container, {
       threadsOpen = false;
       void startNewConversation();
     };
-    const closeBtn = el('button', 'cg-so-ai-icon-btn cg-so-ai-xs-icon', '×');
-    closeBtn.type = 'button';
-    closeBtn.onclick = () => { threadsOpen = false; renderAll(); };
-    actions.append(addBtn, closeBtn);
+    const collapseBtn = el('button', 'cg-so-ai-collapse-btn');
+    collapseBtn.type = 'button';
+    collapseBtn.dataset.action = 'collapse-threads';
+    collapseBtn.title = '收起对话管理';
+    collapseBtn.append(makeUiIcon(doc, 'collapse', 12), el('span', '', '收起'));
+    collapseBtn.onclick = () => { threadsOpen = false; renderAll(); };
+    actions.append(addBtn, collapseBtn);
     bar.append(actions);
 
     const list = el('div', 'cg-so-ai-thread-list');
@@ -704,10 +924,13 @@ export function mountSpiceOwlAiPanel(container, {
 
     const bar = el('div', 'cg-so-ai-drawer-head');
     bar.append(el('strong', '', 'AI 与模型设置'));
-    const closeBtn = el('button', 'cg-so-ai-icon-btn cg-so-ai-xs-icon', '×');
-    closeBtn.type = 'button';
-    closeBtn.onclick = () => { settingsOpen = false; fullAccessConfirm = false; renderAll(); };
-    bar.append(closeBtn);
+    const collapseBtn = el('button', 'cg-so-ai-collapse-btn');
+    collapseBtn.type = 'button';
+    collapseBtn.dataset.action = 'collapse-settings';
+    collapseBtn.title = '收起设置';
+    collapseBtn.append(makeUiIcon(doc, 'collapse', 12), el('span', '', '收起'));
+    collapseBtn.onclick = () => { settingsOpen = false; fullAccessConfirm = false; renderAll(); };
+    bar.append(collapseBtn);
     settingsDrawer.append(bar);
 
     // 1. Protocol Mode + Agent Backend
@@ -847,13 +1070,11 @@ export function mountSpiceOwlAiPanel(container, {
   function renderMcpView() {
     const isMcp = connectMode === 'mcp';
     mcpView.hidden = !isMcp;
-    archiveBanner.hidden = isMcp || !isViewingArchivedThread();
     transcript.hidden = isMcp;
     form.hidden = isMcp;
     if (!isMcp) return;
     mcpView.replaceChildren();
 
-    const bid = activeBackendId();
     const bLabel = activeAgentName();
     const card = el('section', 'cg-so-ai-mcp-card');
     if (!mcpSetup) {
@@ -940,26 +1161,6 @@ export function mountSpiceOwlAiPanel(container, {
     }
 
     mcpView.append(card);
-  }
-
-  function renderArchiveBanner() {
-    const archived = connectMode === 'acp' && isViewingArchivedThread();
-    archiveBanner.hidden = !archived;
-    if (!archived) return;
-    archiveBanner.replaceChildren();
-    archiveBanner.append(el('span', '', '正在查看历史对话（只读）'));
-    const btns = el('div', 'cg-so-ai-row');
-    if (status?.thread_id) {
-      const backBtn = el('button', 'cg-so-ai-btn cg-so-ai-xs', '回到当前对话');
-      backBtn.type = 'button';
-      backBtn.onclick = () => { viewingThreadId = status.thread_id; renderAll(); };
-      btns.append(backBtn);
-    }
-    const newBtn = el('button', 'cg-so-ai-send cg-so-ai-xs', '+ 新对话');
-    newBtn.type = 'button';
-    newBtn.onclick = () => { void startNewConversation(); };
-    btns.append(newBtn);
-    archiveBanner.append(btns);
   }
 
   function renderTranscript() {
@@ -1068,10 +1269,14 @@ export function mountSpiceOwlAiPanel(container, {
     root.dataset.density = densityMode;
     root.dataset.connectMode = connectMode;
 
-    // Compact: show ☰ threads toggle & compact "+" button; Expanded: threads live in right sidebar, show "+ 新对话" + inline Model/Effort/ACP-MCP
+    // Compact: centered SVG ☰ + square SVG + button; Expanded: threads live in right sidebar, show "+ 新对话" + inline Model/Effort/ACP-MCP
     threadsBtn.hidden = isExpanded || isMcp;
     newChatBtn.hidden = isMcp;
-    newChatBtn.textContent = isExpanded ? '+ 新对话' : '+';
+    newChatBtn.className = isExpanded ? 'cg-so-ai-btn cg-so-ai-new-btn' : 'cg-so-ai-icon-btn';
+    newChatBtn.replaceChildren(
+      makeUiIcon(doc, 'plus', isExpanded ? 12 : 14),
+      ...(isExpanded ? [el('span', '', '新对话')] : []),
+    );
     newChatBtn.disabled = busy || isRunning();
 
     quickControls.hidden = !isExpanded;
@@ -1103,13 +1308,10 @@ export function mountSpiceOwlAiPanel(container, {
       statusPill.dataset.state = status?.state === 'awaiting_approval' ? 'warn' : connected ? 'ok' : 'idle';
     }
 
-    const archived = isViewingArchivedThread();
     stopBtn.hidden = isMcp || !isRunning();
-    sendBtn.disabled = busy || isRunning() || archived;
-    input.disabled = archived;
-    input.placeholder = archived
-      ? '当前为历史对话（只读），请回到当前对话或新建对话后发送…'
-      : '向本机 AI 提问或协作调试当前电路（Enter 发送，Shift+Enter 换行）…';
+    sendBtn.disabled = busy || isRunning();
+    input.disabled = false;
+    input.placeholder = '向本机 AI 提问或协作调试当前电路（Enter 发送，Shift+Enter 换行）…';
 
     // Compact summary chip in composer footer (model + effort + permission; click opens Settings)
     const modelShort = selectedModel || defaultModel || '默认模型';
@@ -1124,7 +1326,6 @@ export function mountSpiceOwlAiPanel(container, {
     renderThreadsDrawer();
     renderSettingsDrawer();
     renderMcpView();
-    renderArchiveBanner();
     renderTranscript();
     renderAside();
     syncMcpPoller();
@@ -1183,6 +1384,7 @@ export function mountSpiceOwlAiPanel(container, {
     if (role === 'user' && patch.text && /^新对话 #/.test(th.title)) {
       th.title = deriveThreadTitle(patch.text, threads.length);
     }
+    saveThreads();
     if (activeThread()?.id === th.id) renderTranscript();
     if (densityMode === 'expanded') renderAside();
     if (threadsOpen) renderThreadsDrawer();
@@ -1361,9 +1563,11 @@ export function mountSpiceOwlAiPanel(container, {
         if (st.active_backend || st.backend) {
           selectedBackend = st.active_backend || st.backend;
         }
+        hydrateThreadsIfNeeded();
         if (st.thread_id) {
           ensureThread(st.thread_id, { selectIfEmpty: true });
           if (!viewingThreadId) viewingThreadId = st.thread_id;
+          saveThreads();
         }
         if (Array.isArray(st.pending_approvals)) {
           approvals.clear();
@@ -1372,6 +1576,8 @@ export function mountSpiceOwlAiPanel(container, {
           }
           renderApprovals();
         }
+      } else {
+        hydrateThreadsIfNeeded();
       }
       if (mcp && typeof mcp === 'object') {
         mcpSetup = mcp;
@@ -1385,7 +1591,7 @@ export function mountSpiceOwlAiPanel(container, {
     }
   }
 
-  async function ensureAgentReady() {
+  async function ensureAgentReady(targetThread = null) {
     const c = client();
     if (!c) throw Error('请先连接本机 SpiceOwl Connector。');
     const chosen = activeBackendId();
@@ -1397,6 +1603,29 @@ export function mountSpiceOwlAiPanel(container, {
       modelsLoaded = false;
       await refreshStatus();
     }
+
+    // Resume the user-selected historical conversation if it differs from the server's active thread
+    if (targetThread && targetThread.id && status?.thread_id !== targetThread.id) {
+      const switched = await trySelectBackendThread(targetThread.id);
+      if (switched) {
+        if (!stream) openStream();
+        return { threadId: status.thread_id, recapPrefix: '' };
+      }
+      // Graceful fallback when resuming across connector restarts / older connector builds:
+      // bind this local conversation to a fresh live thread and attach a concise recap of prior turns.
+      const recapPrefix = buildResumeRecapPrefix(targetThread);
+      const created = await c.request('/api/codex/thread', { method: 'POST', body: {}, timeout: 20000 });
+      const liveTid = created?.thread_id || created?.thread?.id || status?.thread_id || '';
+      if (liveTid) {
+        targetThread.id = liveTid;
+        viewingThreadId = liveTid;
+        status = { ...status, thread_id: liveTid, connected: true, state: 'ready' };
+        saveThreads();
+      }
+      if (!stream) openStream();
+      return { threadId: status.thread_id, recapPrefix };
+    }
+
     if (!status?.thread_id) {
       const created = await c.request('/api/codex/thread', { method: 'POST', body: {}, timeout: 20000 });
       const tid = created?.thread_id || created?.thread?.id || null;
@@ -1404,12 +1633,13 @@ export function mountSpiceOwlAiPanel(container, {
         status = { ...status, thread_id: tid, connected: true };
         ensureThread(tid, { selectIfEmpty: false });
         viewingThreadId = tid;
+        saveThreads();
       } else {
         await refreshStatus();
       }
     }
     if (!stream) openStream();
-    return status.thread_id;
+    return { threadId: status.thread_id, recapPrefix: '' };
   }
 
   async function connectAgent() {
@@ -1440,6 +1670,7 @@ export function mountSpiceOwlAiPanel(container, {
 
   async function switchBackend(nextId) {
     if (!nextId || nextId === selectedBackend || busy || isRunning()) return;
+    saveThreads();
     selectedBackend = nextId;
     selectedModel = '';
     selectedEffort = '';
@@ -1447,6 +1678,10 @@ export function mountSpiceOwlAiPanel(container, {
     defaultModel = '';
     authAccount = null;
     modelsLoaded = false;
+    threads = [];
+    viewingThreadId = '';
+    hydratedKey = '';
+    hydrateThreadsIfNeeded();
     if (connectMode === 'mcp' || !status?.connected) {
       renderAll();
       return;
@@ -1472,6 +1707,7 @@ export function mountSpiceOwlAiPanel(container, {
         status = { ...status, connected: true, thread_id: tid, state: 'ready' };
         ensureThread(tid, { selectIfEmpty: false });
         viewingThreadId = tid;
+        saveThreads();
       }
       await refreshStatus();
       openStream();
@@ -1641,12 +1877,13 @@ export function mountSpiceOwlAiPanel(container, {
   form.onsubmit = async (event) => {
     event.preventDefault();
     const raw = input.value.trim();
-    if (!raw || busy || isRunning() || isViewingArchivedThread()) return;
+    if (!raw || busy || isRunning()) return;
     busy = true;
     setNote('');
     renderHeaderAndComposer();
     try {
-      const threadId = await ensureAgentReady();
+      const target = activeThread();
+      const { threadId, recapPrefix } = await ensureAgentReady(target);
       if (!threadId) throw Error('未能创建本机 Agent 会话，请检查所选 CLI 是否已安装并登录。');
       viewingThreadId = threadId;
       const active = getActiveCircuit?.();
@@ -1656,13 +1893,14 @@ export function mountSpiceOwlAiPanel(container, {
       upsertItem(threadId, 'user:' + requestKey, 'user', { text: raw });
       const body = {
         thread_id: threadId,
-        text: ctxPrefix + raw,
+        text: ctxPrefix + recapPrefix + raw,
         request_key: requestKey,
       };
       if (selectedModel) body.model = selectedModel;
       const normEff = normalizeEffortValue(selectedEffort);
       if (normEff) body.reasoning_effort = normEff;
       const c = client();
+      if (!c || destroyed) throw Error('SpiceOwl Connector 已断开，请重新连接后再发送。');
       await c.request('/api/codex/message', {
         method: 'POST',
         body,
@@ -1705,6 +1943,7 @@ export function mountSpiceOwlAiPanel(container, {
     if (densityMode === 'expanded') renderAside();
   });
 
+  hydrateThreadsIfNeeded();
   renderAll();
   void refreshStatus().then(() => {
     if (!destroyed && client()) openStream();
@@ -1715,10 +1954,6 @@ export function mountSpiceOwlAiPanel(container, {
       const prompt = typeof request?.prompt === 'string' ? request.prompt.trim() : '';
       if (prompt) {
         if (connectMode !== 'acp') setConnectMode('acp');
-        if (isViewingArchivedThread() && status?.thread_id) {
-          viewingThreadId = status.thread_id;
-          renderAll();
-        }
         input.value = input.value.trim() ? `${input.value.trim()}\n\n${prompt}` : prompt;
         input.focus();
       }
