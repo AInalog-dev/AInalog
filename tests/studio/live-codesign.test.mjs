@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -16,6 +16,7 @@ import {
   sampleSeries,
   visibleComparisonTraces,
 } from '../../modules/waveforms/strips.js';
+import { renderCoDesignHistoryContent } from '../../apps/web/remote/ai/history.js';
 import { loadCore } from '../../apps/web/vendor/rnl-viewer/core/core.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -331,4 +332,94 @@ test('dark mode switches all panels and oscilloscope canvas to full night theme'
   // AI settings button uses classic notched gear silhouette rather than radial sun rays
   assert.match(aiHelpers, /settings:\s*\{\s*viewBox:\s*'0 0 24 24'/);
   assert.doesNotMatch(aiHelpers, /M8 1\.8v1\.6M8 12\.6v1\.6/);
+});
+
+test('AI co-design history lives inside AI panel beside settings, hides bottom statusbar, and only shows conflict UI when real conflict exists', () => {
+  const dockCss = readFileSync(join(ROOT, 'apps/web/studio/dockview/style.css'), 'utf8');
+  const bootCss = readFileSync(join(ROOT, 'apps/web/studio/boot.css'), 'utf8');
+  const aiPanelJs = readFileSync(join(ROOT, 'apps/web/remote/spiceowl-ai.js'), 'utf8');
+  const aiHelpersJs = readFileSync(join(ROOT, 'apps/web/remote/ai/helpers.js'), 'utf8');
+  const demoMainJs = readFileSync(join(ROOT, 'apps/web/demo/main.js'), 'utf8');
+
+  // Bottom statusbar is hidden in Dockview and obsolete bottom activity strip file is removed
+  assert.equal(existsSync(join(ROOT, 'apps/web/studio/live-activity.js')), false);
+  assert.match(dockCss, /grid-template-rows:\s*38px\s+minmax\(0,\s*1fr\);/);
+  assert.match(dockCss, /body\.ic-dockview\s*>\s*\.statusbar\s*\{\s*display:\s*none\s*!important;/);
+  assert.match(bootCss, /body\.workbench-entry\s*>\s*\.statusbar\s*\{\s*display:\s*none\s*!important;/);
+  assert.doesNotMatch(dockCss, /\.cd-live-conflict/);
+  assert.doesNotMatch(demoMainJs, /live-activity\.js/);
+
+  // Recognizable counterclockwise clock/replay history icon placed directly left of Settings gear
+  assert.match(aiHelpersJs, /history:\s*\{\s*viewBox:\s*'0 0 24 24'/);
+  assert.match(aiPanelJs, /headRight\.append\(quickControls,\s*historyBtn,\s*settingsBtn\)/);
+
+  // Runtime test of shared AI Co-Design History renderer
+  const doc = createMinimalDoc();
+  const container = doc.createElement('div');
+  const notices = [];
+  let editing = false;
+  const schemEvents = [];
+  const sync = createLiveCoDesignSync({
+    initialSteps: OTA_JSON.codesign_steps,
+    isHumanEditing: () => editing,
+  });
+  sync.onSchematicStep(ev => schemEvents.push(ev));
+
+  const collectClass = (node, cls, out = []) => {
+    if (!node) return out;
+    if (String(node.className || '').split(/\s+/).includes(cls)) out.push(node);
+    for (const c of node.children || []) collectClass(c, cls, out);
+    return out;
+  };
+
+  // Without pending conflict, NO conflict box / "应用 AI 修改" button is mounted at all
+  renderCoDesignHistoryContent(container, {
+    doc,
+    state: sync.getState(),
+    liveSync: sync,
+    notify: msg => notices.push(msg),
+  });
+  assert.equal(collectClass(container, 'cg-so-ai-conflict').length, 0);
+  const rows = collectClass(container, 'cg-so-ai-history-row');
+  assert.equal(rows.length, 4);
+  assert.equal(rows[0].dataset.seq, '4');
+  // Clicking a history step (seq #3 is schematic_edit) replays it immediately
+  rows[1].onclick();
+  assert.equal(schemEvents.length, 1);
+  assert.equal(schemEvents[0].seq, 3);
+
+  // When a real conflict occurs (human editing + incoming AI edit), conflict bar appears and gives feedback
+  editing = true;
+  sync.pushStep({ actor: 'ai', kind: 'schematic_edit', title: 'AI 调整 W5=24u' });
+  renderCoDesignHistoryContent(container, {
+    doc,
+    state: sync.getState(),
+    liveSync: sync,
+    notify: msg => notices.push(msg),
+  });
+  const conflictBoxes = collectClass(container, 'cg-so-ai-conflict');
+  assert.equal(conflictBoxes.length, 1);
+  const applyBtn = collectClass(conflictBoxes[0], 'cg-so-ai-send')[0];
+  assert.ok(applyBtn);
+  applyBtn.onclick();
+  assert.equal(sync.getState().pendingConflict, null);
+  assert.equal(schemEvents.length, 2);
+  assert.ok(notices.some(m => m.includes('已应用 AI 修改')));
+
+  // Dismissing a second conflict clears it and gives feedback
+  sync.pushStep({ actor: 'ai', kind: 'schematic_edit', title: 'AI 调整 CL=1.5p' });
+  renderCoDesignHistoryContent(container, {
+    doc,
+    state: sync.getState(),
+    liveSync: sync,
+    notify: msg => notices.push(msg),
+  });
+  const conflictBox2 = collectClass(container, 'cg-so-ai-conflict')[0];
+  const skipBtn = collectClass(conflictBox2, 'cg-so-ai-btn')[0];
+  assert.ok(skipBtn);
+  skipBtn.onclick();
+  assert.equal(sync.getState().pendingConflict, null);
+  assert.ok(notices.some(m => m.includes('已保留你的未保存修改')));
+
+  sync.destroy();
 });

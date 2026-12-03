@@ -20,6 +20,7 @@ import { observePanelDensity } from '../../../modules/workspace/panel-density.js
 
 import { EFFORT_LABELS, PERMISSION_META, shortBackendName, normalizeEffortValue, stripContextPrefix, deriveThreadTitle, formatClock, formatAccountLabel, makeRequestKey, makeUiIcon, THREAD_STORE_PREFIX, readStoredThreads, writeStoredThreads, buildResumeRecapPrefix, renderMarkdownMessage } from './ai/helpers.js';
 import { mapSpiceOwlEventToCoDesign, mapSpiceOwlUiPatchToCoDesign, buildChipDockContextPrefix } from './ai/protocol.js';
+import { renderCoDesignHistoryContent } from './ai/history.js';
 
 export { shortBackendName } from './ai/helpers.js';
 export { mapSpiceOwlEventToCoDesign, mapSpiceOwlUiPatchToCoDesign, buildChipDockContextPrefix } from './ai/protocol.js';
@@ -107,6 +108,16 @@ export function mountSpiceOwlAiPanel(container, {
   protoToggle.append(acpModeBtn, mcpModeBtn);
   quickControls.append(headModelSelect, headEffortSelect, protoToggle);
 
+  const historyBtn = el('button', 'cg-so-ai-icon-btn cg-so-ai-history-btn');
+  historyBtn.type = 'button';
+  historyBtn.dataset.action = 'toggle-history';
+  historyBtn.title = 'AI 协同历史（实时跟随已常开 · 点击回放每步修改与波形）';
+  historyBtn.setAttribute('aria-label', 'AI 协同历史');
+  historyBtn.setAttribute('aria-expanded', 'false');
+  const historyBadge = el('span', 'cg-so-ai-history-badge');
+  historyBadge.hidden = true;
+  historyBtn.append(makeUiIcon(doc, 'history', 14), historyBadge);
+
   const settingsBtn = el('button', 'cg-so-ai-icon-btn');
   settingsBtn.type = 'button';
   settingsBtn.dataset.action = 'toggle-settings';
@@ -115,13 +126,17 @@ export function mountSpiceOwlAiPanel(container, {
   settingsBtn.setAttribute('aria-expanded', 'false');
   settingsBtn.append(makeUiIcon(doc, 'settings', 14));
 
-  headRight.append(quickControls, settingsBtn);
+  headRight.append(quickControls, historyBtn, settingsBtn);
   head.append(headLeft, headRight);
 
-  // --- 2. Collapsible Drawers (Conversation Manager & Settings) ---
+  // --- 2. Collapsible Drawers (Conversation Manager, Co-Design History & Settings) ---
   const threadsDrawer = el('div', 'cg-so-ai-drawer cg-so-ai-threads-drawer');
   threadsDrawer.setAttribute('aria-label', '对话管理');
   threadsDrawer.hidden = true;
+
+  const historyDrawer = el('div', 'cg-so-ai-drawer cg-so-ai-history-drawer');
+  historyDrawer.setAttribute('aria-label', 'AI 协同历史');
+  historyDrawer.hidden = true;
 
   const settingsDrawer = el('div', 'cg-so-ai-drawer cg-so-ai-settings-drawer');
   settingsDrawer.setAttribute('aria-label', 'AI 与模型设置');
@@ -172,7 +187,7 @@ export function mountSpiceOwlAiPanel(container, {
   aside.hidden = true;
 
   bodyWrap.append(chatCol, aside);
-  root.append(head, threadsDrawer, settingsDrawer, note, approvalsBox, bodyWrap);
+  root.append(head, threadsDrawer, historyDrawer, settingsDrawer, note, approvalsBox, bodyWrap);
   container.replaceChildren(root);
 
   // --- State ---
@@ -182,6 +197,7 @@ export function mountSpiceOwlAiPanel(container, {
   let densityMode = 'compact';
   let settingsOpen = false;
   let threadsOpen = false;
+  let historyOpen = false;
   let fullAccessConfirm = false;
 
   let backends = [];
@@ -220,6 +236,7 @@ export function mountSpiceOwlAiPanel(container, {
   let viewingThreadId = '';
   let hydratedKey = '';
   let liveSteps = [];
+  let liveState = null;
   const approvals = new Map();
 
   const client = () => connector?.getClient?.() || null;
@@ -513,6 +530,30 @@ export function mountSpiceOwlAiPanel(container, {
     const list = el('div', 'cg-so-ai-thread-list');
     renderThreadListItems(list, { compact: true });
     threadsDrawer.append(bar, list);
+  }
+
+  function renderHistoryDrawer() {
+    const count = liveSteps.length;
+    const hasConflict = Boolean(liveState?.pendingConflict);
+    historyBadge.hidden = count === 0 && !hasConflict;
+    historyBadge.textContent = hasConflict ? '!' : (count > 99 ? '99+' : String(count));
+    historyBtn.classList.toggle('has-conflict', hasConflict);
+    historyBtn.title = hasConflict
+      ? 'AI 协同历史（有待处理的修改冲突 · 点击查看）'
+      : `AI 协同历史（${count} 步 · 实时跟随已常开）`;
+
+    const show = historyOpen;
+    historyDrawer.hidden = !show;
+    historyBtn.setAttribute('aria-expanded', String(show));
+    historyBtn.classList.toggle('is-active', show);
+    if (!show) return;
+    renderCoDesignHistoryContent(historyDrawer, {
+      doc,
+      state: liveState || { steps: liveSteps, activeStepSeq: liveSteps.at(-1)?.seq ?? null, pendingConflict: null },
+      liveSync,
+      notify,
+      onClose: () => { historyOpen = false; renderAll(); },
+    });
   }
 
   function renderSettingsDrawer() {
@@ -848,7 +889,9 @@ export function mountSpiceOwlAiPanel(container, {
     if (liveSteps.length) {
       const sList = el('div', 'cg-so-ai-aside-steps');
       for (const st of [...liveSteps].slice(-12).reverse()) {
-        const row = el('div', 'cg-so-ai-aside-step');
+        const row = el('button', 'cg-so-ai-aside-step' + (st.seq === liveState?.activeStepSeq ? ' is-active' : ''));
+        row.type = 'button';
+        row.onclick = () => liveSync?.selectStep?.(st.seq);
         row.append(
           el('span', 'cg-so-ai-aside-seq', `#${st.seq}`),
           el('span', 'cg-so-ai-aside-stitle', st.title || st.kind),
@@ -924,6 +967,7 @@ export function mountSpiceOwlAiPanel(container, {
     if (destroyed) return;
     renderHeaderAndComposer();
     renderThreadsDrawer();
+    renderHistoryDrawer();
     renderSettingsDrawer();
     renderMcpView();
     renderTranscript();
@@ -1471,12 +1515,19 @@ export function mountSpiceOwlAiPanel(container, {
   // --- Event wiring ---
   threadsBtn.onclick = () => {
     threadsOpen = !threadsOpen;
-    if (threadsOpen) settingsOpen = false;
+    if (threadsOpen) { settingsOpen = false; historyOpen = false; }
+    renderAll();
+  };
+
+  historyBtn.onclick = () => {
+    historyOpen = !historyOpen;
+    if (historyOpen) { settingsOpen = false; threadsOpen = false; }
     renderAll();
   };
 
   newChatBtn.onclick = () => {
     threadsOpen = false;
+    historyOpen = false;
     void startNewConversation();
   };
 
@@ -1484,6 +1535,7 @@ export function mountSpiceOwlAiPanel(container, {
     settingsOpen = !settingsOpen;
     if (settingsOpen) {
       threadsOpen = false;
+      historyOpen = false;
       if (status?.connected && !modelsLoaded) void loadModelsAndAuth();
     }
     fullAccessConfirm = false;
@@ -1494,6 +1546,7 @@ export function mountSpiceOwlAiPanel(container, {
     settingsOpen = !settingsOpen;
     if (settingsOpen) {
       threadsOpen = false;
+      historyOpen = false;
       if (status?.connected && !modelsLoaded) void loadModelsAndAuth();
     }
     renderAll();
@@ -1589,7 +1642,9 @@ export function mountSpiceOwlAiPanel(container, {
   densityMode = densityObserver.getMode();
 
   const offLive = liveSync?.subscribe?.(snap => {
+    liveState = snap || null;
     liveSteps = Array.isArray(snap?.steps) ? snap.steps : [];
+    renderHistoryDrawer();
     if (densityMode === 'expanded') renderAside();
   });
 

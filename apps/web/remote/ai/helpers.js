@@ -99,6 +99,16 @@ export const SVG_NS = 'http://www.w3.org/2000/svg';
 export const ICON_PATHS = {
   threads: ['M2.5 4h11', 'M2.5 8h11', 'M2.5 12h7.5'],
   plus: ['M8 3.2v9.6', 'M3.2 8h9.6'],
+  // Counterclockwise clock / replay arrow — unmistakable History / Timeline Replay icon
+  history: {
+    viewBox: '0 0 24 24',
+    strokeWidth: '1.9',
+    paths: [
+      'M3 12a9 9 0 1 0 3-6.7L3 8',
+      'M3 3v5h5',
+      'M12 7v5l3 2',
+    ],
+  },
   // Classic 6-tooth notched gear silhouette (24x24 viewBox) so Settings is immediately recognizable
   settings: {
     viewBox: '0 0 24 24',
@@ -119,6 +129,7 @@ export const ICON_PATHS = {
 export const ICON_FALLBACK = {
   threads: '☰',
   plus: '+',
+  history: '↺',
   settings: '⚙',
   trash: '删除',
   collapse: '▴',

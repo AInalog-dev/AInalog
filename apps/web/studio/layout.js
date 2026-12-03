@@ -34,11 +34,22 @@ function createChrome(){
     slots[id]={element,onVisibility(fn){listeners.add(fn);return()=>listeners.delete(fn);},visibilityChanged(value){shown=value;for(const fn of listeners)fn(value);},isVisible:()=>shown,
       setBadge(text){const button=document.getElementById('studio-'+id+'-toggle');if(button)button.textContent=title+(text?' · '+text:'');}};
   }
-  const message=node('span','studio-notification');message.id='studio-message';message.setAttribute('role','status');
+  const toastHost=node('div','studio-toast-host');toastHost.id='studio-toast-host';
+  const message=node('span','studio-notification');message.id='studio-message';message.setAttribute('role','status');message.hidden=true;
   const plotBadge=node('span','studio-plot-state');plotBadge.id='studio-plot-state';plotBadge.hidden=true;
-  document.querySelector('.statusbar').prepend(plotBadge,message);
+  toastHost.append(plotBadge,message);
+  document.body.append(toastHost);
+  let hideTimer=null;
+  message.onclick=()=>{if(hideTimer){clearTimeout(hideTimer);hideTimer=null;}message.hidden=true;};
   attachSchematicChrome();
-  return {slots,notify(text,{kind='info'}={}){message.textContent=text;message.dataset.kind=kind;message.title=text;},setNativeState({loading=false,hidden=false}={}){document.body.classList.toggle('studio-native-loading',loading);document.body.classList.toggle('studio-native-hidden',hidden);}};
+  return {slots,notify(text,{kind='info',silent=false}={}){
+    if(hideTimer){clearTimeout(hideTimer);hideTimer=null;}
+    const next=String(text||'');
+    message.textContent=next;message.dataset.kind=kind;message.title=next;
+    if(!next||silent){message.hidden=true;return;}
+    message.hidden=false;
+    hideTimer=setTimeout(()=>{message.hidden=true;hideTimer=null;},kind==='error'||kind==='warning'?6500:4000);
+  },setNativeState({loading=false,hidden=false}={}){document.body.classList.toggle('studio-native-loading',loading);document.body.classList.toggle('studio-native-hidden',hidden);}};
 }
 
 /** Called again when the deferred schematic DOM is installed. */

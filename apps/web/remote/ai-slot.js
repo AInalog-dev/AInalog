@@ -1,5 +1,7 @@
 import { mountSpiceOwlAiPanel } from './spiceowl-ai.js';
 import { SPICEOWL_GUIDE_URL, SPICEOWL_ZIP_URL } from './spiceowl-connector.js';
+import { makeUiIcon } from './ai/helpers.js';
+import { renderCoDesignHistoryContent } from './ai/history.js';
 
 function ensureRemoteStyle(doc) {
   if (!doc?.head) return;
@@ -28,9 +30,30 @@ export function mountAiSlot(host) {
   offlineBox.className = 'cg-ai-offline';
   offlineBox.setAttribute('aria-label', '连接本机 AI 助手');
 
+  const offlineHead = doc.createElement('div');
+  offlineHead.className = 'cg-ai-offline-head';
   const title = doc.createElement('strong');
   title.className = 'cg-ai-offline-title';
   title.textContent = '连接本机 SpiceOwl Connector 以启用 AI 助手';
+
+  const offlineHistoryBtn = doc.createElement('button');
+  offlineHistoryBtn.type = 'button';
+  offlineHistoryBtn.className = 'cg-so-ai-icon-btn cg-so-ai-history-btn';
+  offlineHistoryBtn.dataset.action = 'toggle-history';
+  offlineHistoryBtn.title = 'AI 协同历史（点击回放每步修改与波形）';
+  offlineHistoryBtn.setAttribute('aria-label', 'AI 协同历史');
+  offlineHistoryBtn.setAttribute('aria-expanded', 'false');
+  const offlineHistoryBadge = doc.createElement('span');
+  offlineHistoryBadge.className = 'cg-so-ai-history-badge';
+  offlineHistoryBadge.hidden = true;
+  offlineHistoryBtn.append(makeUiIcon(doc, 'history', 14), offlineHistoryBadge);
+  offlineHead.append(title, offlineHistoryBtn);
+
+  const offlineHistoryDrawer = doc.createElement('div');
+  offlineHistoryDrawer.className = 'cg-so-ai-drawer cg-so-ai-history-drawer cg-ai-offline-history';
+  offlineHistoryDrawer.setAttribute('aria-label', 'AI 协同历史');
+  offlineHistoryDrawer.hidden = true;
+
   const desc = doc.createElement('p');
   desc.className = 'cg-ai-offline-desc';
   desc.textContent = '复用同一个本机 SpiceOwl Connector（127.0.0.1:8765），即可在 ChipDock 内直接调用 Codex / Claude / Gemini / OpenCode 与 MCP 工具协同编辑原理图、运行仿真并回放波形。';
@@ -61,7 +84,38 @@ export function mountAiSlot(host) {
   const pendingNote = doc.createElement('p');
   pendingNote.className = 'cg-ai-offline-pending';
   pendingNote.hidden = true;
-  offlineBox.append(title, desc, actions, pendingNote);
+  offlineBox.append(offlineHead, offlineHistoryDrawer, desc, actions, pendingNote);
+
+  let offlineHistoryOpen = false;
+  let liveState = null;
+  function renderOfflineHistory() {
+    const steps = Array.isArray(liveState?.steps) ? liveState.steps : [];
+    const hasConflict = Boolean(liveState?.pendingConflict);
+    offlineHistoryBtn.hidden = !host.liveSync;
+    offlineHistoryBadge.hidden = steps.length === 0 && !hasConflict;
+    offlineHistoryBadge.textContent = hasConflict ? '!' : (steps.length > 99 ? '99+' : String(steps.length));
+    offlineHistoryBtn.classList.toggle('has-conflict', hasConflict);
+    offlineHistoryBtn.classList.toggle('is-active', offlineHistoryOpen);
+    offlineHistoryBtn.setAttribute('aria-expanded', String(offlineHistoryOpen));
+    offlineHistoryDrawer.hidden = !offlineHistoryOpen;
+    if (!offlineHistoryOpen) return;
+    renderCoDesignHistoryContent(offlineHistoryDrawer, {
+      doc,
+      state: liveState || { steps: [], activeStepSeq: null, pendingConflict: null },
+      liveSync: host.liveSync || null,
+      notify: host.notify,
+      onClose: () => { offlineHistoryOpen = false; renderOfflineHistory(); },
+    });
+  }
+  offlineHistoryBtn.onclick = () => {
+    offlineHistoryOpen = !offlineHistoryOpen;
+    renderOfflineHistory();
+  };
+  const offLive = host.liveSync?.subscribe?.((snap) => {
+    liveState = snap || null;
+    renderOfflineHistory();
+  });
+  renderOfflineHistory();
 
   const aiHost = doc.createElement('div');
   aiHost.className = 'cg-so-ai-host';
@@ -170,6 +224,7 @@ export function mountAiSlot(host) {
     destroy() {
       if (destroyed) return;
       destroyed = true;
+      offLive?.();
       offConn?.();
       offCmd?.();
       aiPanel?.destroy();

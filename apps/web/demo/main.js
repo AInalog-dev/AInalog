@@ -43,7 +43,6 @@ import {mountMultiStripView} from '../../../modules/waveforms/strips.js';
 import {dispatchSchematicProbe} from '../../../modules/waveforms/probe-dispatch.js';
 import {applyDesignVariableEdit,createLiveCoDesignSync,parseDesignVariables} from '../../../modules/workspace/live-sync.js';
 import {mountSchematicLiveOverlay} from '../studio/schematic-editor/live-diff.js';
-import {mountLiveActivityStrip} from '../studio/live-activity.js';
 import {confirmLeave} from '../vendor/rnl-viewer/editor.js';
 import {enterRoot,opens} from '../vendor/rnl-viewer/subcircuits.js';
 
@@ -322,8 +321,8 @@ export async function mountStudio({ui:providedUI}={}) {
   function showEnvironment(){showSpiceOwl({page:'hosts'});}
   renderSimulationPage();
   let libraryManager=null,verilogaPanel=null,verilogaJump=null,schematicSidebar=null,schematicEditor=null,importedLayoutActions=null,aiLoader=null,versionLoader=null;
-  let liveActivityStrip=null,liveSync=null,schematicOverlay=null;
-  window.addEventListener('pagehide',()=>{liveActivityStrip?.destroy();liveSync?.destroy();schematicOverlay?.destroy();offConnectorState?.();spiceowlPanel?.destroy();host.spiceowl?.destroy();verilogaJump?.destroy();verilogaPanel?.destroy();importedLayoutActions?.destroy();projectImporter?.destroy();workspaceHub?.destroy();aiLoader?.dispose();versionLoader?.dispose();},{once:true});
+  let liveSync=null,schematicOverlay=null;
+  window.addEventListener('pagehide',()=>{liveSync?.destroy();schematicOverlay?.destroy();offConnectorState?.();spiceowlPanel?.destroy();host.spiceowl?.destroy();verilogaJump?.destroy();verilogaPanel?.destroy();importedLayoutActions?.destroy();projectImporter?.destroy();workspaceHub?.destroy();aiLoader?.dispose();versionLoader?.dispose();},{once:true});
   let waveModule=null,waveMountTask=null;
   schematicOverlay=mountSchematicLiveOverlay(document.getElementById('canvas')||document.getElementById('app'));
   host.setSchematicDcAnnotation=(data,config)=>schematicOverlay.setDcAnnotation(data,config);
@@ -333,7 +332,6 @@ export async function mountStudio({ui:providedUI}={}) {
     initialSteps:otaResults?.codesign_steps||[],
     isHumanEditing:()=>Boolean(dirtyPaths().length||unappliedPaths().length||schematicEditor?.isDirty?.()),
   });
-  liveActivityStrip=mountLiveActivityStrip(document.querySelector('body > .statusbar'),liveSync);
   host.liveSync=liveSync;
   host.onLiveCoDesignEvent=ev=>liveSync.ingest(ev);
   async function handleApplyNetlistPatch(patch){
@@ -1287,7 +1285,6 @@ export async function mountStudio({ui:providedUI}={}) {
       }
     }).catch(()=>{});
   }
-  ui.notify('5T-OTA 参考工程已就绪（ngspice-47 实跑 AC/TRAN/DC/CMRR/PSRR/Noise）；点击底栏可回放协同步骤。');
   // Auto-show two voltage references after the shared catalog has loaded.
   function showReferenceTraces(){
     referenceObserver?.disconnect();
