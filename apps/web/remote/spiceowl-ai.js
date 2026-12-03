@@ -1230,12 +1230,22 @@ export function mountSpiceOwlAiPanel(container, {
           if (Number.isInteger(rev) && rev <= uiPatchRevision) continue;
           if (Number.isInteger(rev) && rev > uiPatchRevision) uiPatchRevision = rev;
           const mapped = mapSpiceOwlUiPatchToCoDesign(patch);
-          if (mapped) onCoDesignEvent?.(mapped);
+          if (mapped) {
+            try {
+              onCoDesignEvent?.(mapped);
+            } catch (err) {
+              console.error('[ChipDock AI] co-design patch dispatch failed:', err);
+            }
+          }
         }
         if (Number.isInteger(res.revision) && res.revision > uiPatchRevision) {
           uiPatchRevision = res.revision;
         }
-      } catch {}
+      } catch (err) {
+        if (err?.name !== 'AbortError') {
+          console.warn('[ChipDock AI] syncUiPatches failed:', err);
+        }
+      }
     })();
     try {
       await patchSyncInFlight;
@@ -1256,7 +1266,13 @@ export function mountSpiceOwlAiPanel(container, {
     const turnId = ev.turn_id || params.turnId || params.turn_id || 't';
 
     const mapped = mapSpiceOwlEventToCoDesign(ev);
-    if (mapped) onCoDesignEvent?.(mapped);
+    if (mapped) {
+      try {
+        onCoDesignEvent?.(mapped);
+      } catch (err) {
+        console.error('[ChipDock AI] co-design event dispatch failed:', err);
+      }
+    }
 
     if (ev.method === 'ui/workspace_patch') {
       void syncUiPatches(Number(params.revision) || 0);

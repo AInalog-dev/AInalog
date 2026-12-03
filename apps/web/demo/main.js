@@ -351,7 +351,7 @@ export async function mountStudio({ui:providedUI}={}) {
     isHumanEditing:()=>Boolean(dirtyPaths().length||unappliedPaths().length||schematicEditor?.isDirty?.()),
   });
   host.liveSync=liveSync;
-  host.onLiveCoDesignEvent=ev=>liveSync.ingest(ev);
+  host.onLiveCoDesignEvent=ev=>liveSync.pushStep(ev);
   async function handleApplyNetlistPatch(patch){
     const text=typeof patch?.netlist_text==='string'?patch.netlist_text:'';
     if(!text.trim())return false;

@@ -423,3 +423,49 @@ test('AI co-design history lives inside AI panel beside settings, hides bottom s
 
   sync.destroy();
 });
+
+test('host.onLiveCoDesignEvent invokes exported liveSync.pushStep/ingest and dispatches AI workbench patches', async () => {
+  const { mapSpiceOwlUiPatchToCoDesign } = await import('../../apps/web/remote/ai/protocol.js');
+  const demoMainJs = readFileSync(join(ROOT, 'apps/web/demo/main.js'), 'utf8');
+  assert.match(demoMainJs, /host\.onLiveCoDesignEvent\s*=\s*ev\s*=>\s*liveSync\.pushStep\(ev\)/);
+
+  const sync = createLiveCoDesignSync({ initialSteps: OTA_JSON.codesign_steps });
+  assert.equal(typeof sync.pushStep, 'function');
+  assert.equal(typeof sync.ingest, 'function');
+
+  const schemActions = [];
+  const wbActions = [];
+  sync.onSchematicStep(ev => schemActions.push(ev.meta?.chipdock_action));
+  sync.onWorkbenchAction(ev => wbActions.push(ev.meta?.chipdock_action));
+
+  const evLoad = mapSpiceOwlUiPatchToCoDesign({
+    revision: 9,
+    kind: 'chipdock_action',
+    payload: {
+      operation: 'new_project',
+      payload: {
+        text: '// Blank\nsimulator lang=spectre\nglobal 0\n',
+        file_name: 'cell_1.scs',
+        project_name: 'my_lib',
+        cell_name: 'cell_1',
+      },
+    },
+  });
+  sync.pushStep(evLoad);
+
+  const evPanel = mapSpiceOwlUiPatchToCoDesign({
+    revision: 10,
+    kind: 'chipdock_action',
+    payload: { operation: 'manage_panels', preset: 'schematic' },
+  });
+  sync.ingest(evPanel);
+
+  assert.equal(sync.getState().steps.length, 6);
+  assert.equal(schemActions.length, 1);
+  assert.equal(schemActions[0]?.operation, 'new_project');
+  assert.equal(schemActions[0]?.payload?.cell_name, 'cell_1');
+  assert.equal(wbActions.length, 1);
+  assert.equal(wbActions[0]?.operation, 'manage_panels');
+  assert.equal(wbActions[0]?.preset, 'schematic');
+  sync.destroy();
+});

@@ -353,6 +353,7 @@ export function createLiveCoDesignSync({
   return Object.freeze({
     getState: snapshotState,
     pushStep: (ev) => ingest(ev),
+    ingest: (ev) => ingest(ev),
     selectStep(seq) {
       const target = steps.find(item => item.seq === seq);
       if (!target) return null;
