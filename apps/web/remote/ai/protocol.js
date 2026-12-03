@@ -192,12 +192,25 @@ export function mapSpiceOwlUiPatchToCoDesign(patch) {
         meta: { chipdock_action: actionWithRev },
       };
     }
-    if (op === 'set_dc_annotation' || op === 'focus_panel' || op === 'sync_to_sim') {
-      const title = op === 'set_dc_annotation'
-        ? `AI ${data.enabled === false || data.preset === 'off' ? '关闭' : '开启'}了 DC 工作点标注`
-        : op === 'focus_panel'
-          ? `AI 切换到面板：${data.panel || 'workbench'}`
-          : 'AI 同步当前原理图到仿真面板';
+    if (op === 'set_dc_annotation' || op === 'focus_panel' || op === 'manage_panels' || op === 'sync_to_sim') {
+      let title = 'AI 同步当前原理图到仿真面板';
+      if (op === 'set_dc_annotation') {
+        title = `AI ${data.enabled === false || data.preset === 'off' ? '关闭' : '开启'}了 DC 工作点标注`;
+      } else if (op === 'focus_panel') {
+        title = `AI 切换到面板：${data.panel || 'workbench'}`;
+      } else if (op === 'manage_panels') {
+        const parts = [];
+        if (data.reset_layout) parts.push('恢复默认布局');
+        else if (data.preset) parts.push(`预设 ${data.preset}`);
+        else {
+          if (Array.isArray(data.open) && data.open.length) parts.push(`打开 ${data.open.join('/')}`);
+          if (Array.isArray(data.close) && data.close.length) parts.push(`关闭 ${data.close.join('/')}`);
+          if (data.maximize) parts.push(`最大化 ${data.maximize}`);
+          if (data.restore) parts.push('还原窗口');
+          if (data.focus && !parts.length) parts.push(`聚焦 ${data.focus}`);
+        }
+        title = `AI 调度工作台窗口${parts.length ? `（${parts.join('，')}）` : ''}`;
+      }
       return {
         actor: 'ai',
         kind: 'workbench_action',
@@ -281,11 +294,25 @@ export function buildChipDockContextPrefix(active, wbCtx = null) {
       lines.push(`当前画布状态：RNL 编译 0 错误，已摆放 ${placed}/${inst} 器件（${st.layout_mode || 'ready'}）`);
     }
   }
+  const panels = wbCtx?.panels;
+  if (panels && typeof panels === 'object') {
+    const openList = Array.isArray(panels.open) ? panels.open : [];
+    const coreClosed = (Array.isArray(panels.closed) ? panels.closed : [])
+      .filter(id => ['schematic', 'simulation', 'waveforms', 'ai'].includes(id));
+    const extras = [];
+    if (panels.active) extras.push(`聚焦=${panels.active}`);
+    if (panels.maximized) extras.push(`最大化=${panels.maximized}`);
+    lines.push(
+      `当前窗口状态：已打开 [${openList.join(', ') || '无'}]`
+      + (coreClosed.length ? `；已关闭核心窗口 [${coreClosed.join(', ')}]` : '（全部核心窗口已打开）')
+      + (extras.length ? `（${extras.join('，')}）` : '')
+    );
+  }
   const builtins = Array.isArray(wbCtx?.builtinProjects) && wbCtx.builtinProjects.length
     ? wbCtx.builtinProjects.map(p => `${p.project}(${p.label})`).join(' / ')
     : '5t-ota(5T-OTA) / 1g-adc(1G 12-bit ADC) / rc-smoke(RC)';
   lines.push(`内置库快捷项：${builtins}`);
-  lines.push('提示：从零新建电路项目请调 chipdock_workbench(operation="new_project")，局部修改/重绘调 load_rnl，改变量调 edit_design_vars，切项目/开波形/DC标注均走 chipdock_workbench（含自动 RNL 编译布局回执）；打开远端 Virtuoso/SSH 电路请调 spiceowl_library_browse + spiceowl_library_open（详见 skill: chipdock-workbench-ops / chipdock-rnl-design）；切勿用 shell 探测网页状态。');
+  lines.push('提示：从零新建电路项目请调 chipdock_workbench(operation="new_project")，局部修改/重绘调 load_rnl，改变量调 edit_design_vars，按阶段打开/关闭/预设调度窗口调 manage_panels，切项目/开波形/DC标注均走 chipdock_workbench（含自动 RNL 编译布局回执）；打开远端 Virtuoso/SSH 电路请调 spiceowl_library_browse + spiceowl_library_open（详见 skill: chipdock-workbench-ops / chipdock-window-orchestration / chipdock-rnl-design）；切勿用 shell 探测网页状态。');
   return lines.join('\n') + '\n';
 }
 

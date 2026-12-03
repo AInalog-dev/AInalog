@@ -1,5 +1,5 @@
 import {createDockview,themeLight} from '../../vendor/dockview/dockview.js';
-import {remainingLayout,homeRelations,boundedFloat,shouldShareSchematicSidebar} from './homes.js';
+import {remainingLayout,homeRelations,boundedFloat,shouldShareSchematicSidebar,panelOpenPosition} from './homes.js';
 import {stylesheet} from '../styles.js';
 import {observePanelDensity} from '../../../../modules/workspace/panel-density.js';
 
@@ -153,29 +153,93 @@ export async function mountDockview(ui){
     for(const id of memberIds)homes.delete(id);
     syncSharedSidebar();resize();save();
   }
+  const gridPanelIds=()=>Object.keys(TITLES).filter(k=>{const p=api.getPanel(k);return p&&p.api.location.type==='grid';});
+  const exitMaximized=()=>{for(const k of Object.keys(TITLES)){const p=api.getPanel(k);if(p?.api?.isMaximized?.())p.api.exitMaximized();}};
+  const getPanelState=()=>{
+    const openIds=[],visibleIds=[],closedIds=[],floatingIds=[];
+    let maximized=null;
+    for(const id of Object.keys(TITLES)){
+      const p=api.getPanel(id);
+      if(p){
+        openIds.push(id);
+        if(p.api.isVisible)visibleIds.push(id);
+        if(p.api.location.type==='floating')floatingIds.push(id);
+        if(p.api.isMaximized?.())maximized=id;
+      }else{
+        closedIds.push(id);
+      }
+    }
+    return {
+      open:openIds,
+      visible:visibleIds,
+      closed:closedIds,
+      active:api.activePanel?.id||null,
+      maximized,
+      floating:floatingIds,
+    };
+  };
+  const closePanel=id=>{
+    const p=api.getPanel(id);
+    if(!p)return false;
+    if(p.api.isMaximized?.())p.api.exitMaximized();
+    p.api.close();
+    return true;
+  };
   const open=id=>{
+    if(!TITLES[id])return null;
+    for(const k of Object.keys(TITLES)){
+      if(k===id)continue;
+      const mp=api.getPanel(k);
+      if(mp?.api?.isMaximized?.())mp.api.exitMaximized();
+    }
     let panel=api.getPanel(id);
     const schematic=api.getPanel('schematic');
     if(!panel){
-      const position=id==='veriloga'&&schematic
-        ? {position:{referencePanel:schematic,direction:'within'}}
-        : id==='versions'&&api.getPanel('simulation')
-          ? {position:{referencePanel:'simulation',direction:'within'}}
-          : {};
-      panel=api.addPanel({id,component:id,title:TITLES[id],renderer:'always',...position});
+      const existing=gridPanelIds();
+      const pos=panelOpenPosition(id,existing);
+      const minOpts=(id==='simulation'||id==='ai')?{minimumWidth:260}:{};
+      panel=api.addPanel({id,component:id,title:TITLES[id],renderer:'always',...minOpts,...pos});
+      const dir=pos.position?.direction;
+      const refId=pos.position?.referencePanel;
+      const refPanel=typeof refId==='string'?api.getPanel(refId):refId;
+      const w=area.clientWidth,h=area.clientHeight;
+      if(w>0&&h>0&&dir){
+        try{
+          if(dir==='left'&&refPanel)refPanel.api.setSize({width:Math.min(380,Math.max(280,Math.round(w*0.30)))});
+          else if(dir==='right')panel.api.setSize({width:Math.min(360,Math.max(260,Math.round(w*0.28)))});
+          else if(dir==='below'&&id==='waveforms')panel.api.setSize({height:Math.round(h*0.40)});
+          else if(dir==='above'&&id==='schematic'&&refPanel)refPanel.api.setSize({height:Math.round(h*0.40)});
+          else if(dir==='above'&&id==='simulation'&&refPanel)refPanel.api.setSize({height:Math.round(h*0.46)});
+          else if(dir==='below'&&id==='ai')panel.api.setSize({height:Math.round(h*0.46)});
+        }catch{}
+      }
     }else if(id==='veriloga'&&schematic&&panel.group!==schematic.group&&panel.api.location.type!=='floating'){
       panel.api.moveTo({group:schematic.group,position:'center'});
     }
     panel.api.setActive();visibility(id,true);return panel;
   };
-  function resetLayout(){restoring=true;homes.clear();dragHomes.clear();try{api.clear();const s=open('schematic');api.addPanel({id:'simulation',component:'simulation',title:TITLES.simulation,renderer:'always',position:{referencePanel:s,direction:'right'},initialWidth:340,minimumWidth:260});const w=api.addPanel({id:'waveforms',component:'waveforms',title:TITLES.waveforms,renderer:'always',position:{referencePanel:s,direction:'below'},initialHeight:300});api.addPanel({id:'ai',component:'ai',title:TITLES.ai,renderer:'always',position:{referencePanel:'simulation',direction:'below'},initialHeight:300,minimumWidth:260});api.layout(area.clientWidth,area.clientHeight);api.getPanel('simulation').api.setSize({width:Math.min(360,area.clientWidth*.28)});api.getPanel('waveforms').api.setSize({height:Math.round(area.clientHeight*.40)});api.getPanel('ai').api.setSize({height:Math.round(area.clientHeight*.40)});s.api.setActive();}finally{restoring=false;}syncSharedSidebar();save();resize();}
+  const setPanelMaximized=(id,flag=true)=>{
+    if(!flag){
+      if(id){const p=api.getPanel(id);if(p?.api?.isMaximized?.())p.api.exitMaximized();}
+      else exitMaximized();
+      return true;
+    }
+    const p=open(id);
+    if(!p)return false;
+    if(!p.api.isMaximized?.())p.api.maximize();
+    return true;
+  };
+  const panelLayoutListeners=new Set();
+  const emitPanelLayout=()=>{const st=getPanelState();for(const fn of panelLayoutListeners){try{fn(st);}catch{}}};
+  function resetLayout(){restoring=true;homes.clear();dragHomes.clear();try{api.clear();const s=open('schematic');api.addPanel({id:'simulation',component:'simulation',title:TITLES.simulation,renderer:'always',position:{referencePanel:s,direction:'right'},initialWidth:340,minimumWidth:260});const w=api.addPanel({id:'waveforms',component:'waveforms',title:TITLES.waveforms,renderer:'always',position:{referencePanel:s,direction:'below'},initialHeight:300});api.addPanel({id:'ai',component:'ai',title:TITLES.ai,renderer:'always',position:{referencePanel:'simulation',direction:'below'},initialHeight:300,minimumWidth:260});api.layout(area.clientWidth,area.clientHeight);api.getPanel('simulation').api.setSize({width:Math.min(360,area.clientWidth*.28)});api.getPanel('waveforms').api.setSize({height:Math.round(area.clientHeight*.40)});api.getPanel('ai').api.setSize({height:Math.round(area.clientHeight*.40)});s.api.setActive();}finally{restoring=false;}syncSharedSidebar();save();resize();emitPanelLayout();}
   function storedLayout(){return {schema:KEY,layout:api.toJSON(),homes:Object.fromEntries(homes),floatPositions:Object.fromEntries(floatPositions)};}
   function save(){if(restoring||saveFailed)return;clearTimeout(saveTimer);saveTimer=setTimeout(()=>{try{localStorage.setItem(KEY,JSON.stringify(storedLayout()));}catch{saveFailed=true;ui.notify('布局无法保存；当前排列仍保留。',{kind:'warning'});}},180);}
-  api.onDidLayoutChange(()=>{syncSharedSidebar();if(restoring)return;const layout=api.toJSON();for(const [id,home] of dragHomes){if(api.getPanel(id)?.api.location.type==='floating'){home.remaining=remainingLayout(layout,home.ids);for(const member of home.ids)homes.set(member,home);dragHomes.delete(id);}}save();});
-  api.onDidRemovePanel(()=>queueMicrotask(()=>{for(const id of Object.keys(roots))if(!api.getPanel(id))visibility(id,false);syncSharedSidebar();}));
+  api.onDidLayoutChange(()=>{syncSharedSidebar();if(restoring)return;const layout=api.toJSON();for(const [id,home] of dragHomes){if(api.getPanel(id)?.api.location.type==='floating'){home.remaining=remainingLayout(layout,home.ids);for(const member of home.ids)homes.set(member,home);dragHomes.delete(id);}}save();emitPanelLayout();});
+  api.onDidRemovePanel(()=>queueMicrotask(()=>{for(const id of Object.keys(roots))if(!api.getPanel(id))visibility(id,false);syncSharedSidebar();emitPanelLayout();}));
+  api.onDidActivePanelChange?.(()=>emitPanelLayout());
   for(const id of Object.keys(TITLES)){
     const slot=ui.slots[id]||{element:nodes[id],setBadge(){}};
-    slot.setVisible=value=>{if(value)open(id);else api.getPanel(id)?.api.close();};
+    slot.setVisible=value=>{if(value)open(id);else closePanel(id);};
     slot.isVisible=()=>!!api.getPanel(id)?.api.isVisible;
     slot.toggle=()=>slot.isVisible()?slot.setVisible(false):slot.setVisible(true);
     ui.slots[id]=slot;
@@ -204,6 +268,7 @@ export async function mountDockview(ui){
   for(const id of Object.keys(roots))visibility(id,!!api.getPanel(id)?.api.isVisible);
   window.addEventListener('beforeunload',()=>{clearTimeout(saveTimer);try{localStorage.setItem(KEY,JSON.stringify(storedLayout()));}catch{}});
   // Read-only handle for integration checks and controlled Window actions.
-  Object.defineProperty(window,'ICStudioDock',{value:Object.freeze({api,open,reset:resetLayout}),writable:false});
-  return {...ui,resetLayout};
+  Object.defineProperty(window,'ICStudioDock',{value:Object.freeze({api,open,close:closePanel,reset:resetLayout,getPanelState,setPanelMaximized,exitMaximized}),writable:false});
+  const onPanelLayoutChange=fn=>{if(typeof fn!=='function')return()=>{};panelLayoutListeners.add(fn);return()=>panelLayoutListeners.delete(fn);};
+  return {...ui,resetLayout,getPanelState,closePanel,setPanelMaximized,exitMaximized,onPanelLayoutChange};
 }

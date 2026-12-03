@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {remainingLayout,homeRelations,boundedFloat,shouldShareSchematicSidebar} from '../../apps/web/studio/dockview/homes.js';
+import {remainingLayout,homeRelations,boundedFloat,shouldShareSchematicSidebar,panelOpenPosition} from '../../apps/web/studio/dockview/homes.js';
 import {projectRuns} from '../../apps/web/studio/dockview/waveforms.js';
 const layout=()=>({grid:{width:1000,height:800,orientation:'HORIZONTAL',root:{type:'branch',data:[{type:'leaf',size:600,data:{id:'one',views:['schematic'],activeView:'schematic'}}]}},panels:{schematic:{id:'schematic'},waveforms:{id:'waveforms'}},activeGroup:'one',floatingGroups:[{data:{id:'two',views:['waveforms'],activeView:'waveforms'},position:{left:40,top:50,width:600,height:400}}]});
 test('return fingerprint permits focus and float resizing but rejects unrelated layout edits',()=>{
@@ -55,4 +55,19 @@ test('Verilog-A shares the schematic left sidebar when tabbed in the same grid g
   schematicPanel:null,
   hasVerilogaMount:true,
  }),true);
+});
+
+test('panelOpenPosition anchors progressively opened panels into a natural 2x2 IDE layout',()=>{
+ assert.deepEqual(panelOpenPosition('schematic',[]),{});
+ // Starting from only AI open -> schematic opens to the left, simulation above AI, waveforms below schematic
+ assert.deepEqual(panelOpenPosition('schematic',['ai']),{position:{referencePanel:'ai',direction:'left'}});
+ assert.deepEqual(panelOpenPosition('simulation',['ai','schematic']),{position:{referencePanel:'ai',direction:'above'}});
+ assert.deepEqual(panelOpenPosition('waveforms',['ai','schematic','simulation']),{position:{referencePanel:'schematic',direction:'below'}});
+ assert.deepEqual(panelOpenPosition('veriloga',['ai','schematic']),{position:{referencePanel:'schematic',direction:'within'}});
+ assert.deepEqual(panelOpenPosition('versions',['ai','schematic','simulation']),{position:{referencePanel:'simulation',direction:'within'}});
+ // Starting from AI -> waveforms first -> schematic opens cleanly above waveforms
+ assert.deepEqual(panelOpenPosition('waveforms',['ai']),{position:{referencePanel:'ai',direction:'left'}});
+ assert.deepEqual(panelOpenPosition('schematic',['ai','waveforms']),{position:{referencePanel:'waveforms',direction:'above'}});
+ // Closing AI and reopening while simulation is present docks AI below simulation
+ assert.deepEqual(panelOpenPosition('ai',['schematic','simulation']),{position:{referencePanel:'simulation',direction:'below'}});
 });

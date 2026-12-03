@@ -329,8 +329,18 @@ export async function mountStudio({ui:providedUI}={}) {
   function showEnvironment(){showSpiceOwl({page:'hosts'});}
   renderSimulationPage();
   let libraryManager=null,verilogaPanel=null,verilogaJump=null,schematicSidebar=null,schematicEditor=null,importedLayoutActions=null,aiLoader=null,versionLoader=null;
-  let liveSync=null,schematicOverlay=null;
-  window.addEventListener('pagehide',()=>{liveSync?.destroy();schematicOverlay?.destroy();offConnectorState?.();spiceowlPanel?.destroy();host.spiceowl?.destroy();verilogaJump?.destroy();verilogaPanel?.destroy();importedLayoutActions?.destroy();projectImporter?.destroy();workspaceHub?.destroy();aiLoader?.dispose();versionLoader?.dispose();},{once:true});
+  let liveSync=null,schematicOverlay=null,panelReportTimer=null,lastPanelReportSig='';
+  const offPanelLayout=ui.onPanelLayoutChange?.(panelState=>{
+    const sig=JSON.stringify(panelState||null);
+    if(sig===lastPanelReportSig)return;
+    lastPanelReportSig=sig;
+    clearTimeout(panelReportTimer);
+    panelReportTimer=setTimeout(()=>{
+      panelReportTimer=null;
+      if(host.spiceowl?.isConnected?.())void reportSchematicStatus();
+    },400);
+  });
+  window.addEventListener('pagehide',()=>{clearTimeout(panelReportTimer);offPanelLayout?.();liveSync?.destroy();schematicOverlay?.destroy();offConnectorState?.();spiceowlPanel?.destroy();host.spiceowl?.destroy();verilogaJump?.destroy();verilogaPanel?.destroy();importedLayoutActions?.destroy();projectImporter?.destroy();workspaceHub?.destroy();aiLoader?.dispose();versionLoader?.dispose();},{once:true});
   let waveModule=null,waveMountTask=null;
   schematicOverlay=mountSchematicLiveOverlay(document.getElementById('canvas')||document.getElementById('app'));
   host.setSchematicDcAnnotation=(data,config)=>schematicOverlay.setDcAnnotation(data,config);
@@ -502,17 +512,99 @@ export async function mountStudio({ui:providedUI}={}) {
       schematicOverlay.setDcConfig(patch);
       return true;
     }
+    const PANEL_PRESETS={
+      chat_only:{open:['ai'],close:['schematic','simulation','waveforms','veriloga','versions'],focus:'ai'},
+      schematic:{open:['schematic','ai'],close:['simulation','waveforms','veriloga','versions'],focus:'schematic'},
+      simulate:{open:['schematic','simulation','ai'],close:['waveforms','veriloga','versions'],focus:'simulation'},
+      analyze:{open:['schematic','waveforms','ai'],close:['simulation','veriloga','versions'],focus:'waveforms'},
+      waveforms:{open:['waveforms','ai'],close:['schematic','simulation','veriloga','versions'],focus:'waveforms'},
+    };
+    const PANEL_OPEN_ORDER=['schematic','waveforms','simulation','ai','veriloga','versions'];
+    const openPanelById=(panel,opts={})=>{
+      const id=String(panel||'');
+      if(id==='schematic'){
+        const wasHidden=!ui.slots.schematic?.isVisible?.();
+        ui.slots.schematic?.setVisible(true);
+        if(wasHidden)requestAnimationFrame(()=>{try{fit();}catch{}});
+      }else if(id==='simulation'){
+        showSpiceOwl(opts.spiceowlPage?{page:opts.spiceowlPage}:{});
+      }else if(id==='waveforms'){
+        ui.slots.waveforms?.setVisible(true);
+        if(referenceActive())void mountReferenceWaves();
+      }else if(id==='ai'){
+        ui.slots.ai?.setVisible(true);
+        void aiLoader.ensure();
+      }else if(id==='veriloga'){
+        ui.slots.veriloga?.setVisible(true);
+        syncAvailableVerilogA();
+      }else if(id==='versions'){
+        ui.slots.versions?.setVisible(true);
+      }else if(id==='library_manager'){
+        libraryManager?.show();
+      }else if(id==='import_local'){
+        projectImporter?.openLocal();
+      }else if(id==='import_ssh'){
+        projectImporter?.openSsh();
+      }
+    };
+    const closePanelById=panel=>{
+      const id=String(panel||'');
+      if(id==='library_manager'){libraryManager?.close?.();libraryManager?.hide?.();return;}
+      if(typeof ui.closePanel==='function')ui.closePanel(id);
+      else ui.slots[id]?.setVisible?.(false);
+    };
     if(op==='focus_panel'){
-      const panel=String(action.panel||'');
-      if(panel==='schematic')ui.slots.schematic?.setVisible(true);
-      else if(panel==='simulation')showSpiceOwl(action.spiceowl_page?{page:action.spiceowl_page}:{});
-      else if(panel==='waveforms'){ui.slots.waveforms?.setVisible(true);if(referenceActive())void mountReferenceWaves();}
-      else if(panel==='ai'){ui.slots.ai?.setVisible(true);void aiLoader.ensure();}
-      else if(panel==='veriloga'){ui.slots.veriloga?.setVisible(true);syncAvailableVerilogA();}
-      else if(panel==='versions')ui.slots.versions?.setVisible(true);
-      else if(panel==='library_manager')libraryManager?.show();
-      else if(panel==='import_local')projectImporter?.openLocal();
-      else if(panel==='import_ssh')projectImporter?.openSsh();
+      openPanelById(action.panel,{spiceowlPage:action.spiceowl_page||''});
+      void reportSchematicStatus({actionRevision});
+      return true;
+    }
+    if(op==='manage_panels'){
+      const spiceowlPage=typeof action.spiceowl_page==='string'?action.spiceowl_page:'';
+      const allowCloseAi=Boolean(action.allow_close_ai);
+      const explicitOpen=Array.isArray(action.open)?action.open.map(String):[];
+      const explicitClose=Array.isArray(action.close)?action.close.map(String):[];
+      const presetKey=typeof action.preset==='string'?action.preset:'';
+      let defaultFocus='';
+      if(action.reset_layout===true||presetKey==='full'){
+        ui.resetLayout?.();
+        void aiLoader.ensure();
+        if(referenceActive())void mountReferenceWaves();
+        if(spiceowlPage)showSpiceOwl({page:spiceowlPage});
+      }else if(presetKey&&PANEL_PRESETS[presetKey]){
+        const spec=PANEL_PRESETS[presetKey];
+        ui.exitMaximized?.();
+        const openSet=new Set([...spec.open,...explicitOpen]);
+        for(const id of spec.close){
+          if(!openSet.has(id))closePanelById(id);
+        }
+        const ordered=[...PANEL_OPEN_ORDER.filter(id=>spec.open.includes(id)),...spec.open.filter(id=>!PANEL_OPEN_ORDER.includes(id))];
+        for(const id of ordered)openPanelById(id,{spiceowlPage});
+        defaultFocus=spec.focus||'';
+      }
+      if(action.restore===true){
+        ui.exitMaximized?.();
+      }
+      if(explicitClose.length){
+        const openSet=new Set(explicitOpen);
+        for(const id of explicitClose){
+          if(openSet.has(id))continue;
+          if(id==='ai'&&!allowCloseAi)continue;
+          closePanelById(id);
+        }
+      }
+      if(explicitOpen.length){
+        ui.exitMaximized?.();
+        const ordered=[...PANEL_OPEN_ORDER.filter(id=>explicitOpen.includes(id)),...explicitOpen.filter(id=>!PANEL_OPEN_ORDER.includes(id))];
+        for(const id of ordered)openPanelById(id,{spiceowlPage});
+      }
+      if(typeof action.maximize==='string'&&action.maximize){
+        openPanelById(action.maximize,{spiceowlPage});
+        ui.setPanelMaximized?.(action.maximize,true);
+      }else{
+        const targetFocus=(typeof action.focus==='string'&&action.focus)||defaultFocus;
+        if(targetFocus)openPanelById(targetFocus,{spiceowlPage});
+      }
+      void reportSchematicStatus({actionRevision});
       return true;
     }
     return false;
@@ -948,6 +1040,7 @@ export async function mountStudio({ui:providedUI}={}) {
       error_count:errorCount,
       warning_count:warningCount,
       design_variables:designVariables,
+      ...(typeof ui.getPanelState==='function'?{panels:ui.getPanelState()}:{}),
     };
     latestSchematicStatus=report;
     if(host.spiceowl?.isConnected?.()){
@@ -1061,7 +1154,10 @@ export async function mountStudio({ui:providedUI}={}) {
       schematicEditor?.resetBaselines();
       importedLayoutActions?.update();
       context={...context,loading:false,loadState:errors.length?'error':'ready',file:{...context.file,currentTextSha256:textHash}};emit();
-      fit();ui.slots.schematic?.setVisible(true);
+      const schWasHidden=!ui.slots.schematic?.isVisible?.();
+      ui.slots.schematic?.setVisible(true);
+      fit();
+      if(schWasHidden)requestAnimationFrame(()=>{try{fit();}catch{}});
       const depNote=importedProject.supportCount?`（含 ${importedProject.supportCount} 个依赖文件）`:'';
       const rnlNote=payload.rnlApplied&&payload.rnlStats
         ? ` · 已保留 Virtuoso 原图坐标（${payload.rnlStats.cells||1} 级 / ${payload.rnlStats.placed||0} 器件 / ${payload.rnlStats.wires||0} 连线，免 Agent）`
@@ -1216,6 +1312,7 @@ export async function mountStudio({ui:providedUI}={}) {
       },
       designVariables,
       schematicStatus:latestSchematicStatus,
+      panels:typeof ui.getPanelState==='function'?ui.getPanelState():null,
       builtinProjects:[
         {project:'5t-ota',libraryId:'basics',cellId:'five-t-ota',label:'5T-OTA · 五管跨导运放'},
         {project:'1g-adc',libraryId:'pipetisar-real',cellId:'TB_PIPE_RS9_N06',label:'1G 12-bit Pipeline-SAR ADC'},

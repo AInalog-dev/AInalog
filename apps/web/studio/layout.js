@@ -84,5 +84,13 @@ function mountLegacy(ui){
   const vaHead=node('header',''),vaClose=node('button','','关闭');vaClose.type='button';vaHead.append(node('strong','','Verilog-A'),vaClose);vaDialog.append(vaHead,ui.slots.veriloga.element);document.body.append(vaDialog);
   const vaSlot=ui.slots.veriloga;vaSlot.setVisible=value=>{if(value&&!vaDialog.open)vaDialog.showModal();else if(!value&&vaDialog.open)vaDialog.close();vaSlot.visibilityChanged(value);};vaSlot.toggle=()=>vaSlot.setVisible(!vaSlot.isVisible());vaClose.onclick=()=>vaSlot.setVisible(false);vaDialog.addEventListener('close',()=>vaSlot.visibilityChanged(false));
   delete ui.slots.waveforms;
+  ui.getPanelState=()=>{
+    const open=['schematic'],visible=['schematic'],closed=[];
+    for(const id of ['simulation','ai','veriloga','versions']){
+      if(ui.slots[id]?.isVisible?.()){open.push(id);visible.push(id);}
+      else closed.push(id);
+    }
+    return {open,visible,closed,active:'schematic',maximized:null,floating:[]};
+  };
   return ui;
 }

@@ -311,7 +311,16 @@ export function createSpiceOwlAdapter({
         schema: 'chipdock.schematic-status.v1',
         ...payload,
       };
-      return client.request('/api/chipdock/schematic-status', { method: 'POST', body, timeout: 8000 });
+      try {
+        return await client.request('/api/chipdock/schematic-status', { method: 'POST', body, timeout: 8000 });
+      } catch (err) {
+        if ('panels' in body && /unsupported fields|invalid_tool_data|400/i.test(String(err?.message || ''))) {
+          const fallback = { ...body };
+          delete fallback.panels;
+          return client.request('/api/chipdock/schematic-status', { method: 'POST', body: fallback, timeout: 8000 });
+        }
+        throw err;
+      }
     },
     async watchToggle(enabled, note) {
       const client = directClient();

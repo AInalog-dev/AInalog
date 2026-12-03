@@ -1026,3 +1026,78 @@ test('mountSpiceOwlAiPanel morphs circular send/stop icon button during active t
 
   panel.destroy();
 });
+
+test('manage_panels protocol mapping, live panel context prefix, and legacy status fallback', async () => {
+  const { mapSpiceOwlUiPatchToCoDesign, buildChipDockContextPrefix } = await import('../../apps/web/remote/ai/protocol.js');
+  const { createSpiceOwlAdapter } = await import('../../apps/web/remote/spiceowl-adapter.js');
+
+  const evPreset = mapSpiceOwlUiPatchToCoDesign({
+    revision: 12,
+    kind: 'chipdock_action',
+    payload: { operation: 'manage_panels', preset: 'analyze' },
+  });
+  assert.equal(evPreset.kind, 'workbench_action');
+  assert.match(evPreset.title, /预设 analyze/);
+  assert.equal(evPreset.meta.chipdock_action.revision, 12);
+
+  const evCustom = mapSpiceOwlUiPatchToCoDesign({
+    revision: 13,
+    kind: 'chipdock_action',
+    payload: { operation: 'manage_panels', open: ['schematic'], close: ['simulation', 'waveforms'], focus: 'schematic' },
+  });
+  assert.equal(evCustom.kind, 'workbench_action');
+  assert.match(evCustom.title, /打开 schematic/);
+  assert.match(evCustom.title, /关闭 simulation\/waveforms/);
+
+  const prefixMinimal = buildChipDockContextPrefix(null, {
+    active: { label: 'my_lib / cell_1', fileName: 'cell_1.scs', origin: 'local' },
+    panels: {
+      open: ['ai'],
+      visible: ['ai'],
+      closed: ['schematic', 'simulation', 'waveforms', 'veriloga', 'versions'],
+      active: 'ai',
+      maximized: null,
+      floating: [],
+    },
+  });
+  assert.match(prefixMinimal, /当前窗口状态：已打开 \[ai\]；已关闭核心窗口 \[schematic, simulation, waveforms\]（聚焦=ai）/);
+  assert.match(prefixMinimal, /chipdock-window-orchestration/);
+
+  const prefixFull = buildChipDockContextPrefix(null, {
+    active: { label: '5T-OTA' },
+    panels: {
+      open: ['schematic', 'simulation', 'waveforms', 'ai'],
+      visible: ['schematic', 'simulation', 'waveforms', 'ai'],
+      closed: ['veriloga', 'versions'],
+      active: 'schematic',
+      maximized: 'schematic',
+      floating: [],
+    },
+  });
+  assert.match(prefixFull, /全部核心窗口已打开/);
+  assert.match(prefixFull, /最大化=schematic/);
+
+  // Legacy SpiceOwl connector without `panels` support triggers clean fallback retry
+  const bodies = [];
+  const fakeConnector = {
+    getState: () => ({ connected: true, baseUrl: 'http://127.0.0.1:8765' }),
+    getClient: () => ({
+      baseUrl: 'http://127.0.0.1:8765',
+      async request(path, opts) {
+        bodies.push({ path, body: opts.body });
+        if ('panels' in opts.body) throw new Error('400 ChipDock schematic status contains unsupported fields.');
+        return { ok: true };
+      },
+    }),
+  };
+  const adapter = createSpiceOwlAdapter({ spiceowlConnector: fakeConnector });
+  const res = await adapter.reportSchematicStatus({
+    status: 'ready',
+    revision: 14,
+    panels: { open: ['ai', 'schematic'], closed: ['simulation', 'waveforms'] },
+  });
+  assert.deepEqual(res, { ok: true });
+  assert.equal(bodies.length, 2);
+  assert.ok('panels' in bodies[0].body);
+  assert.ok(!('panels' in bodies[1].body));
+});

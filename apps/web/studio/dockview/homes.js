@@ -51,3 +51,52 @@ export function shouldShareSchematicSidebar({verilogaPanel=null,schematicPanel=n
   if(schematicPanel?.isVisible)return false;
   return !schematicPanel||verilogaPanel.group===schematicPanel.group;
 }
+
+/**
+ * Choose a natural Dockview grid anchor when opening a previously closed panel.
+ * Keeps the main workspace on the left (schematic above waveforms) and tools on
+ * the right (simulation above AI) even when starting from a single open panel.
+ */
+export function panelOpenPosition(id,existingGridIds=[]){
+  const has=new Set(Array.isArray(existingGridIds)?existingGridIds:[]);
+  if(id==='veriloga'){
+    if(has.has('schematic'))return {position:{referencePanel:'schematic',direction:'within'}};
+    if(has.has('waveforms'))return {position:{referencePanel:'waveforms',direction:'above'}};
+    if(has.has('simulation'))return {position:{referencePanel:'simulation',direction:'left'}};
+    if(has.has('ai'))return {position:{referencePanel:'ai',direction:'left'}};
+    return {};
+  }
+  if(id==='versions'){
+    if(has.has('simulation'))return {position:{referencePanel:'simulation',direction:'within'}};
+    if(has.has('ai'))return {position:{referencePanel:'ai',direction:'above'}};
+    if(has.has('schematic'))return {position:{referencePanel:'schematic',direction:'right'}};
+    return {};
+  }
+  if(id==='schematic'){
+    if(has.has('waveforms'))return {position:{referencePanel:'waveforms',direction:'above'}};
+    if(has.has('veriloga'))return {position:{referencePanel:'veriloga',direction:'within'}};
+    if(has.has('simulation'))return {position:{referencePanel:'simulation',direction:'left'}};
+    if(has.has('ai'))return {position:{referencePanel:'ai',direction:'left'}};
+    return {};
+  }
+  if(id==='waveforms'){
+    if(has.has('schematic'))return {position:{referencePanel:'schematic',direction:'below'}};
+    if(has.has('veriloga'))return {position:{referencePanel:'veriloga',direction:'below'}};
+    if(has.has('simulation'))return {position:{referencePanel:'simulation',direction:'left'}};
+    if(has.has('ai'))return {position:{referencePanel:'ai',direction:'left'}};
+    return {};
+  }
+  if(id==='simulation'){
+    if(has.has('ai'))return {position:{referencePanel:'ai',direction:'above'}};
+    if(has.has('schematic'))return {position:{referencePanel:'schematic',direction:'right'}};
+    if(has.has('waveforms'))return {position:{referencePanel:'waveforms',direction:'right'}};
+    return {};
+  }
+  if(id==='ai'){
+    if(has.has('simulation'))return {position:{referencePanel:'simulation',direction:'below'}};
+    if(has.has('schematic'))return {position:{referencePanel:'schematic',direction:'right'}};
+    if(has.has('waveforms'))return {position:{referencePanel:'waveforms',direction:'right'}};
+    return {};
+  }
+  return {};
+}
