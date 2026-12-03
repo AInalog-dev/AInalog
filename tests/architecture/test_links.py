@@ -106,8 +106,12 @@ class LinkTests(unittest.TestCase):
                 result=links.online_probe('https://github.com/a',1)
             self.assertEqual(result['status'],'warning');self.assertEqual(result['code'],code)
     def test_repository_escape_and_symlink_target_fail_closed(self):
-        outside=self.root.parent/'outside-link-test.md';outside.write_text('# outside');self.addCleanup(outside.unlink)
-        (self.root/'alias.md').symlink_to(outside);self.write('README.md','[outside](../outside-link-test.md)\n[alias](alias.md)')
+        outside=self.root.parent/'outside-link-test.md';outside.write_text('# outside',encoding='utf-8');self.addCleanup(outside.unlink)
+        try:(self.root/'alias.md').symlink_to(outside)
+        except OSError as error:
+            if getattr(error,'winerror',None)==1314:self.skipTest('Windows non-admin environment lacks SeCreateSymbolicLinkPrivilege')
+            raise
+        self.write('README.md','[outside](../outside-link-test.md)\n[alias](alias.md)')
         result=self.audit();self.assertEqual(result['status'],'failed');self.assertEqual(sum(row['code']=='outside_repository' for row in result['findings']),2)
     def test_source_line_links_are_checked_without_running_the_file(self):
         self.write('script.py','raise AssertionError("never import")\n# second line\n');self.write('README.md','[code](script.py#L1-L2)\n[bad](script.py#L3)')

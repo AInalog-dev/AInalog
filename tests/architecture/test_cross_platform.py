@@ -17,14 +17,28 @@ class CrossPlatformCompatTests(unittest.TestCase):
     def test_structure_cross_platform_guard_and_launchers(self):
         checked = check_structure.check_cross_platform()
         self.assertGreater(checked, 10)
-        bat = (REPO / 'Start AInalog.bat').read_text(encoding='utf-8')
-        self.assertIn('launch_connector.py', bat)
-        self.assertIn('.venv\\Scripts\\python.exe', bat)
-        self.assertIn('where git', bat)
+        for bat_name, target_script in (
+            ('Start AInalog.bat', 'launch_connector.py'),
+            ('Preview Local.bat', 'preview_local_pages.py'),
+        ):
+            raw = (REPO / bat_name).read_bytes()
+            self.assertEqual(raw.count(b'\n'), raw.count(b'\r\n'), f'{bat_name} must use CRLF')
+            bat = raw.decode('utf-8')
+            self.assertIn(target_script, bat)
+            self.assertIn('.venv\\Scripts\\python.exe', bat)
+            self.assertIn('-X utf8', bat)
+            self.assertIn('WindowsApps', bat)
         cmd = (REPO / 'Start AInalog.command').read_text(encoding='utf-8')
         self.assertIn('launch_connector.py', cmd)
         self.assertIn('sys.version_info >= (3, 11)', cmd)
         self.assertIn('command -v git', cmd)
+        ps1_raw = (REPO / 'apps/web/install.ps1').read_bytes()
+        self.assertEqual(ps1_raw.count(b'\n'), ps1_raw.count(b'\r\n'), 'install.ps1 must use CRLF')
+        ps1 = ps1_raw.decode('utf-8-sig')
+        self.assertIn('spiceowl', ps1.lower())
+        self.assertIn('Tls12', ps1)
+        self.assertNotIn('tools\\workbench\\bootstrap_python.py', ps1)
+        self.assertNotIn('8767', ps1)
 
     def test_safe_local_abs_paths_accept_posix_and_windows(self):
         for good in (
@@ -33,10 +47,13 @@ class CrossPlatformCompatTests(unittest.TestCase):
             'C:\\Program Files\\ngspice\\bin\\ngspice_con.exe',
             'C:\\Program Files (x86)\\ngspice\\bin\\ngspice_con.exe',
             'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\ic_on_github_runs',
+            'C:\\Users\\张三\\Desktop\\sky130A',
             'C:/Users/alice/pdk/sky130A',
             'D:\\work\\ic_on_github_runs',
         ):
             self.assertTrue(platform_compat.is_safe_local_abs_path(good), good)
+        self.assertFalse(platform_compat.is_safe_local_abs_path('C:\\Program Files\\ngspice', allow_spaces=False))
+        self.assertTrue(platform_compat.is_safe_local_abs_path('C:\\Users\\张三\\sky130A', allow_spaces=False))
         for bad in (
             'relative/path',
             '/tmp/../etc/passwd',
@@ -48,6 +65,15 @@ class CrossPlatformCompatTests(unittest.TestCase):
             None,
         ):
             self.assertFalse(platform_compat.is_safe_local_abs_path(bad), str(bad))
+
+    def test_web_asset_manifest_always_uses_posix_source_paths(self):
+        import build
+        import json
+        payload = build.web_payload()
+        manifest = json.loads(payload['asset-manifest.json'].decode('utf-8'))
+        for row in manifest['files']:
+            self.assertNotIn('\\', row['source'])
+            self.assertNotIn('\\', row['path'])
 
     def test_venv_and_git_credential_helpers(self):
         root = Path('/tmp/fake-env')

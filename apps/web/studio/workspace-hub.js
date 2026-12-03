@@ -53,7 +53,7 @@ export function mountWorkspaceHub({
 } = {}) {
   if (!toolbar) return { update() {}, open() {}, requireConnector() {}, destroy() {} };
   const doc = toolbar.ownerDocument, win = doc.defaultView || window;
-  const isWindows = /win/i.test(String(win.navigator?.userAgentData?.platform || win.navigator?.platform || win.navigator?.userAgent || ''));
+  const isWindows = /windows|win32|win64/i.test(String(win.navigator?.userAgentData?.platform || win.navigator?.platform || win.navigator?.userAgent || ''));
   const installerName = isWindows ? 'Install SpiceOwl Connector.bat' : 'Install SpiceOwl Connector.command';
   const el = (tag, cls, text) => {
     const node = doc.createElement(tag);
@@ -103,7 +103,7 @@ export function mountWorkspaceHub({
     renderDialog();
     const res = spiceowlConnector
       ? await spiceowlConnector.wake()
-      : await wakeSpiceOwlConnector({ win, timeout: 4500, interval: 350 });
+      : await wakeSpiceOwlConnector({ win, interval: 350 });
     if (destroyed) return;
     if (res.status === 'ready') {
       connectorState = 'ready';

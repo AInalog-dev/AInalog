@@ -69,7 +69,7 @@ def _git(root,args,run,*,timeout=30,allow_missing=False):
         '-c','core.attributesFile='+os.devnull,'-c','protocol.allow=never',
         '-c','protocol.https.allow=always','-c','credential.helper=',
         '-C',str(root),*args]
-    try:reply=run(command,capture_output=True,text=True,timeout=timeout,check=False,env=_environment())
+    try:reply=run(command,capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=timeout,check=False,env=_environment())
     except (OSError,subprocess.TimeoutExpired) as error:
         raise UpstreamError('Pinned upstream Git operation could not finish; no checkout was reset') from error
     if reply.returncode:
@@ -172,6 +172,7 @@ def archive_source(root,source,destination,*,run=None):
         raise UpstreamError('Source archives require a new private destination')
     _git(Path(source['path']),['archive','--format=tar','--output='+str(destination),source['commit']],run,timeout=120)
     if source!=spiceowl_source(root,pin,run=run):raise UpstreamError('Upstream source changed during archive creation')
-    _regular(destination);destination.chmod(0o600)
+    _regular(destination)
+    if os.name!='nt':destination.chmod(0o600)
     return {'schema':'circuitgit.upstream-archive.v1','source':source,
         'url':destination.resolve().as_uri(),'sha256':hashlib.sha256(destination.read_bytes()).hexdigest()}

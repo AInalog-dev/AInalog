@@ -15,7 +15,7 @@ import {
 
 const STORAGE_KEY='chipdock.lastImportedProject.v1';
 const MAX_PERSISTED_BYTES=768*1024;
-const PRIVATE_PATH_RE=/\/(?:Users|home)\/[^/\s"'`]+(?:\/[^\s"'`;]*)?/gi;
+const PRIVATE_PATH_RE=/(?:\/(?:Users|home)\/[^/\s"'`]+(?:\/[^\s"'`;]*)?|[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^\\/\s"'`]+(?:[\\/][^\s"'`;]*)?)/gi;
 
 export function hasPrivatePaths(text=''){
   PRIVATE_PATH_RE.lastIndex=0;

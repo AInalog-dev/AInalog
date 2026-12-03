@@ -30,10 +30,10 @@ if not IS_WINDOWS:
 else:
     import msvcrt
 
-_POSIX_SAFE_PATH_SPACE = re.compile(r'^/[A-Za-z0-9_./ +-]+$')
-_POSIX_SAFE_PATH_NOSPACE = re.compile(r'^/[A-Za-z0-9_./+-]+$')
-_WIN_SAFE_PATH_SPACE = re.compile(r'^[A-Za-z]:[\\/][A-Za-z0-9_.\\/ ~()+-]*$')
-_WIN_SAFE_PATH_NOSPACE = re.compile(r'^[A-Za-z]:[\\/][A-Za-z0-9_.\\/ ~()+-]*$')
+_POSIX_SAFE_PATH_SPACE = re.compile(r'^/[^\x00-\x1f\x7f;&|`$<>\"\'*?]+$')
+_POSIX_SAFE_PATH_NOSPACE = re.compile(r'^/[^\x00-\x1f\x7f\s;&|`$<>\"\'*?]+$')
+_WIN_SAFE_PATH_SPACE = re.compile(r'^[A-Za-z]:[\\/][^\x00-\x1f\x7f;&|`$<>\"\'*?]*$')
+_WIN_SAFE_PATH_NOSPACE = re.compile(r'^[A-Za-z]:[\\/][^\x00-\x1f\x7f\s;&|`$<>\"\'*?]*$')
 
 
 def _fileno(stream_or_fd):
@@ -196,17 +196,26 @@ def pid_alive(pid):
             return True
         except OSError:
             return False
+    from ctypes import wintypes
+
     PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
     STILL_ACTIVE = 259
-    kernel32 = ctypes.windll.kernel32
-    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    ERROR_ACCESS_DENIED = 5
+    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
     if not handle:
-        return False
+        return ctypes.get_last_error() == ERROR_ACCESS_DENIED
     try:
-        exit_code = ctypes.c_ulong()
+        exit_code = wintypes.DWORD(0)
         if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
             return False
-        return exit_code.value == STILL_ACTIVE
+        return int(exit_code.value) == STILL_ACTIVE
     finally:
         kernel32.CloseHandle(handle)
 

@@ -9,7 +9,7 @@ export function isVerilogAFile(path) {
 
 export function verilogaModuleBasename(path) {
   if (typeof path !== 'string') return '';
-  const base = path.split('/').pop() || '';
+  const base = path.split(/[\\/]/).pop() || '';
   return base.replace(VA_EXT, '');
 }
 

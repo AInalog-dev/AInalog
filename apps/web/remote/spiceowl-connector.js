@@ -16,6 +16,31 @@ export const SPICEOWL_CONNECTOR_PORTS = Object.freeze([8765, 18765, 28765, 38765
 export const SPICEOWL_DEFAULT_BASE = 'http://127.0.0.1:8765';
 export const SPICEOWL_PROTOCOL_URI = 'spiceowl://start';
 export const SPICEOWL_SESSION_KEY = 'chipdock.spiceowl-connector.session.v1';
+const SPICEOWL_LAST_PORT_KEY = 'chipdock.spiceowl-connector.last-port.v1';
+
+function isWindowsClient(win = globalThis.window) {
+  const plat = String(win?.navigator?.userAgentData?.platform || win?.navigator?.platform || win?.navigator?.userAgent || '');
+  return /windows|win32|win64/i.test(plat);
+}
+
+function readRememberedPort() {
+  try {
+    const raw = globalThis.localStorage?.getItem?.(SPICEOWL_LAST_PORT_KEY);
+    const num = Number(raw);
+    return Number.isInteger(num) && SPICEOWL_CONNECTOR_PORTS.includes(num) ? num : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveRememberedPort(port) {
+  try {
+    const num = Number(port);
+    if (Number.isInteger(num) && SPICEOWL_CONNECTOR_PORTS.includes(num)) {
+      globalThis.localStorage?.setItem?.(SPICEOWL_LAST_PORT_KEY, String(num));
+    }
+  } catch {}
+}
 
 export const SPICEOWL_REPO_URL = 'https://github.com/spiceowl-dev/spiceowl';
 export const SPICEOWL_ZIP_URL = 'https://github.com/spiceowl-dev/spiceowl/archive/refs/heads/main.zip';
@@ -81,17 +106,44 @@ export async function probeSpiceOwlConnector({
   fetcher = globalThis.fetch,
 } = {}) {
   const ordered = [];
-  if (Number.isInteger(preferredPort) && preferredPort > 0) ordered.push(preferredPort);
+  const remembered = Number.isInteger(preferredPort) && preferredPort > 0 ? preferredPort : readRememberedPort();
+  if (Number.isInteger(remembered) && remembered > 0) ordered.push(remembered);
   for (const p of ports) {
     if (!ordered.includes(p)) ordered.push(p);
   }
   if (!ordered.length) return null;
-  // Probe primary port first to avoid unnecessary noise on loopback fallback ports.
-  const first = await probeSpiceOwlPort(ordered[0], { timeout, fetcher });
-  if (first) return first;
-  if (ordered.length === 1) return null;
-  const rest = await Promise.all(ordered.slice(1).map(p => probeSpiceOwlPort(p, { timeout, fetcher })));
-  return rest.find(Boolean) || null;
+  // Probe all candidate ports concurrently and resolve on the first healthy port so Windows
+  // loopback ECONNREFUSED latency (~1-2s on closed port 8765) never stalls fallback ports.
+  const firstWinner = await new Promise((resolve) => {
+    let remaining = ordered.length;
+    let settled = false;
+    for (const p of ordered) {
+      Promise.resolve(probeSpiceOwlPort(p, { timeout, fetcher }))
+        .then((res) => {
+          if (settled) return;
+          if (res?.ready) {
+            settled = true;
+            saveRememberedPort(res.port || p);
+            resolve(res);
+            return;
+          }
+          remaining -= 1;
+          if (remaining <= 0) {
+            settled = true;
+            resolve(null);
+          }
+        })
+        .catch(() => {
+          if (settled) return;
+          remaining -= 1;
+          if (remaining <= 0) {
+            settled = true;
+            resolve(null);
+          }
+        });
+    }
+  });
+  return firstWinner;
 }
 
 export function triggerSpiceOwlProtocol({ win = globalThis.window, uri = SPICEOWL_PROTOCOL_URI } = {}) {
@@ -118,18 +170,21 @@ export async function wakeSpiceOwlConnector({
   win = globalThis.window,
   ports = SPICEOWL_CONNECTOR_PORTS,
   uri = SPICEOWL_PROTOCOL_URI,
-  timeout = 4500,
+  timeout = null,
   interval = 350,
   fetcher = globalThis.fetch,
   onStage = () => {},
 } = {}) {
+  const effectiveTimeout = Number.isFinite(timeout) && timeout > 0
+    ? timeout
+    : (isWindowsClient(win) ? 12000 : 4500);
   const running = await probeSpiceOwlConnector({ ports, timeout: 900, fetcher });
   if (running) {
     return { status: 'ready', alreadyRunning: true, info: running };
   }
   onStage('waking');
   triggerSpiceOwlProtocol({ win, uri });
-  const deadline = Date.now() + timeout;
+  const deadline = Date.now() + effectiveTimeout;
   while (Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, interval));
     const found = await probeSpiceOwlConnector({ ports, timeout: 800, fetcher });

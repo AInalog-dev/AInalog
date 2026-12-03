@@ -9,7 +9,7 @@ export function mapSpiceOwlEventToCoDesign(ev) {
       const rawChanges = Array.isArray(item.changes) ? item.changes : [];
       const changes = rawChanges.slice(0, 6).map(ch => ({
         action: ch?.kind === 'add' || ch?.kind === 'create' ? 'added' : ch?.kind === 'delete' ? 'removed' : 'modified',
-        target: String(ch?.path || ch?.file || 'netlist').split('/').pop(),
+        target: String(ch?.path || ch?.file || 'netlist').split(/[\\/]/).pop(),
       }));
       return {
         actor: 'ai',

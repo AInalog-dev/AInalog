@@ -169,7 +169,7 @@ def local_result(root,path,target):
     if any(token in decoded for token in ('{{','${','<','>')):return 'skip','template_target','Template target cannot be resolved statically'
     location=(root/decoded.lstrip('/') if decoded.startswith('/') else path.parent/decoded if decoded else path).resolve()
     if not is_within(location,root):return 'error','outside_repository','Relative document link leaves the repository'
-    if not location.exists():return 'error','missing_local_target',str(location.relative_to(root))
+    if not location.exists():return 'error','missing_local_target',location.relative_to(root).as_posix()
     if not parsed.fragment:return 'ok','local_target_exists',None
     if location.is_dir():
         candidate=next((location/name for name in ('README.md','readme.md','index.md','index.html') if (location/name).is_file()),None)
@@ -299,6 +299,11 @@ def audit(root=ROOT, *, paths=None, online=False, max_external=50, timeout=5, pr
 
 
 def main(argv=None):
+    for stream in (sys.stdout,sys.stderr):
+        reconf=getattr(stream,'reconfigure',None)
+        if callable(reconf):
+            try:reconf(encoding='utf-8',errors='replace')
+            except (OSError,ValueError):pass
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root',type=Path,default=ROOT)
     parser.add_argument('--path',action='append',help='Limit discovery to a repository-relative document or directory')

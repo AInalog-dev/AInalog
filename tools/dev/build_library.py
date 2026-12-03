@@ -9,7 +9,7 @@ import shutil
 CATALOG = 'lib/catalog.json'
 EXTENSIONS = {'.json', '.md', '.scs', '.rnl', '.va', '.v', '.sv', '.svg', '.png', '.jpg', '.jpeg', '.csv', '.txt', '.ocn', '.il'}
 TEXT_EXTENSIONS = EXTENSIONS - {'.png', '.jpg', '.jpeg'}
-PRIVATE = re.compile(r'-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{24,})\b|https?://[^\s/@:]+:[^\s/@]+@|/(?:Users|home)/[^/\s]+/', re.I)
+PRIVATE = re.compile(r'-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{24,})\b|https?://[^\s/@:]+:[^\s/@]+@|/(?:Users|home)/[^/\s]+/|[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^\\/\s]+[\\/]', re.I)
 ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}')
 
 
@@ -78,7 +78,7 @@ def collect(root):
 
     def read(value):
         take(value)
-        return json.loads((root / value).read_text())
+        return json.loads((root / value).read_text(encoding='utf-8'))
 
     catalog = read(CATALOG)
     check(isinstance(catalog, dict) and catalog.get('schema') == 'circuitgit.libraries.v1', 'Unsupported library catalog')

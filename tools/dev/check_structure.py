@@ -106,8 +106,13 @@ def check_cross_platform():
                     raise ValueError(f'Cross-platform guard ({rel}): {reason}')
     if not (ROOT / 'Start AInalog.command').is_file():
         raise ValueError('Cross-platform guard: missing macOS launcher Start AInalog.command')
-    if not (ROOT / 'Start AInalog.bat').is_file():
-        raise ValueError('Cross-platform guard: missing Windows launcher Start AInalog.bat')
+    for bat_name in ('Start AInalog.bat', 'Preview Local.bat'):
+        bat_path = ROOT / bat_name
+        if not bat_path.is_file():
+            raise ValueError(f'Cross-platform guard: missing Windows launcher {bat_name}')
+        raw = bat_path.read_bytes()
+        if raw.count(b'\n') != raw.count(b'\r\n'):
+            raise ValueError(f'Cross-platform guard: Windows launcher {bat_name} must use CRLF line endings')
     return checked
 
 def imports(text):
@@ -124,7 +129,7 @@ def check():
         if path.is_relative_to(ROOT/'submodules'):
             raise ValueError('Upstream source cannot be packaged as an application asset: '+str(path))
         if path.suffix not in ('.js','.mjs'):continue
-        for match in imports(path.read_text()):
+        for match in imports(path.read_text(encoding='utf-8')):
             value=match[2]
             if not value.startswith('.'):continue
             target=(path.parent/value.split('?')[0].split('#')[0]).resolve()
@@ -138,12 +143,12 @@ def check():
     output=web_payload()
     for name,data in output.items():
         if not name.endswith(('.js','.mjs')):continue
-        for match in imports(data.decode()):
+        for match in imports(data.decode('utf-8')):
             value=match[2]
             if not value.startswith('.'):continue
             resolved=urlsplit(urljoin('http://build/'+name,value)).path.lstrip('/')
             if resolved not in output:raise ValueError('Broken built import: '+name+' -> '+value)
-    registry=json.loads((ROOT/'contracts/modules.v1.json').read_text())
+    registry=json.loads((ROOT/'contracts/modules.v1.json').read_text(encoding='utf-8'))
     for module in registry['modules']:
         if not (ROOT/module['entry']).is_file():raise ValueError('Missing module entry: '+module['id'])
     return {'status':'passed','source_imports':count,'public_assets':len(mapping),'module_entries':len(registry['modules']),'cross_platform_files_checked':cross_platform_checked,'upstreams':upstreams}

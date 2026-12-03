@@ -431,6 +431,10 @@ body[data-background="dark"] .wf-panel {
   overflow-x: auto;
   overflow-y: hidden;
   padding: 0;
+  scrollbar-width: none;
+}
+.cd-ms-root[data-rail="top"] .cd-ms-tabs::-webkit-scrollbar {
+  display: none;
 }
 .cd-ms-root[data-rail="top"] .cd-ms-tab {
   width: auto;
@@ -456,7 +460,10 @@ body[data-background="dark"] .wf-panel {
   padding: 4px 8px;
   background: var(--cd-surface-subtle, #fafdfb);
   border-bottom: 1px solid var(--cd-line-soft, #e6efea);
-  scrollbar-width: thin;
+  scrollbar-width: none;
+}
+.cd-ms-specs::-webkit-scrollbar {
+  display: none;
 }
 .cd-ms-root[data-inspector="open"] .cd-ms-specs {
   display: none;

@@ -20,10 +20,10 @@ def generate(root):
                                         '-C',str(root),*args], timeout=20)
     head = git('rev-parse','HEAD').decode().strip()
     shallow = git('rev-parse','--is-shallow-repository').decode().strip() == 'true'
-    catalog = json.loads((root/'lib/catalog.json').read_text()) if (root/'lib/catalog.json').exists() else {'libraries':[]}
+    catalog = json.loads((root/'lib/catalog.json').read_text(encoding='utf-8')) if (root/'lib/catalog.json').exists() else {'libraries':[]}
     rows=[]
     for library in catalog['libraries']:
-        manifest=json.loads((root/library['manifest']).read_text())
+        manifest=json.loads((root/library['manifest']).read_text(encoding='utf-8'))
         for cell in manifest['cells']:
             prefix=cell['directory']+'/'
             raw_paths={p for v in cell['views'] for p in v['files']}
@@ -59,5 +59,5 @@ def publish(root, output):
     report=generate(root)
     path=Path(output)/'library-files/lib/history.json'
     path.parent.mkdir(parents=True,exist_ok=True)
-    path.write_text(json.dumps(report,ensure_ascii=False,indent=2)+'\n')
+    path.write_bytes((json.dumps(report,ensure_ascii=False,indent=2)+'\n').encode('utf-8'))
     return report

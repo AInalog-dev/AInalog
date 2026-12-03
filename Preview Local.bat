@@ -3,9 +3,10 @@ setlocal EnableExtensions
 chcp 65001 >nul 2>&1
 cd /d "%~dp0" || exit /b 1
 set "PYTHONUTF8=1"
+set "PYTHONIOENCODING=utf-8"
 
 echo ==========================================
-echo   ChipDock (本地前端预览启动器)
+echo   AInalog (本地前端预览启动器)
 echo ==========================================
 
 set "PY_CMD="
@@ -13,7 +14,7 @@ set "PY_ARG="
 
 for /d %%D in (".local\python\spiceowl-*") do (
   if exist "%%~fD\Scripts\python.exe" (
-    "%%~fD\Scripts\python.exe" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>&1
+    "%%~fD\Scripts\python.exe" -X utf8 -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>&1
     if not errorlevel 1 (
       set "PY_CMD=%%~fD\Scripts\python.exe"
       goto :check_git
@@ -22,7 +23,7 @@ for /d %%D in (".local\python\spiceowl-*") do (
 )
 
 if exist ".venv\Scripts\python.exe" (
-  ".venv\Scripts\python.exe" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>&1
+  ".venv\Scripts\python.exe" -X utf8 -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>&1
   if not errorlevel 1 (
     set "PY_CMD=.venv\Scripts\python.exe"
     goto :check_git
@@ -32,7 +33,7 @@ if exist ".venv\Scripts\python.exe" (
 where py >nul 2>&1
 if %ERRORLEVEL%==0 (
   for %%V in (3.15 3.14 3.13 3.12 3.11 3) do (
-    py -%%V -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>&1
+    py -%%V -X utf8 -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>&1
     if not errorlevel 1 (
       set "PY_CMD=py"
       set "PY_ARG=-%%V"
@@ -42,12 +43,14 @@ if %ERRORLEVEL%==0 (
 )
 
 for %%C in (python3.exe python.exe) do (
-  where %%C >nul 2>&1
-  if not errorlevel 1 (
-    %%C -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>&1
-    if not errorlevel 1 (
-      set "PY_CMD=%%C"
-      goto :check_git
+  for /f "delims=" %%P in ('where %%C 2^>nul') do (
+    echo "%%P" | findstr /i "\WindowsApps\" >nul 2>&1
+    if errorlevel 1 (
+      "%%P" -X utf8 -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>&1
+      if not errorlevel 1 (
+        set "PY_CMD=%%P"
+        goto :check_git
+      )
     )
   )
 )
@@ -63,7 +66,7 @@ for %%V in (315 314 313 312 311) do (
   )
 )
 
-echo [ChipDock] 需要 Python 3.11+。
+echo [AInalog] 需要 Python 3.11+。
 echo   推荐安装方式：winget install Python.Python.3.12
 echo   或从官网下载：https://www.python.org/downloads/windows/ （安装时勾选 Add Python to PATH）
 pause
@@ -72,21 +75,21 @@ exit /b 1
 :check_git
 where git >nul 2>&1
 if errorlevel 1 (
-  echo [ChipDock] 需要 Git 才能管理电路版本与安装依赖。
+  echo [AInalog] 需要 Git 才能构建本地预览版本信息。
   echo   推荐安装方式：winget install Git.Git
   echo   或从官网下载：https://git-scm.com/download/win
   pause
   exit /b 1
 )
 
-echo [ChipDock] 环境检查通过，正在构建并启动本地预览（请保持此窗口运行）…
+echo [AInalog] 环境检查通过，正在构建并启动本地预览（请保持此窗口运行）…
 echo.
 
 :launch
 if defined PY_ARG (
-  "%PY_CMD%" %PY_ARG% -E -s -B tools\dev\preview_local_pages.py %*
+  "%PY_CMD%" %PY_ARG% -X utf8 -E -s -B tools\dev\preview_local_pages.py %*
 ) else (
-  "%PY_CMD%" -E -s -B tools\dev\preview_local_pages.py %*
+  "%PY_CMD%" -X utf8 -E -s -B tools\dev\preview_local_pages.py %*
 )
 set "LAUNCH_STATUS=%ERRORLEVEL%"
 if not "%LAUNCH_STATUS%"=="0" (

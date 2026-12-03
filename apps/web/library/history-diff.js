@@ -31,8 +31,8 @@ export function isDiffLimitError(error){
 
 export function shortFileName(path){
   if(typeof path!=='string')return '';
-  const clean=path.replace(/^[ab]\//,'');
-  return clean.split('/').pop()||clean;
+  const clean=path.replace(/^[ab][\\/]/,'');
+  return clean.split(/[\\/]/).pop()||clean;
 }
 
 /**
@@ -130,7 +130,7 @@ function detectNetlistEntities(lines){
     const inst=/^([A-Za-z_][A-Za-z0-9_<>:.$]*)\s*\(/.exec(trimmed);
     if(sub)name=`subckt ${sub[1]}`;
     else if(param)name='parameters';
-    else if(inc)name=`include ${inc[1].split('/').pop()}`;
+    else if(inc)name=`include ${inc[1].split(/[\\/]/).pop()}`;
     else if(inst&&!/^(?:simulator|global|save|saveOptions|tran|ac|dc|options|ends)$/i.test(inst[1]))name=inst[1];
     if(name&&!seen.has(name)){
       seen.add(name);

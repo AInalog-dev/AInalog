@@ -731,7 +731,7 @@ export function mountLibraryManager({
     pathInput.setAttribute('aria-label','远端目录路径');
     pathInput.disabled=remoteState.busy;
     pathInput.oninput=()=>{remoteState.path=pathInput.value;};
-    pathInput.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();void browseRemote(remoteState.path||'~');}});
+    pathInput.addEventListener('keydown',e=>{if(e.isComposing||e.keyCode===229)return;if(e.key==='Enter'){e.preventDefault();void browseRemote(remoteState.path||'~');}});
     const goBtn=button(remoteState.busy?'读取中…':'前往',()=>void browseRemote(remoteState.path||'~'));
     goBtn.disabled=remoteState.busy;
     const filterInput=document.createElement('input');
