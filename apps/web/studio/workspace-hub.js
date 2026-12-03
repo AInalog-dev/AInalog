@@ -5,15 +5,15 @@ import {
   SPICEOWL_GUIDE_URL,
 } from '../remote/spiceowl-connector.js';
 
-const REPO_URL = 'https://github.com/ChipDock-dev/ChipDock';
-const PAGES_BASE = 'https://chipdock-dev.github.io/ChipDock';
+const REPO_URL = 'https://github.com/AInalog-dev/AInalog';
+const PAGES_BASE = 'https://ainalog-dev.github.io/AInalog';
 const SPICEOWL_CLI_SH = 'curl -fsSL https://raw.githubusercontent.com/spiceowl-dev/spiceowl/main/scripts/install-cli.sh | sh';
 const SPICEOWL_CLI_PS1 = 'irm https://raw.githubusercontent.com/spiceowl-dev/spiceowl/main/scripts/install-cli.ps1 | iex';
 
 const UNSAFE_PATH_CHARS = /[\r\n\0`$|;&<>'"]/;
 
 export function sanitizeInstallDir(value, isWindows = false) {
-  const fallback = isWindows ? '%USERPROFILE%\\ChipDock' : '~/ChipDock';
+  const fallback = isWindows ? '%USERPROFILE%\\AInalog' : '~/AInalog';
   if (typeof value !== 'string') return fallback;
   const trimmed = value.trim();
   if (!trimmed || trimmed.length > 260 || UNSAFE_PATH_CHARS.test(trimmed)) return fallback;
@@ -22,7 +22,7 @@ export function sanitizeInstallDir(value, isWindows = false) {
 
 export function buildInstallCommand({ isWindows = false, dir = '', autostart = true } = {}) {
   const cleanDir = sanitizeInstallDir(dir, isWindows);
-  const defaultDir = isWindows ? '%USERPROFILE%\\ChipDock' : '~/ChipDock';
+  const defaultDir = isWindows ? '%USERPROFILE%\\AInalog' : '~/AInalog';
   const customDir = cleanDir !== defaultDir;
   if (isWindows) {
     const parts = [];

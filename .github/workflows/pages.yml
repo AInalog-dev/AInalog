@@ -1,4 +1,4 @@
-name: Publish ChipDock demo
+name: Publish AInalog workbench
 on:
   push:
     branches: [main]

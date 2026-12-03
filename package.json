@@ -1,5 +1,5 @@
 {
-  "name": "chipdock",
+  "name": "ainalog",
   "private": true,
   "type": "module",
   "version": "0.1.0",
@@ -21,10 +21,10 @@
   "devDependencies": {
     "playwright": "1.62.1"
   },
-  "description": "ChipDock — The Git-native, AI-ready IC schematic, waveform, and simulation workbench.",
+  "description": "AInalog — AI-native, agent-orchestrated analog IC schematic, waveform, and simulation workbench.",
   "repository": {
     "type": "git",
-    "url": "https://github.com/ChipDock-dev/ChipDock.git"
+    "url": "https://github.com/AInalog-dev/AInalog.git"
   },
   "license": "MIT"
 }

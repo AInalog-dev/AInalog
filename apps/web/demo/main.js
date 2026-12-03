@@ -46,7 +46,7 @@ import {mountSchematicLiveOverlay} from '../studio/schematic-editor/live-diff.js
 import {confirmLeave} from '../vendor/rnl-viewer/editor.js';
 import {enterRoot,opens} from '../vendor/rnl-viewer/subcircuits.js';
 
-const REPO='https://github.com/ChipDock-dev/ChipDock';
+const REPO='https://github.com/AInalog-dev/AInalog';
 const RUN='ota-5t-ngspice-v2';
 const PATH='/five-t-ota.scs';
 const signals=[

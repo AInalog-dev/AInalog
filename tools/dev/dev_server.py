@@ -68,7 +68,7 @@ class RebuildCoordinator:
                 publish_library(ROOT, WEB_DIR)
             self._last_built_mtime = max(current, _latest_source_mtime())
             elapsed = round((time.monotonic() - t0) * 1000)
-            print(f'[chipdock-dev] rebuilt web/ in {elapsed}ms', flush=True)
+            print(f'[ainalog-dev] rebuilt web/ in {elapsed}ms', flush=True)
             return True
 
 
@@ -114,8 +114,8 @@ def main(argv=None):
     coordinator.ensure_fresh(force=True)
     server = DevHTTPServer((args.host, args.port), make_handler(coordinator))
     url = f'http://{args.host}:{server.server_port}/studio/index.html?layout=dockview&demo=1&native=1&studio=1'
-    print(f'[chipdock-dev] serving {WEB_DIR} -> {url}', flush=True)
-    print('[chipdock-dev] edit apps/web/ or modules/ and refresh browser (Ctrl+C to stop).', flush=True)
+    print(f'[ainalog-dev] serving {WEB_DIR} -> {url}', flush=True)
+    print('[ainalog-dev] edit apps/web/ or modules/ and refresh browser (Ctrl+C to stop).', flush=True)
     if not args.no_browser:
         threading.Timer(0.25, lambda: webbrowser.open(url)).start()
     try:

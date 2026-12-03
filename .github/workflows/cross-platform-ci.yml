@@ -115,7 +115,7 @@ jobs:
       - name: Configure Git test identity
         shell: bash
         run: |
-          git config --global user.name "ChipDock CI"
+          git config --global user.name "AInalog CI"
           git config --global user.email "ci@circuitgit.invalid"
           git config --global init.defaultBranch main
           git config --global core.autocrlf false
@@ -149,7 +149,7 @@ jobs:
       - name: Configure Git test identity
         shell: bash
         run: |
-          git config --global user.name "ChipDock CI"
+          git config --global user.name "AInalog CI"
           git config --global user.email "ci@circuitgit.invalid"
           git config --global init.defaultBranch main
           git config --global core.autocrlf false

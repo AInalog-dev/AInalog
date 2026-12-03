@@ -1,12 +1,12 @@
 ﻿# ChipDock local connector one-line installer for Windows (PowerShell).
 # Usage:
-#   irm https://chipdock-dev.github.io/ChipDock/install.ps1 | iex
+#   irm https://ainalog-dev.github.io/AInalog/install.ps1 | iex
 # Optional env vars:
 #   $env:CHIPDOCK_DIR = "$env:USERPROFILE\ChipDock"
 #   $env:CHIPDOCK_AUTOSTART = "1"
 $ErrorActionPreference = 'Stop'
 
-$RepoUrl = 'https://github.com/ChipDock-dev/ChipDock.git'
+$RepoUrl = 'https://github.com/AInalog-dev/AInalog.git'
 $DefaultDir = Join-Path $env:USERPROFILE 'ChipDock'
 
 Write-Host ''
@@ -128,7 +128,7 @@ Write-Host '正在后台启动本机连接器…'
 $Ready = $false
 for ($i = 0; $i -lt 20; $i++) {
   try {
-    $resp = Invoke-RestMethod -Uri 'http://127.0.0.1:8767/health' -Headers @{ Origin = 'https://chipdock-dev.github.io' } -TimeoutSec 1
+    $resp = Invoke-RestMethod -Uri 'http://127.0.0.1:8767/health' -Headers @{ Origin = 'https://ainalog-dev.github.io' } -TimeoutSec 1
     if ($resp.ok -eq $true) { $Ready = $true; break }
   } catch {}
   Start-Sleep -Milliseconds 500
@@ -143,7 +143,7 @@ if ($Ready) {
 }
 Write-Host "  安装路径：$InstallDir"
 Write-Host '  已注册本地唤醒协议，以后可直接在网页点击连接。'
-Write-Host '  请切回浏览器：https://chipdock-dev.github.io/ChipDock/'
+Write-Host '  请切回浏览器：https://ainalog-dev.github.io/AInalog/'
 Write-Host '  点击弹窗中的「我已启动，重新连接」或「立即授权并连接」即可开始使用！'
 Write-Host '=========================================='
 Write-Host ''

@@ -178,7 +178,7 @@ export function mountLibraryVersions({element,getSelection,subscribeSelection,br
       const circuitFiles=(detail.files||[])
         .map(item=>typeof item==='string'?item:item.path)
         .filter(isCircuitSourcePath);
-      const repoSlug=/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(description?.repository||'')?description.repository:'ChipDock-dev/ChipDock';
+      const repoSlug=/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(description?.repository||'')?description.repository:'AInalog-dev/AInalog';
       const commitSha=detail.commit?.sha||'';
       const githubLink=()=>{
         if(!/^[0-9a-f]{40}$/i.test(commitSha))return null;

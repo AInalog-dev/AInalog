@@ -40,12 +40,12 @@ class LinkTests(unittest.TestCase):
         result=self.audit();self.assertEqual(result['status'],'failed')
         self.assertEqual([(row['line'],row['code']) for row in result['findings'] if row['source']=='README.md'],[(1,'missing_local_target'),(2,'missing_local_anchor'),(3,'missing_reference_definition')])
     def test_current_clone_examples_flag_migrated_first_party_but_keep_unrelated_sources(self):
-        self.write('README.md','```sh\ngit clone https://github.com/analog-topology-synth/CircuitGit.git\ngit clone https://github.com/CircuitGit-dev/ChipDock.git\n```\n[old pages](https://circuitgit-dev.github.io/ChipDock/)\n[original](https://github.com/analog-topology-synth/IC_on_Github)\n[upstream](https://github.com/rich-netlist/rnl)\n')
+        self.write('README.md','```sh\ngit clone https://github.com/analog-topology-synth/CircuitGit.git\ngit clone https://github.com/ChipDock-dev/ChipDock.git\n```\n[old pages](https://chipdock-dev.github.io/ChipDock/)\n[original](https://github.com/analog-topology-synth/IC_on_Github)\n[upstream](https://github.com/rich-netlist/rnl)\n')
         result=self.audit();outdated=[row for row in result['findings'] if row['code']=='outdated_first_party_url']
         self.assertEqual([(row['line'],row['suggested']) for row in outdated],[
-            (2,'https://github.com/ChipDock-dev/ChipDock.git'),
-            (3,'https://github.com/ChipDock-dev/ChipDock.git'),
-            (5,'https://chipdock-dev.github.io/ChipDock/'),
+            (2,'https://github.com/AInalog-dev/AInalog.git'),
+            (3,'https://github.com/AInalog-dev/AInalog.git'),
+            (5,'https://ainalog-dev.github.io/AInalog/'),
         ])
     def test_historical_evidence_is_reported_without_rewriting_and_vendor_is_excluded(self):
         original='[archive](missing.md)\nhttps://github.com/analog-topology-synth/CircuitGit\n'

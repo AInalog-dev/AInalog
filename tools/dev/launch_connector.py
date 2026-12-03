@@ -7,7 +7,7 @@ import sys
 import webbrowser
 from urllib.request import urlopen
 
-PUBLIC_URL = 'https://chipdock-dev.github.io/ChipDock/'
+PUBLIC_URL = 'https://ainalog-dev.github.io/AInalog/'
 CONNECTOR_GUIDE_URL = 'https://spiceowl-dev.github.io/spiceowl/connector/'
 
 

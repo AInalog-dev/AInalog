@@ -97,7 +97,7 @@ function createFakeDom(initialRect = { width: 320, height: 300 }) {
   }
 
   const win = {
-    location: { origin: 'https://chipdock-dev.github.io' },
+    location: { origin: 'https://ainalog-dev.github.io' },
     ResizeObserver: FakeResizeObserver,
     addEventListener(type, fn) {
       if (!winListeners.has(type)) winListeners.set(type, new Set());
