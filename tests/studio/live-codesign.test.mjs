@@ -10,7 +10,12 @@ import {
   parseDesignVariables,
 } from '../../modules/workspace/live-sync.js';
 import { logTicks } from '../../modules/waveforms/rendering.js';
-import { mountMultiStripView, sampleSeries } from '../../modules/waveforms/strips.js';
+import {
+  formatComparisonTag,
+  mountMultiStripView,
+  sampleSeries,
+  visibleComparisonTraces,
+} from '../../modules/waveforms/strips.js';
 import { loadCore } from '../../apps/web/vendor/rnl-viewer/core/core.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -255,4 +260,75 @@ test('mountMultiStripView uses left analysis rail and adaptive side-by-side 2-st
   assert.equal(strips.dataset.layout, 'stack');
 
   ms.destroy();
+});
+
+test('mountMultiStripView labels dashed comparison curves in every strip header and exposes compact toggle', () => {
+  assert.equal(formatComparisonTag('v1 初始尺寸 (W1=6u, L=0.5u, Ibias=15u)'), 'v1 初始尺寸');
+  assert.equal(formatComparisonTag(''), '上一版');
+
+  const tranCurr = OTA_JSON.views.find(v => v.id === 'tran_step');
+  const tranPrev = OTA_JSON.previous_iteration.views.find(v => v.id === 'tran_step');
+  // Identical stimulus V(vinp) is skipped; visibly different V(vout) is kept
+  const diffLeft = visibleComparisonTraces(tranCurr.strips[0], tranPrev.strips[0]);
+  assert.deepEqual(diffLeft.map(x => x.label), ['V(vout)']);
+  const diffRight = visibleComparisonTraces(tranCurr.strips[1], tranPrev.strips[1]);
+  assert.deepEqual(diffRight.map(x => x.label), ['V(tail)']);
+
+  const doc = createMinimalDoc();
+  const host = doc.createElement('div');
+  const ms = mountMultiStripView(host, { dataset: OTA_JSON });
+  ms.setView('tran_step');
+  const root = host.children[0];
+
+  const collectClass = (node, cls, out = []) => {
+    if (!node) return out;
+    if (String(node.className || '').split(/\s+/).includes(cls)) out.push(node);
+    for (const c of node.children || []) collectClass(c, cls, out);
+    return out;
+  };
+  const collectText = (node) => {
+    if (!node) return '';
+    if (typeof node.textContent === 'string' && !(node.children?.length)) return node.textContent;
+    return (node.children || []).map(collectText).join(' ');
+  };
+
+  // Both TRAN strips render an explicit dashed legend item with live numeric readout
+  const dashedLegends = collectClass(root, 'cd-ms-legend-item').filter(n => String(n.className).includes('is-dashed'));
+  assert.equal(dashedLegends.length, 2);
+  assert.match(collectText(dashedLegends[0]), /V\(vout\) \(v1 初始尺寸\)/);
+  assert.doesNotMatch(collectText(dashedLegends[0]), /V\(vinp\)/);
+  assert.match(collectText(dashedLegends[1]), /v1 初始尺寸/);
+
+  // Compact rail toggle hides dashed legends cleanly when turned off
+  const cmpBtn = collectClass(root, 'cd-ms-cmp-btn')[0];
+  assert.ok(cmpBtn, 'expected always-visible comparison toggle button in left rail');
+  cmpBtn.onclick();
+  const afterToggle = collectClass(root, 'cd-ms-legend-item').filter(n => String(n.className).includes('is-dashed'));
+  assert.equal(afterToggle.length, 0);
+
+  ms.destroy();
+});
+
+test('dark mode switches all panels and oscilloscope canvas to full night theme', () => {
+  const themeCss = readFileSync(join(ROOT, 'apps/web/studio/theme.css'), 'utf8');
+  const dockCss = readFileSync(join(ROOT, 'apps/web/studio/dockview/style.css'), 'utf8');
+  const studioCss = readFileSync(join(ROOT, 'apps/web/studio/style.css'), 'utf8');
+  const libCss = readFileSync(join(ROOT, 'apps/web/library/style.css'), 'utf8');
+  const verCss = readFileSync(join(ROOT, 'apps/web/library/versions.css'), 'utf8');
+  const edCss = readFileSync(join(ROOT, 'apps/web/studio/schematic-editor/style.css'), 'utf8');
+  const aiHelpers = readFileSync(join(ROOT, 'apps/web/remote/ai/helpers.js'), 'utf8');
+
+  assert.match(themeCss, /body\.ic-studio\.ic-dockview\[data-background="dark"\][^}]*color-scheme:\s*dark/i);
+  assert.match(themeCss, /body\.ic-studio\.ic-dockview\[data-background="dark"\][^}]*--cd-surface:\s*#1[0-9a-f]{5}/i);
+  assert.match(themeCss, /body\.ic-studio\.ic-dockview\[data-background="dark"\][^}]*--drawing-background:\s*#1[0-9a-f]{5}/i);
+  assert.match(dockCss, /body\[data-background="dark"\]\s+\.cd-dc-dev-card/);
+  assert.match(dockCss, /body\[data-background="dark"\]\s+\.cd-dc-node-tag/);
+  assert.match(studioCss, /body\[data-background="dark"\]\s+\.cg-va-panel/);
+  assert.match(libCss, /body\[data-background="dark"\]\s+\.cg-library-manager/);
+  assert.match(verCss, /body\[data-background="dark"\]\s+\.cg-cell-versions/);
+  assert.match(edCss, /body\[data-background="dark"\]\s+\.cg-ed-dialog/);
+
+  // AI settings button uses classic notched gear silhouette rather than radial sun rays
+  assert.match(aiHelpers, /settings:\s*\{\s*viewBox:\s*'0 0 24 24'/);
+  assert.doesNotMatch(aiHelpers, /M8 1\.8v1\.6M8 12\.6v1\.6/);
 });

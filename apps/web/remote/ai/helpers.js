@@ -99,10 +99,15 @@ export const SVG_NS = 'http://www.w3.org/2000/svg';
 export const ICON_PATHS = {
   threads: ['M2.5 4h11', 'M2.5 8h11', 'M2.5 12h7.5'],
   plus: ['M8 3.2v9.6', 'M3.2 8h9.6'],
-  settings: [
-    'M8 5.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6Z',
-    'M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1',
-  ],
+  // Classic 6-tooth notched gear silhouette (24x24 viewBox) so Settings is immediately recognizable
+  settings: {
+    viewBox: '0 0 24 24',
+    strokeWidth: '1.9',
+    paths: [
+      'M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z',
+      'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+    ],
+  },
   trash: [
     'M3 4.5h10',
     'M6 4.5V3.2a.7.7 0 0 1 .7-.7h2.6a.7.7 0 0 1 .7.7v1.3',
@@ -120,7 +125,8 @@ export const ICON_FALLBACK = {
 };
 
 export function makeUiIcon(doc, kind, size = 14) {
-  const paths = ICON_PATHS[kind];
+  const spec = ICON_PATHS[kind];
+  const paths = Array.isArray(spec) ? spec : spec?.paths;
   if (!paths || typeof doc?.createElementNS !== 'function') {
     const span = doc.createElement('span');
     span.className = 'cg-so-ai-ico-fallback';
@@ -128,12 +134,12 @@ export function makeUiIcon(doc, kind, size = 14) {
     return span;
   }
   const svg = doc.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('viewBox', Array.isArray(spec) ? '0 0 16 16' : (spec.viewBox || '0 0 16 16'));
   svg.setAttribute('width', String(size));
   svg.setAttribute('height', String(size));
   svg.setAttribute('fill', 'none');
   svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '1.5');
+  svg.setAttribute('stroke-width', Array.isArray(spec) ? '1.5' : (spec.strokeWidth || '1.5'));
   svg.setAttribute('stroke-linecap', 'round');
   svg.setAttribute('stroke-linejoin', 'round');
   svg.setAttribute('aria-hidden', 'true');

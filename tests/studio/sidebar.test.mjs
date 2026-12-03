@@ -168,6 +168,7 @@ test('sidebar uses a compact iconic Library Manager trigger, unifies all library
   assert.doesNotMatch(src, /设计变量|cd-vars|renderDesignVariablesSection/, 'design variables section must stay removed');
   assert.doesNotMatch(src, /SECONDARY_TABS|cg-side-more|cg-pool-drawer/, 'unused RNL netlist/symbol/pool drawers must stay removed');
   assert.doesNotMatch(src, /cg-exp-flat-hint|打开 1G 12-bit ADC|open-local-library|open-remote-library|open-local-import/, 'bulky sidebar buttons and demo hint must stay removed');
+  assert.doesNotMatch(src, /cg-sidebar-width-toggle|widthToggle/, 'redundant sidebar widen button must stay removed');
   assert.match(src, /cg-lib-icon-btn/);
   assert.match(src, /open-library-manager/);
   assert.match(libPanel, /本地电路库/);

@@ -271,7 +271,7 @@
   display: grid;
   gap: 8px;
   padding: 9px 10px;
-  background: #fbfdfc;
+  background: var(--cd-surface-subtle, #fbfdfc);
   border-bottom: 1px solid var(--cd-line, #d8e3dd);
   max-height: 300px;
   overflow: auto;
@@ -672,7 +672,7 @@
   margin: 0;
   padding: 7px 9px;
   border-radius: 6px;
-  background: #f5f9f7;
+  background: var(--cd-surface-inset, #f5f9f7);
   border: 1px solid var(--cd-line-soft, #e6efea);
   overflow: auto;
   font: 11px/1.45 var(--cd-font-mono, ui-monospace, monospace);

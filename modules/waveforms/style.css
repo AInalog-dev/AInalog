@@ -10,7 +10,7 @@
   --wf-accent: var(--cd-accent, #178868);
   --wf-accent-soft: var(--cd-accent-soft, #e7f6f0);
   --wf-accent-line: var(--cd-accent-line, #afd8c7);
-  --wf-plot-bg: #fcfdfc;
+  --wf-plot-bg: var(--cd-surface-inset, #fcfdfc);
   box-sizing: border-box;
   background: var(--wf-bg);
   color: var(--wf-text);
@@ -20,8 +20,9 @@
   font: 12.5px/1.5 var(--cd-font-sans, -apple-system, BlinkMacSystemFont, 'PingFang SC', system-ui, sans-serif);
   min-width: 0;
 }
-.wf-panel[data-wf-theme="dark"] {
-  --wf-plot-bg: #0e1820;
+.wf-panel[data-wf-theme="dark"],
+body[data-background="dark"] .wf-panel {
+  --wf-plot-bg: #141920;
 }
 .wf-panel * { box-sizing: border-box; }
 .wf-panel h2 { font-size: 15px; font-weight: 650; margin: 0; color: var(--wf-text); }
@@ -328,6 +329,41 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.cd-ms-cmp-btn {
+  width: 100%;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--cd-line, #d8e3dd);
+  border-radius: 5px;
+  background: var(--cd-surface, #ffffff);
+  color: var(--cd-ink-2, #3c545d);
+  font: 500 10.5px/1 var(--cd-font-sans, system-ui, sans-serif);
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.cd-ms-cmp-btn:hover {
+  background: var(--cd-surface-hover, #e8f3ee);
+  border-color: var(--cd-accent-line, #afd8c7);
+  color: var(--cd-accent-ink, #115e48);
+}
+.cd-ms-cmp-btn.is-active {
+  background: var(--cd-accent-soft, #e7f6f0);
+  border-color: var(--cd-accent-line, #afd8c7);
+  color: var(--cd-accent-ink, #115e48);
+  font-weight: 600;
+}
+.cd-ms-cmp-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cd-ms-root[data-rail="top"] .cd-ms-cmp-btn {
+  width: auto;
+}
 .cd-ms-toggles {
   display: flex;
   flex-direction: column;
@@ -418,7 +454,7 @@
   overflow-x: auto;
   gap: 6px;
   padding: 4px 8px;
-  background: #fafdfb;
+  background: var(--cd-surface-subtle, #fafdfb);
   border-bottom: 1px solid var(--cd-line-soft, #e6efea);
   scrollbar-width: thin;
 }
@@ -473,7 +509,7 @@
 .cd-ms-strip {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--cd-border-subtle, #e6ebf0);
+  border: 1px solid var(--cd-line-soft, #e6ebf0);
   border-radius: 4px;
   background: var(--cd-surface, #ffffff);
   overflow: hidden;
@@ -494,8 +530,8 @@
   scrollbar-width: none;
   gap: 8px;
   padding: 2px 7px;
-  background: var(--cd-surface-soft, #f6f8fa);
-  border-bottom: 1px solid var(--cd-border-subtle, #e6ebf0);
+  background: var(--cd-surface-subtle, #f6f8fa);
+  border-bottom: 1px solid var(--cd-line-soft, #e6ebf0);
 }
 .cd-ms-strip-head::-webkit-scrollbar { display: none; }
 .cd-ms-legend-item {
@@ -511,6 +547,20 @@
   height: 2.5px;
   border-radius: 2px;
   flex: none;
+}
+.cd-ms-swatch.is-dashed {
+  height: 0;
+  border-radius: 0;
+  background: transparent !important;
+  border-top: 2px dashed currentColor;
+  opacity: 0.72;
+}
+.cd-ms-legend-item.is-dashed .cd-ms-tr-name {
+  font-weight: 500;
+  color: var(--cd-ink-muted, #576870);
+}
+.cd-ms-legend-item.is-dashed .cd-ms-tr-val {
+  color: var(--cd-ink-muted, #60767e);
 }
 .cd-ms-tr-name { font-weight: 600; color: var(--cd-ink, #1f2328); }
 .cd-ms-tr-val {
@@ -549,14 +599,14 @@
 .cd-ms-op-table th:nth-child(2),
 .cd-ms-op-table td:nth-child(2) { text-align: left; }
 .cd-ms-op-table thead th {
-  background: var(--cd-surface-soft, #f6f8fa);
-  color: var(--cd-ink-muted, #656d76);
+  background: var(--cd-surface-subtle, #f6f8fa);
+  color: var(--cd-muted, #656d76);
   font-family: var(--cd-font-sans, system-ui, sans-serif);
   font-weight: 600;
-  border-bottom: 1px solid var(--cd-border, #d8dee4);
+  border-bottom: 1px solid var(--cd-line, #d8dee4);
 }
-.cd-ms-op-table td.is-sat { color: var(--cd-ok-ink, #0f5f41); font-weight: 600; }
-.cd-ms-op-table td.is-warn { color: var(--cd-amber-ink, #8a4408); font-weight: 600; }
+.cd-ms-op-table td.is-sat { color: var(--cd-accent-ink, #0f5f41); font-weight: 600; }
+.cd-ms-op-table td.is-warn { color: var(--cd-warn-ink, #8a4408); font-weight: 600; }
 .cd-ms-tool-btn.is-active {
   background: var(--cd-accent-soft, #e7f6f0);
   color: var(--cd-accent-ink, #115e48);

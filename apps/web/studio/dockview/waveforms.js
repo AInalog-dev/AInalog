@@ -8,6 +8,7 @@ const THEME_KEY='chipdock.waveform.theme';
 export function projectRuns(jobs,projectId){return jobs.filter(job=>(job.associated_project_id||job.project_id)===projectId);}
 
 function readSavedTheme(){
+  if(typeof document!=='undefined'&&document.body?.dataset?.background==='dark')return 'dark';
   try{return localStorage.getItem(THEME_KEY)==='dark'?'dark':'light';}catch{return 'light';}
 }
 
@@ -106,6 +107,15 @@ export function mount(host,{api=waveformAPI(),labels={}}={}){
     themeBtn.setAttribute('aria-label',themeBtn.title);
   };
   syncThemeButton();
+  let bodyThemeObserver=null;
+  if(typeof MutationObserver==='function'&&document.body){
+    bodyThemeObserver=new MutationObserver(()=>{
+      const next=document.body.dataset.background==='dark'?'dark':'light';
+      panel.setTheme(next);
+      syncThemeButton();
+    });
+    bodyThemeObserver.observe(document.body,{attributes:true,attributeFilter:['data-background']});
+  }
   const syncProbeButtons=()=>{vProbeBtn.classList.toggle('is-active',mode==='voltage');vProbeBtn.setAttribute('aria-pressed',String(mode==='voltage'));iProbeBtn.classList.toggle('is-active',mode==='current');iProbeBtn.setAttribute('aria-pressed',String(mode==='current'));};
   syncProbeButtons();
   quickBar.append(quickTraces,quickActions);
@@ -253,7 +263,7 @@ export function mount(host,{api=waveformAPI(),labels={}}={}){
     dcCtrl.setConfig(dcConfig);
     host.setSchematicDcAnnotation?.(dcData,dcConfig);
   }
-  const controller={setPlotMode(value){mode=value;syncProbeButtons();},openWindow(){slot.setVisible(true);plot.focus();return {opened:true};},onSelection(ctx){void panel.probe(ctx);},setDcAnnotation,destroy(){if(destroyed)return;destroyed=true;railObserver?.disconnect();dcCtrl.destroy();density.destroy();unsubscribe();statusObserver.disconnect();choiceObserver.disconnect();listeners.forEach(fn=>fn());unregister.forEach(fn=>fn?.());for(const d of dialogs){if(d.open)d.close();d.remove();}quickBar.remove();expandedTools.remove();expandedDock.remove();panel.destroy();css.remove();}};
+  const controller={setPlotMode(value){mode=value;syncProbeButtons();},openWindow(){slot.setVisible(true);plot.focus();return {opened:true};},onSelection(ctx){void panel.probe(ctx);},setDcAnnotation,destroy(){if(destroyed)return;destroyed=true;bodyThemeObserver?.disconnect();railObserver?.disconnect();dcCtrl.destroy();density.destroy();unsubscribe();statusObserver.disconnect();choiceObserver.disconnect();listeners.forEach(fn=>fn());unregister.forEach(fn=>fn?.());for(const d of dialogs){if(d.open)d.close();d.remove();}quickBar.remove();expandedTools.remove();expandedDock.remove();panel.destroy();css.remove();}};
   const detach=host.plot.attach(controller);
   return {controller,setDcAnnotation,destroy(){detach?.();}};
 }

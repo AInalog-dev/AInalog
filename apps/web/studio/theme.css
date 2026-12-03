@@ -84,6 +84,75 @@ body.ic-studio.ic-dockview {
   --netlist-rnl: #e8f7f0;
 }
 
+/* Full Night Mode across all ChipDock panels, Dockview chrome, and schematic canvas */
+body.ic-studio.ic-dockview[data-background="dark"] {
+  color-scheme: dark;
+  /* Core dark surfaces (deep graphite-slate ceramic) */
+  --cd-shell: #0f1318;
+  --cd-surface: #171c22;
+  --cd-surface-subtle: #1d242c;
+  --cd-surface-inset: #13181e;
+  --cd-surface-hover: #242e38;
+  --cd-surface-active: #1d352e;
+
+  /* Ink & typography */
+  --cd-ink: #e4edf2;
+  --cd-ink-2: #bac8d1;
+  --cd-muted: #8a9ba8;
+  --cd-subtle: #697987;
+
+  /* Borders & shadows */
+  --cd-line: #2a3440;
+  --cd-line-soft: #222b35;
+  --cd-line-strong: #394756;
+  --cd-shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.03);
+  --cd-shadow-float: 0 18px 48px rgba(0, 0, 0, 0.6), 0 4px 14px rgba(0, 0, 0, 0.4);
+  --cd-shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.55);
+
+  /* Brand & semantic accents tuned for dark contrast */
+  --cd-accent: #22b086;
+  --cd-accent-hover: #2bc497;
+  --cd-accent-ink: #6ce5be;
+  --cd-accent-soft: #17332b;
+  --cd-accent-line: #285d4d;
+
+  --cd-info: #60a5fa;
+  --cd-info-soft: #17273c;
+  --cd-info-line: #2b4c74;
+
+  --cd-warn: #e59a38;
+  --cd-warn-ink: #f7c77c;
+  --cd-warn-soft: #312516;
+  --cd-warn-line: #5b4120;
+
+  --cd-err: #ef6461;
+  --cd-err-ink: #fca5a5;
+  --cd-err-soft: #351b1c;
+  --cd-err-line: #662f32;
+
+  /* RNL shell & schematic dark canvas tokens */
+  --panel: var(--cd-surface);
+  --bg: var(--cd-surface-subtle);
+  --fg: var(--cd-ink);
+  --muted: var(--cd-muted);
+  --line: var(--cd-line);
+  --hover: var(--cd-surface-hover);
+  --tab: var(--cd-surface);
+  --accent: var(--cd-accent);
+  --error: var(--cd-err);
+  --warning: var(--cd-warn);
+  --hint: var(--cd-accent);
+  --canvas: #141920;
+  --drawing-background: #141920;
+  --grid-dot: #4b5563;
+  --grid-line: #1f2630;
+  --grid-major: #2c3542;
+  --grid-axis: #64748b;
+  --netlist-background: #141920;
+  --netlist-text: #d8e4ec;
+  --netlist-rnl: #173028;
+}
+
 /* Consistent focus ring across all workbench controls */
 body.ic-studio :is(button, input, select, textarea, summary, a):focus-visible {
   outline: 2px solid var(--cd-accent);

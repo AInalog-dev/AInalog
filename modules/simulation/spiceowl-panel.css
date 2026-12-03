@@ -290,7 +290,7 @@
   padding: 7px 10px;
   border: 1px solid var(--so-line);
   border-radius: 8px;
-  background: #fbfdfc;
+  background: var(--cd-surface-subtle, #fbfdfc);
 }
 .cg-so-circuit-strip-meta {
   display: flex;
@@ -328,8 +328,8 @@
   background: var(--so-err-bg);
 }
 .cg-so-panel .cg-so-danger:hover:not(:disabled) {
-  background: #fde4df;
-  border-color: #d98276;
+  background: var(--cd-err-soft, #fde4df);
+  border-color: var(--cd-err, #d98276);
   color: var(--so-err-ink);
 }
 .cg-so-dot {
@@ -337,7 +337,7 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #b6c4c9;
+  background: var(--cd-subtle, #b6c4c9);
   flex: none;
 }
 .cg-so-dot.is-ok { background: var(--so-brand); }
@@ -351,7 +351,7 @@
   gap: 8px;
 }
 .cg-so-hero {
-  background: linear-gradient(155deg, #f5fbf8 0%, #ffffff 72%);
+  background: linear-gradient(155deg, var(--cd-surface-subtle, #f5fbf8) 0%, var(--cd-surface, #ffffff) 72%);
   border-color: var(--so-line);
 }
 .cg-so-head {

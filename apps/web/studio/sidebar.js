@@ -36,18 +36,17 @@ export function mountSchematicSidebar({
   const hideBtn=document.getElementById('hide-sidebar');
   if(!app||!sidebar||!vsplit||!paneFiles||!sideHead||!viewTabs)return {refresh(){},destroy(){}};
 
-  let disposed=false,query='',lastDocRef=null,lastDocPath=null,lastDiagnosticsKey='',savedNormalWidth=SIDEBAR_DEFAULT_WIDTH;
+  let disposed=false,query='',lastDocRef=null,lastDocPath=null,lastDiagnosticsKey='';
   const expandedPaths=new Set(['0']);
 
   const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
 
-  // --- 1. Resizable width helpers + 1-click wide/narrow toggle ---
+  // --- 1. Resizable sidebar width helpers (drag or double-click splitter) ---
   function applyWidth(px,{persist=false}={}){
     const clamped=clampSidebarWidth(px,app.clientWidth);
     setSidebarWidth(clamped);
     document.documentElement.style.setProperty('--sidebar-w',`${clamped}px`);
     if(persist)save('sidebar-width',clamped);
-    updateWideButton(clamped);
     return clamped;
   }
 
@@ -57,33 +56,6 @@ export function mountSchematicSidebar({
     const cssVal=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sidebar-w'));
     return Number.isFinite(cssVal)&&cssVal>0?Math.round(cssVal):SIDEBAR_DEFAULT_WIDTH;
   }
-
-  const widthToggle=el('button','↔','cg-side-icon-btn');
-  widthToggle.type='button';
-  widthToggle.id='cg-sidebar-width-toggle';
-  widthToggle.title='加宽侧边栏方便阅读网表（也可拖动右侧分隔线或双击分隔线）';
-  widthToggle.setAttribute('aria-label','切换侧边栏宽窄');
-
-  function updateWideButton(width=currentSidebarWidth()){
-    const wideThreshold=Math.max(360,Math.round((app.clientWidth||900)*0.36));
-    const isWide=width>=wideThreshold;
-    widthToggle.classList.toggle('is-wide',isWide);
-    widthToggle.textContent=isWide?'⇥':'↔';
-    widthToggle.title=isWide?'恢复标准侧边栏宽度（也可拖动分隔线）':'加宽侧边栏以完整阅读网表（也可拖动分隔线）';
-  }
-
-  widthToggle.addEventListener('click',()=>{
-    const now=currentSidebarWidth();
-    const wide=computeWideSidebarWidth(app.clientWidth);
-    const wideThreshold=Math.max(360,Math.round((app.clientWidth||900)*0.36));
-    if(now>=wideThreshold){
-      applyWidth(Math.min(savedNormalWidth,320),{persist:true});
-    }else{
-      savedNormalWidth=Math.max(240,Math.min(now,320));
-      applyWidth(wide,{persist:true});
-    }
-    window.dispatchEvent(new Event('resize'));
-  });
 
   const onSplitterDoubleClick=()=>{
     if(upright.matches)return;
@@ -108,14 +80,13 @@ export function mountSchematicSidebar({
           document.documentElement.style.setProperty('--sidebar-w',`${clamped}px`);
           save('sidebar-width',clamped);
         }
-        updateWideButton(clamped);
       }
       window.dispatchEvent(new Event('resize'));
     });
   };
   vsplit.addEventListener('pointerup',onSplitterPointerUp);
   vsplit.addEventListener('pointercancel',onSplitterPointerUp);
-  vsplit.title='拖动调整侧边栏宽度（双击切换宽/窄）';
+  vsplit.title='拖动调整侧边栏宽度';
 
   const appResizeObserver=new ResizeObserver(()=>{
     if(disposed||upright.matches||app.classList.contains('sidebar-hidden'))return;
@@ -123,7 +94,6 @@ export function mountSchematicSidebar({
     if(Number.isFinite(cssVal)&&cssVal>0){
       const clamped=clampSidebarWidth(cssVal,app.clientWidth);
       if(clamped<cssVal-1)document.documentElement.style.setProperty('--sidebar-w',`${clamped}px`);
-      updateWideButton(clamped);
     }
   });
   appResizeObserver.observe(app);
@@ -169,11 +139,6 @@ export function mountSchematicSidebar({
     else onOpenLocalLibrary?.();
   });
   sideHead.insertBefore(libIconBtn,viewTabs);
-
-  const headActions=el('div',undefined,'cg-side-head-actions');
-  headActions.append(widthToggle);
-  if(hideBtn)sideHead.insertBefore(headActions,hideBtn);
-  else sideHead.append(headActions);
 
   // Keep the files/explorer pane active; source netlist remains available via the top "源码…" button.
   setPane('files');
@@ -559,7 +524,6 @@ export function mountSchematicSidebar({
       vsplit.removeEventListener('pointercancel',onSplitterPointerUp);
       sidebar.classList.remove('cg-sidebar-clean');
       libIconBtn.remove();
-      headActions.remove();
       explorer.remove();
       for(const node of [...hiddenPool.children])paneFiles.append(node);
       hiddenPool.remove();

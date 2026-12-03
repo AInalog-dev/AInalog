@@ -25,6 +25,99 @@ import {
 } from './dc-annotation.js';
 
 const STRIP_COLORS = ['#d62728', '#1d5fa7', '#0f7a54', '#b45309', '#7c3aed', '#0891b2'];
+const DARK_TRACE_MAP = {
+  '#d62728': '#f87171',
+  '#1d5fa7': '#60a5fa',
+  '#0f7a54': '#34d399',
+  '#b45309': '#fbbf24',
+  '#7c3aed': '#c084fc',
+  '#0891b2': '#22d3ee',
+};
+function resolveTraceColor(hex, dark) {
+  if (!dark) return hex;
+  return DARK_TRACE_MAP[String(hex || '').toLowerCase()] || hex;
+}
+
+export function formatComparisonTag(label) {
+  const raw = String(label || '').trim();
+  if (!raw) return '上一版';
+  const short = raw.replace(/\s*[（(].*$/, '').trim();
+  return short || raw;
+}
+
+function tracesDiffer(currTrace, prevTrace, isLog = false) {
+  const a = currTrace?.points;
+  const b = prevTrace?.points;
+  if (!Array.isArray(b) || !b.length) return false;
+  if (!Array.isArray(a) || !a.length) return true;
+  let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity;
+  for (const list of [a, b]) {
+    for (const pt of list) {
+      if (!Number.isFinite(pt?.[0]) || !Number.isFinite(pt?.[1])) continue;
+      if (isLog && pt[0] <= 0) continue;
+      const xv = isLog ? Math.log10(pt[0]) : pt[0];
+      if (xv < xMin) xMin = xv;
+      if (xv > xMax) xMax = xv;
+      if (pt[1] < yMin) yMin = pt[1];
+      if (pt[1] > yMax) yMax = pt[1];
+    }
+  }
+  if (!Number.isFinite(xMin) || !Number.isFinite(yMin)) return false;
+  const dx = (xMax - xMin) || 1;
+  const dy = (yMax - yMin) || (Math.abs(yMax) * 0.1) || 1;
+  const na = [];
+  for (const pt of a) {
+    if (!Number.isFinite(pt?.[0]) || !Number.isFinite(pt?.[1])) continue;
+    if (isLog && pt[0] <= 0) continue;
+    na.push([((isLog ? Math.log10(pt[0]) : pt[0]) - xMin) / dx, (pt[1] - yMin) / dy]);
+  }
+  if (!na.length) return true;
+  // Two-pointer window distance in normalized [0,1]x[0,1] plot space:
+  // ignores adaptive SPICE timestep jitter on identical stimuli (e.g. V(vinp))
+  // while reliably catching any visibly distinct curve (>= 1% plot separation).
+  const threshSq = 0.01 * 0.01;
+  let cursor = 0;
+  for (const pt of b) {
+    if (!Number.isFinite(pt?.[0]) || !Number.isFinite(pt?.[1])) continue;
+    if (isLog && pt[0] <= 0) continue;
+    const bx = ((isLog ? Math.log10(pt[0]) : pt[0]) - xMin) / dx;
+    const by = (pt[1] - yMin) / dy;
+    while (cursor + 1 < na.length && na[cursor + 1][0] <= bx) cursor += 1;
+    let bestSq = Infinity;
+    for (let j = cursor; j >= 0 && (bx - na[j][0]) * (bx - na[j][0]) < bestSq; j -= 1) {
+      const d = (bx - na[j][0]) ** 2 + (by - na[j][1]) ** 2;
+      if (d < bestSq) bestSq = d;
+    }
+    for (let j = cursor + 1; j < na.length && (na[j][0] - bx) * (na[j][0] - bx) < bestSq; j += 1) {
+      const d = (bx - na[j][0]) ** 2 + (by - na[j][1]) ** 2;
+      if (d < bestSq) bestSq = d;
+    }
+    if (bestSq > threshSq) return true;
+  }
+  return false;
+}
+
+/**
+ * Return previous-iteration comparison traces that actually differ visually from
+ * the current strip traces (skipping identical stimulus waveforms like V(vinp)).
+ */
+export function visibleComparisonTraces(strip, prevStrip, { isLog = false } = {}) {
+  if (!prevStrip?.traces?.length) return [];
+  const currTraces = strip?.traces || [];
+  const out = [];
+  prevStrip.traces.forEach((tr, idx) => {
+    if (!tr?.points?.length) return;
+    const match = currTraces.find(c => (tr.id && c.id === tr.id) || (tr.label && c.label === tr.label)) || currTraces[idx] || null;
+    if (match && !tracesDiffer(match, tr, isLog)) return;
+    out.push({
+      trace: tr,
+      color: tr.color || match?.color || STRIP_COLORS[idx % STRIP_COLORS.length],
+      unit: tr.unit || match?.unit || strip?.y_unit || '',
+      label: tr.label || match?.label || tr.id || '',
+    });
+  });
+  return out;
+}
 
 export function fmtEng(value, unit = '', sig = 4) {
   if (value === null || value === undefined || !Number.isFinite(value)) return '—';
@@ -120,7 +213,9 @@ export function mountMultiStripView(container, {
   let stripsWrapEl = null;
   let bodyEl = null;
   let resizeObserver = null;
+  let themeObserver = null;
   let densityObserver = null;
+  const isDarkTheme = () => doc?.body?.dataset?.background === 'dark';
 
   function syncHorizontalLayout() {
     const dSize = densityObserver?.getSize?.() || { width: 0, height: 0 };
@@ -222,7 +317,7 @@ export function mountMultiStripView(container, {
     });
   }
 
-  function drawStrip(canvas, strip, view, prevStrip) {
+  function drawStrip(canvas, strip, view, prevTraces = []) {
     const width = canvas.clientWidth || 640;
     const height = canvas.clientHeight || 112;
     const dpr = win?.devicePixelRatio || 1;
@@ -243,14 +338,51 @@ export function mountMultiStripView(container, {
     const plotW = right - left;
     const plotH = bottom - top;
 
-    // Pure white crisp instrument surface
-    c.fillStyle = '#ffffff';
+    const dark = isDarkTheme();
+    const theme = dark ? {
+      bg: '#141920',
+      frame: '#293440',
+      band: 'rgba(96, 165, 250, 0.09)',
+      zero: '#3b4a5c',
+      grid: '#1e2732',
+      gridMinor: '#19212b',
+      gridMajor: '#25303d',
+      axis: '#94a3b8',
+      unit: '#9fb0c2',
+      refDefault: '#64748b',
+      markerHalo: '#141920',
+      markerBg: 'rgba(20, 25, 32, 0.92)',
+      markerBorder: '#334152',
+      markerText: '#e2e8f0',
+      cursorA: '#60a5fa',
+      cursorB: '#fbbf24',
+    } : {
+      bg: '#ffffff',
+      frame: '#d8dee4',
+      band: 'rgba(29, 95, 167, 0.045)',
+      zero: '#cbd5e1',
+      grid: '#edf1f5',
+      gridMinor: '#f2f5f8',
+      gridMajor: '#e5ebf1',
+      axis: '#57606a',
+      unit: '#656d76',
+      refDefault: '#94a3b8',
+      markerHalo: '#ffffff',
+      markerBg: 'rgba(255, 255, 255, 0.92)',
+      markerBorder: '#cbd5e1',
+      markerText: '#1f2328',
+      cursorA: '#2563eb',
+      cursorB: '#d97706',
+    };
+
+    // Instrument plot surface
+    c.fillStyle = theme.bg;
     c.fillRect(0, 0, width, height);
 
     // Compute X & Y domain across current + optional previous comparison traces
     let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity;
     const allTraces = [...(strip.traces || [])];
-    if (prevStrip?.traces) allTraces.push(...prevStrip.traces);
+    if (prevTraces.length) allTraces.push(...prevTraces.map(item => item.trace));
     for (const tr of allTraces) {
       for (const pt of tr.points || []) {
         if (!Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) continue;
@@ -288,7 +420,7 @@ export function mountMultiStripView(container, {
     canvas._plotBounds = { left, right };
 
     // Subtle plot box
-    c.strokeStyle = '#d8dee4';
+    c.strokeStyle = theme.frame;
     c.lineWidth = 1;
     c.strokeRect(left + 0.5, top + 0.5, plotW - 1, plotH - 1);
 
@@ -297,7 +429,7 @@ export function mountMultiStripView(container, {
       const bx0 = Math.max(left, Math.min(right, xMap(band.x0)));
       const bx1 = Math.max(left, Math.min(right, xMap(band.x1)));
       if (bx1 > bx0) {
-        c.fillStyle = band.color || 'rgba(29, 95, 167, 0.045)';
+        c.fillStyle = dark ? theme.band : (band.color || theme.band);
         c.fillRect(bx0, top + 1, bx1 - bx0, plotH - 2);
       }
     }
@@ -310,10 +442,10 @@ export function mountMultiStripView(container, {
     for (const yv of yTicks) {
       const py = Math.round(yMap(yv)) + 0.5;
       if (py < top + 4 || py > bottom - 4) continue;
-      c.strokeStyle = yv === 0 ? '#cbd5e1' : '#edf1f5';
+      c.strokeStyle = yv === 0 ? theme.zero : theme.grid;
       c.lineWidth = 1;
       c.beginPath(); c.moveTo(left + 1, py); c.lineTo(right - 1, py); c.stroke();
-      c.fillStyle = '#57606a';
+      c.fillStyle = theme.axis;
       c.fillText(fmtAxisTick(yv, strip.y_unit || '', false), left - 6, py);
     }
 
@@ -321,7 +453,7 @@ export function mountMultiStripView(container, {
     if (strip.y_unit) {
       c.textAlign = 'left';
       c.textBaseline = 'top';
-      c.fillStyle = '#656d76';
+      c.fillStyle = theme.unit;
       c.font = '600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
       c.fillText(strip.y_unit, 6, top + 2);
     }
@@ -332,7 +464,7 @@ export function mountMultiStripView(container, {
     c.textBaseline = 'top';
     if (isLog) {
       const { major, minor } = logTicks(xMin, xMax);
-      c.strokeStyle = '#f2f5f8';
+      c.strokeStyle = theme.gridMinor;
       c.lineWidth = 1;
       for (const mv of minor) {
         const px = Math.round(xMap(mv)) + 0.5;
@@ -343,11 +475,11 @@ export function mountMultiStripView(container, {
       for (const xv of major) {
         const px = Math.round(xMap(xv)) + 0.5;
         if (px <= left + 1 || px >= right - 1) continue;
-        c.strokeStyle = '#e5ebf1';
+        c.strokeStyle = theme.gridMajor;
         c.beginPath(); c.moveTo(px, top + 1); c.lineTo(px, bottom - 1); c.stroke();
         const txt = fmtAxisTick(xv, view.x_unit || '', true);
         if (px - lastX > 32) {
-          c.fillStyle = '#57606a';
+          c.fillStyle = theme.axis;
           c.fillText(txt, px, bottom + 4);
           lastX = px;
         }
@@ -358,11 +490,11 @@ export function mountMultiStripView(container, {
       for (const xv of xTicks) {
         const px = Math.round(xMap(xv)) + 0.5;
         if (px < left + 1 || px > right - 1) continue;
-        c.strokeStyle = '#edf1f5';
+        c.strokeStyle = theme.grid;
         c.beginPath(); c.moveTo(px, top + 1); c.lineTo(px, bottom - 1); c.stroke();
         const txt = fmtAxisTick(xv, view.x_unit || '', false);
         if (px - lastX > 40) {
-          c.fillStyle = '#57606a';
+          c.fillStyle = theme.axis;
           c.fillText(txt, Math.max(left + 16, Math.min(right - 16, px)), bottom + 4);
           lastX = px;
         }
@@ -372,7 +504,7 @@ export function mountMultiStripView(container, {
     // X-axis unit label at bottom-left
     if (view.x_label) {
       c.textAlign = 'left';
-      c.fillStyle = '#656d76';
+      c.fillStyle = theme.unit;
       c.fillText(view.x_label, 6, bottom + 4);
     }
 
@@ -402,14 +534,14 @@ export function mountMultiStripView(container, {
     }
 
     // Previous-iteration comparison traces (crisp dashed overlay)
-    if (prevStrip?.traces) {
-      prevStrip.traces.forEach((tr, idx) => {
+    if (prevTraces.length) {
+      prevTraces.forEach(({ trace: tr, color }) => {
         if (!tr.points?.length) return;
         c.save();
         c.setLineDash([4, 3]);
-        c.strokeStyle = tr.color || STRIP_COLORS[idx % STRIP_COLORS.length];
-        c.globalAlpha = 0.42;
-        c.lineWidth = 1.4;
+        c.strokeStyle = resolveTraceColor(color, dark);
+        c.globalAlpha = dark ? 0.56 : 0.48;
+        c.lineWidth = 1.45;
         c.beginPath();
         tr.points.forEach((pt, pi) => {
           const px = xMap(pt[0]), py = yMap(pt[1]);
@@ -426,7 +558,7 @@ export function mountMultiStripView(container, {
       const isProbed = Boolean(probedNode && tr.node && tr.node.toLowerCase() === probedNode.toLowerCase());
       const hasAnyProbed = Boolean(probedNode && (strip.traces || []).some(t => t.node && t.node.toLowerCase() === probedNode.toLowerCase()));
       c.save();
-      c.strokeStyle = tr.color || STRIP_COLORS[idx % STRIP_COLORS.length];
+      c.strokeStyle = resolveTraceColor(tr.color || STRIP_COLORS[idx % STRIP_COLORS.length], dark);
       c.lineWidth = isProbed ? 2.8 : (hasAnyProbed ? 1.45 : 1.85);
       if (hasAnyProbed && !isProbed) c.globalAlpha = 0.52;
       c.lineJoin = 'round';
@@ -445,9 +577,10 @@ export function mountMultiStripView(container, {
       if (!Number.isFinite(mk.x) || !Number.isFinite(mk.y)) continue;
       const mx = xMap(mk.x), my = yMap(mk.y);
       if (mx < left || mx > right) continue;
+      const mkColor = resolveTraceColor(mk.color || '#1d5fa7', dark);
       c.save();
-      c.fillStyle = mk.color || '#1d5fa7';
-      c.strokeStyle = '#ffffff';
+      c.fillStyle = mkColor;
+      c.strokeStyle = theme.markerHalo;
       c.lineWidth = 1.5;
       c.beginPath(); c.arc(mx, my, 3.5, 0, Math.PI * 2); c.fill(); c.stroke();
       if (mk.label) {
@@ -455,12 +588,12 @@ export function mountMultiStripView(container, {
         const tw = c.measureText(mk.label).width;
         const bx = Math.max(left + 4, Math.min(right - tw - 12, mx + 6));
         const by = Math.max(top + 4, Math.min(bottom - 18, my - 15));
-        c.fillStyle = 'rgba(255, 255, 255, 0.92)';
-        c.strokeStyle = '#cbd5e1';
+        c.fillStyle = theme.markerBg;
+        c.strokeStyle = theme.markerBorder;
         c.lineWidth = 1;
         c.fillRect(bx, by, tw + 8, 15);
         c.strokeRect(bx, by, tw + 8, 15);
-        c.fillStyle = mk.color || '#1f2328';
+        c.fillStyle = mkColor || theme.markerText;
         c.textAlign = 'left';
         c.textBaseline = 'middle';
         c.fillText(mk.label, bx + 4, by + 7.5);
@@ -468,8 +601,8 @@ export function mountMultiStripView(container, {
       c.restore();
     }
 
-    // Synchronized Cursors A (cobalt) & B (amber)
-    for (const [cxVal, color, tag] of [[cursorA, '#2563eb', 'A'], [cursorB, '#d97706', 'B']]) {
+    // Synchronized Cursors A & B
+    for (const [cxVal, color, tag] of [[cursorA, theme.cursorA, 'A'], [cursorB, theme.cursorB, 'B']]) {
       if (!Number.isFinite(cxVal)) continue;
       const cx = Math.round(xMap(cxVal)) + 0.5;
       if (cx < left || cx > right) continue;
@@ -479,13 +612,26 @@ export function mountMultiStripView(container, {
       if (tag === 'B') c.setLineDash([3, 3]);
       c.beginPath(); c.moveTo(cx, top + 1); c.lineTo(cx, bottom - 1); c.stroke();
       c.setLineDash([]);
-      // Draw crisp intercept dots on each trace
+      // Draw subtle hollow intercept rings on dashed comparison traces
+      for (const { trace: tr, color: trCol } of prevTraces) {
+        const yv = sampleSeries(tr.points, cxVal, isLog);
+        if (yv === null) continue;
+        const py = yMap(yv);
+        c.save();
+        c.fillStyle = theme.markerHalo;
+        c.strokeStyle = resolveTraceColor(trCol, dark);
+        c.globalAlpha = 0.78;
+        c.lineWidth = 1.3;
+        c.beginPath(); c.arc(cx, py, 2.7, 0, Math.PI * 2); c.fill(); c.stroke();
+        c.restore();
+      }
+      // Draw crisp intercept dots on each primary trace
       (strip.traces || []).forEach((tr, idx) => {
         const yv = sampleSeries(tr.points, cxVal, isLog);
         if (yv === null) return;
         const py = yMap(yv);
-        c.fillStyle = tr.color || STRIP_COLORS[idx % STRIP_COLORS.length];
-        c.strokeStyle = '#ffffff';
+        c.fillStyle = resolveTraceColor(tr.color || STRIP_COLORS[idx % STRIP_COLORS.length], dark);
+        c.strokeStyle = theme.markerHalo;
         c.lineWidth = 1.2;
         c.beginPath(); c.arc(cx, py, 3, 0, Math.PI * 2); c.fill(); c.stroke();
       });
@@ -682,14 +828,20 @@ export function mountMultiStripView(container, {
     }
 
     for (const item of stripCanvases) {
-      const { canvas, strip, prevStrip, valueNodes } = item;
+      const { canvas, strip, prevTraces, valueNodes, prevValueNodes } = item;
       (strip.traces || []).forEach((tr, idx) => {
         const node = valueNodes[idx];
         if (!node) return;
         const yv = Number.isFinite(xA) ? sampleSeries(tr.points, xA, isLog) : null;
         node.textContent = fmtEng(yv, tr.unit || strip.y_unit || '', 4);
       });
-      drawStrip(canvas, strip, view, prevStrip);
+      prevTraces.forEach((pItem, idx) => {
+        const node = prevValueNodes[idx];
+        if (!node) return;
+        const yv = Number.isFinite(xA) ? sampleSeries(pItem.trace.points, xA, isLog) : null;
+        node.textContent = fmtEng(yv, pItem.unit, 4);
+      });
+      drawStrip(canvas, strip, view, prevTraces);
     }
     updateInspector(view, xA);
   }
@@ -751,16 +903,24 @@ export function mountMultiStripView(container, {
       railFoot.append(dcControl.element);
     }
 
-    const toggles = el('div', 'cd-ms-toggles');
+    // Always-visible dashed baseline comparison toggle in left rail (works in both compact & expanded modes)
     if (data.previous_iteration) {
-      const cmpLabel = el('label', 'cd-ms-check');
-      const cmpInput = doc.createElement('input');
-      cmpInput.type = 'checkbox';
-      cmpInput.checked = comparePrev;
-      cmpInput.onchange = () => { comparePrev = cmpInput.checked; render(); };
-      cmpLabel.append(cmpInput, doc.createTextNode('对比 v1'));
-      toggles.append(cmpLabel);
+      const fullPrevLabel = data.previous_iteration.label || '上一版';
+      const shortPrevLabel = formatComparisonTag(fullPrevLabel);
+      const cmpBtn = el('button', 'cd-ms-cmp-btn' + (comparePrev ? ' is-active' : ''));
+      cmpBtn.type = 'button';
+      cmpBtn.dataset.action = 'toggle-compare';
+      cmpBtn.setAttribute('aria-pressed', String(comparePrev));
+      cmpBtn.title = `切换虚线对照：${fullPrevLabel}`;
+      const cmpSwatch = el('span', 'cd-ms-swatch is-dashed');
+      cmpSwatch.style.borderTopColor = comparePrev ? 'currentColor' : '#83979f';
+      const cmpText = el('span', 'cd-ms-cmp-text', `${shortPrevLabel}：${comparePrev ? '开' : '关'}`);
+      cmpBtn.append(cmpSwatch, cmpText);
+      cmpBtn.onclick = () => { comparePrev = !comparePrev; render(); };
+      railFoot.append(cmpBtn);
     }
+
+    const toggles = el('div', 'cd-ms-toggles');
     const annLabel = el('label', 'cd-ms-check');
     const annInput = doc.createElement('input');
     annInput.type = 'checkbox';
@@ -905,17 +1065,23 @@ export function mountMultiStripView(container, {
     body.append(cursorLine);
 
     const prevView = prevViewFor(view.id);
+    const fullPrevLabel = data.previous_iteration?.label || '';
+    const prevTag = formatComparisonTag(fullPrevLabel);
     const stripsWrap = el('div', 'cd-ms-strips');
     stripsWrapEl = stripsWrap;
     (view.strips || []).forEach((strip, si) => {
       const prevStrip = prevView?.strips?.[si] || null;
+      const prevTraces = visibleComparisonTraces(strip, prevStrip, { isLog: view.x_scale === 'log' });
       const stripEl = el('div', 'cd-ms-strip');
 
-      // Inline strip header: colored line legends + live Cursor A exact value
+      // Inline strip header: colored solid + dashed comparison legends + live Cursor A exact values
       const head = el('div', 'cd-ms-strip-head');
       const valueNodes = [];
+      const prevValueNodes = [];
+      const multiTrace = (strip.traces || []).length > 1;
+      const dark = isDarkTheme();
       (strip.traces || []).forEach((tr, ti) => {
-        const color = tr.color || STRIP_COLORS[ti % STRIP_COLORS.length];
+        const color = resolveTraceColor(tr.color || STRIP_COLORS[ti % STRIP_COLORS.length], dark);
         const isProbed = Boolean(probedNode && tr.node && tr.node.toLowerCase() === probedNode.toLowerCase());
         const leg = el('span', 'cd-ms-legend-item' + (isProbed ? ' is-probed' : ''));
         const swatch = el('span', 'cd-ms-swatch');
@@ -923,6 +1089,19 @@ export function mountMultiStripView(container, {
         const nameSpan = el('span', 'cd-ms-tr-name', isProbed ? `★ ${tr.label}` : tr.label);
         const valSpan = el('span', 'cd-ms-tr-val', '—');
         valueNodes.push(valSpan);
+        leg.append(swatch, nameSpan, valSpan);
+        head.append(leg);
+      });
+      prevTraces.forEach((pItem) => {
+        const leg = el('span', 'cd-ms-legend-item is-dashed');
+        leg.dataset.comparison = 'previous';
+        leg.title = fullPrevLabel ? `虚线对照：${fullPrevLabel}` : `虚线对照：${prevTag}`;
+        const swatch = el('span', 'cd-ms-swatch is-dashed');
+        swatch.style.borderTopColor = resolveTraceColor(pItem.color, dark);
+        const labelText = multiTrace && pItem.label ? `${pItem.label} (${prevTag})` : prevTag;
+        const nameSpan = el('span', 'cd-ms-tr-name', labelText);
+        const valSpan = el('span', 'cd-ms-tr-val', '—');
+        prevValueNodes.push(valSpan);
         leg.append(swatch, nameSpan, valSpan);
         head.append(leg);
       });
@@ -947,7 +1126,7 @@ export function mountMultiStripView(container, {
       });
       stripEl.append(canvas);
       stripsWrap.append(stripEl);
-      stripCanvases.push({ canvas, strip, prevStrip, valueNodes });
+      stripCanvases.push({ canvas, strip, prevTraces, valueNodes, prevValueNodes });
     });
 
     body.append(stripsWrap);
@@ -986,6 +1165,16 @@ export function mountMultiStripView(container, {
         }
       });
       resizeObserver.observe(root);
+    } catch {}
+  }
+
+  const MutObs = win?.MutationObserver || globalThis.MutationObserver;
+  if (typeof MutObs === 'function' && doc?.body) {
+    try {
+      themeObserver = new MutObs(() => {
+        if (!disposed) render();
+      });
+      themeObserver.observe(doc.body, { attributes: true, attributeFilter: ['data-background'] });
     } catch {}
   }
 
@@ -1128,6 +1317,8 @@ export function mountMultiStripView(container, {
       densityObserver = null;
       resizeObserver?.disconnect?.();
       resizeObserver = null;
+      themeObserver?.disconnect?.();
+      themeObserver = null;
       root.remove();
     },
   });
