@@ -5,6 +5,22 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <base href="../vendor/rnl-viewer/">
 <title>ChipDock</title>
+<script type="importmap">
+{
+  "imports": {
+    "./commands.js": "../../studio/rnl-commands.js",
+    "./solve.js": "../../studio/rnl-shims.js",
+    "./solve-settings.js": "../../studio/rnl-shims.js",
+    "./usages.js": "../../studio/rnl-shims.js",
+    "./netlist-colors.js": "../../studio/rnl-shims.js",
+    "./unplaced.js": "../../studio/rnl-shims.js",
+    "./display.js": "../../studio/rnl-shims.js",
+    "./manifest-bar.js": "../../studio/rnl-shims.js",
+    "./package-offers.js": "../../studio/rnl-shims.js",
+    "./public-packages.js": "../../studio/rnl-shims.js"
+  }
+}
+</script>
 <link rel="icon" href="../../branding/chipdock-small.svg" type="image/svg+xml">
 <link id="viewer-style" rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="../../studio/theme.css">
@@ -12,6 +28,8 @@
 <link rel="stylesheet" href="../../studio/dockview/style.css">
 <link rel="stylesheet" href="../../studio/boot.css">
 <link rel="modulepreload" href="../../vendor/dockview/dockview.js">
+<link rel="modulepreload" href="../../studio/schematic.js">
+<link rel="modulepreload" href="../../demo/main.js">
 <script type="module" src="../../studio/boot.js"></script>
 </head>
 <body class="workbench-entry ic-studio ic-dockview">

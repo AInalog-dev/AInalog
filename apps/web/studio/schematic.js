@@ -1,45 +1,38 @@
-// Adapter for the pinned RNL document component. The host owns layout, startup and project loading.
+// Adapter for the pinned RNL document component. The host owns layout, startup, commands, and project loading.
 import {startI18n} from '../vendor/rnl-viewer/i18n.js';
 import {loadShell} from '../vendor/rnl-viewer/shell.js';
-import {load,startSettings} from '../vendor/rnl-viewer/util.js';
-import {save} from '../vendor/rnl-viewer/util.js';
+import {load,save,startSettings} from '../vendor/rnl-viewer/util.js';
 import {startPool} from '../vendor/rnl-viewer/pool.js';
-import {startUsages} from '../vendor/rnl-viewer/usages.js';
-import {startNetlistColors} from '../vendor/rnl-viewer/netlist-colors.js';
 import {setBackground} from '../vendor/rnl-viewer/background.js';
-import {command,isChecked,isEnabled,setCheck,startCommands} from '../vendor/rnl-viewer/commands.js';
 import {modal} from '../vendor/rnl-viewer/dialog.js';
 import {gridState,setGrid} from '../vendor/rnl-viewer/grid.js';
 import {setHoverNames} from '../vendor/rnl-viewer/hover.js';
-import {opens} from '../vendor/rnl-viewer/subcircuits.js';
-import {mountStudioMenuBar} from './menubar.js';
 import {setIndexHeight,setPane,setProblems,setProblemsHeight,setShowFailed,setSidebar,setSidebarWidth,phone,lowPhone} from '../vendor/rnl-viewer/panels.js';
-import {setSemanticsOnly,setRnlOnly} from '../vendor/rnl-viewer/text.js';
-import {renderUnplaced} from '../vendor/rnl-viewer/unplaced.js';
 import {current,doc,path,selected} from '../vendor/rnl-viewer/state.js';
 import {dirtyPaths,unappliedPaths} from '../vendor/rnl-viewer/edits.js';
 import {note} from '../vendor/rnl-viewer/editor.js';
 import '../vendor/rnl-viewer/ic-selection-bridge.js';
+import {command,isChecked,isEnabled,startStudioCommands} from './rnl-commands.js';
+import {mountStudioMenuBar} from './menubar.js';
 
 let started;
 export function startSchematic(){return started ||= start();}
 async function start(){
   const shell=await loadShell();await startSettings(shell);
-  const unavailable=await startI18n(shell,load('language',null),value=>save('language',value));if(unavailable)note(unavailable,12000);
-  setBackground(load('background','light'));startNetlistColors();startUsages();
+  // Load RNL UI locale asynchronously so locale JSON never blocks schematic compilation/first paint.
+  void startI18n(shell,load('language',null),value=>save('language',value)).then(unavailable=>{if(unavailable)note(unavailable,12000);}).catch(()=>{});
+  setBackground(load('background','light'));
   setSidebarWidth(load('sidebar-width',300));setProblemsHeight(load('problems-height',180));
   setSidebar(phone.matches?false:load('sidebar-shown',true));setProblems(lowPhone.matches?false:load('problems-shown',true),!lowPhone.matches);
-  setPane(load('side-pane','hierarchy'));setShowFailed(load('show-failed',true));setSemanticsOnly(load('semantics-only',false));setRnlOnly(load('rnl-only',false));setCheck('toggle-edit',false);setIndexHeight(load('index-height',260));
-  setGrid({shown:load('grid-shown',true),style:load('grid-style','dots'),spacing:load('grid-spacing','auto'),major:load('grid-major',5),axes:load('grid-axes',false)});setHoverNames(load('hover-names',true));renderUnplaced();
-  // Pool/core preparation and command metadata have independent inputs.
-  // Suppress upstream external public-package catalog errors in offline/self-contained CircuitGit builds.
-  window.addEventListener('public-package-status',event=>{if(/unavailable|catalog/i.test(String(event.detail||'')))event.stopImmediatePropagation();},true);
-  await Promise.all([startCommands(),startPool()]);
+  setPane(load('side-pane','files'));setShowFailed(load('show-failed',true));setIndexHeight(load('index-height',260));
+  setGrid({shown:load('grid-shown',true),style:load('grid-style','dots'),spacing:load('grid-spacing','auto'),major:load('grid-major',5),axes:load('grid-axes',false)});setHoverNames(load('hover-names',true));
+  startStudioCommands();
+  await startPool();
   const menuBar=mountStudioMenuBar({
     bar:document.getElementById('menubar'),
     runCommand:command,
     isChecked,
-    isEnabled:id=>id==='descend'?opens(selected)!==null:id==='ascend'?path.length>0:isEnabled(id),
+    isEnabled,
     isModalOpen:modal,
   });
   menuBar.show(true);

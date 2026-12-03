@@ -22,11 +22,13 @@ async function start(){
     if(url.searchParams.has('_reload')){url.searchParams.delete('_reload');changed=true;}
     if(changed)history.replaceState(history.state,'',url.href);
   }catch{}
+  // Fetch the inert RNL component HTML template in parallel with Dockview layout setup.
+  const templateFetch=fetchWithRetry(new URL('../vendor/rnl-viewer/index.html',import.meta.url));
   const ui=await createLayout();
   mark('layout-ready');
   document.body.dataset.workbenchState='layout-ready';
   // The pinned upstream HTML is used only as inert component markup. No upstream startup script runs.
-  const response=await fetchWithRetry(new URL('../vendor/rnl-viewer/index.html',import.meta.url));
+  const response=await templateFetch;
   if(!response.ok)throw Error('原理图组件读取失败 ('+response.status+')');
   const template=new DOMParser().parseFromString(await response.text(),'text/html');
   const source=template.getElementById('app'),app=document.getElementById('app');

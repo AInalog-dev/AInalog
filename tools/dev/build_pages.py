@@ -46,7 +46,7 @@ def stamp_pages_cache_buster(output, rev):
     if studio_html.is_file():
         html = studio_html.read_text(encoding='utf-8')
         html = re.sub(
-            r'((?:href|src)=")(\.\./\.\./studio/[^"?]+\.(?:js|css))(")',
+            r'((?:href|src)="|:\s*")(\.\./\.\./(?:studio|demo)/[^"?]+\.(?:js|css))(")',
             rf'\1\2?v={rev}\3',
             html,
         )
