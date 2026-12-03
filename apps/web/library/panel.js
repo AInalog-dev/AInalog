@@ -245,7 +245,7 @@ export function mountLibraryManager({
       }
       return;
     }
-    const execOps=new Set(liveCapabilities?.execute_operations||[]);
+    const execOps=new Set(liveCapabilities?.execute_operations||liveCapabilities?.operations||[]);
     const canExec=op=>!liveCapabilities||execOps.has(op);
     const viewChoices=exact.cell?availableViewTypesForCell(exact.cell):[];
     const hasMissingView=viewChoices.some(v=>!v.exists);
