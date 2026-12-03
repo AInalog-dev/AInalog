@@ -185,13 +185,29 @@ export function mapSpiceOwlUiPatchToCoDesign(patch) {
       };
     }
     if (op === 'open_waveforms') {
+      const wfMode = String(data.mode || '').trim().toLowerCase();
+      const stageRev = Number(data.stage_revision) || 0;
+      const wfTitle = String(data.title || '').trim();
+      const wfReason = String(data.focus_reason || '').trim();
+      const wfCount = Number(data.view_count) || 0;
+      let label = data.run_id ? `AI 打开仿真波形 (${data.run_id})` : `AI 切换波形视图 (${data.view_id || 'waveforms'})`;
+      if (wfMode === 'gallery') {
+        label = wfTitle ? `AI 挂出终版精选波形：${wfTitle}` : `AI 挂出终版精选波形（${wfCount || 1} 组）`;
+      } else if (wfMode === 'debug' || stageRev > 0) {
+        label = wfTitle ? `AI 实时排查波形：${wfTitle}` : `AI 实时排查波形 (${data.run_id || data.active_view_id || 'live'})`;
+      }
       return {
         actor: 'ai',
         kind: 'waveform_focus',
-        title: data.run_id ? `AI 打开仿真波形 (${data.run_id})` : `AI 切换波形视图 (${data.view_id || 'waveforms'})`,
+        title: label,
         waveforms: {
           run_id: data.run_id || null,
-          view_id: data.view_id || null,
+          view_id: data.active_view_id || data.view_id || null,
+          ...(wfMode ? { mode: wfMode } : {}),
+          ...(stageRev > 0 ? { stage_revision: stageRev } : {}),
+          ...(wfTitle ? { title: wfTitle } : {}),
+          ...(wfReason ? { focus_reason: wfReason } : {}),
+          ...(wfCount > 0 ? { view_count: wfCount } : {}),
           ...(typeof data.compare_prev === 'boolean' ? { compare_prev: data.compare_prev } : {}),
         },
         meta: { chipdock_action: actionWithRev },

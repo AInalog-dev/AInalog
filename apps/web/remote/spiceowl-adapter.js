@@ -447,6 +447,15 @@ export function createSpiceOwlAdapter({
     directControl(operation, args = {}) {
       return callLegacy('direct-control', { method: 'POST', body: { operation, arguments: args }, timeout: 90000 });
     },
+    async waveformStage() {
+      const client = directClient();
+      if (!client) return null;
+      try {
+        return await client.request('/api/chipdock/waveform-stage', { method: 'GET', timeout: 15000 });
+      } catch {
+        return null;
+      }
+    },
     async waveformCatalog(runId, { allowRemote = false } = {}) {
       const client = directClient();
       if (client) {

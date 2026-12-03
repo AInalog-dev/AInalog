@@ -39,7 +39,7 @@ import {mountSchematicSidebar} from '../studio/sidebar.js';
 import {mountSchematicEditor} from '../studio/schematic-editor/controller.js';
 import {createSpiceOwlConnectorManager,loadSpiceOwlSession} from '../remote/spiceowl-connector.js';
 import {createSpiceOwlAdapter} from '../remote/spiceowl-adapter.js';
-import {openSpiceOwlRunWaveforms} from '../remote/spiceowl-waveforms.js';
+import {openSpiceOwlRunWaveforms,extractSpiceOwlRunDcData} from '../remote/spiceowl-waveforms.js';
 import {mountSpiceOwlPanel} from '../../../modules/simulation/spiceowl-panel.js';
 import {mountMultiStripView} from '../../../modules/waveforms/strips.js';
 import {dispatchSchematicProbe} from '../../../modules/waveforms/probe-dispatch.js';
@@ -123,7 +123,7 @@ export async function mountStudio({ui:providedUI}={}) {
     read:async requested=>requested===PATH?text:null,
     files:new Map([[PATH,()=>new Blob([text],{type:'text/plain'})]]),
   });
-  let activeLibrary=null,importedProject=null,versionSelection=null,libraryVersions=null,switching=false,waveformMount=null,referenceObserver=null,onboardingWaves=false,onboardingWaveEpoch=0;
+  let activeLibrary=null,importedProject=null,versionSelection=null,libraryVersions=null,switching=false,waveformMount=null,agentStageMount=null,latestAgentStage=null,lastAppliedStageRev=0,referenceObserver=null,onboardingWaves=false,onboardingWaveEpoch=0;
   let parameters={resistance:1000,capacitance:1e-12,stop:12e-9};
   const listeners=new Set();
   let context={project:{id:'five-t-ota',sourceCommit:null},run:{runId:RUN},selection:null,
@@ -290,12 +290,90 @@ export async function mountStudio({ui:providedUI}={}) {
       actionRevision:Number(opts?.actionRevision)||0,
     });
   };
-  const handleSpiceOwlOpenWaveforms=async(runId,runMeta)=>{
+  const mountAgentWaveformStage=(stageRecord,{activeViewId=null}={})=>{
+    const dataset=stageRecord?.dataset;
+    if(!dataset?.views?.length)return null;
+    latestAgentStage=stageRecord;
+    const primaryRunId=stageRecord.primary_run_id||dataset.primary_run_id||null;
+    const targetViewId=activeViewId||stageRecord.active_view_id||dataset.default_view||dataset.views[0]?.id||null;
+    ui.slots.waveforms?.setVisible(true);
+    ensureStylesheetLink(new URL('../../../modules/waveforms/style.css',import.meta.url));
+    if(agentStageMount&&onboardingWaves){
+      agentStageMount.setDataset(dataset,{viewId:targetViewId});
+    }else{
+      ++onboardingWaveEpoch;
+      host.prepareOnboardingWaveformSlot();
+      const root=ui.slots.waveforms.element;
+      root.classList.remove('wf-panel','wf-minimal');
+      root.setAttribute('aria-label',stageRecord.title||'AI 实时波形视图');
+      const mounted=mountMultiStripView(root,{
+        dataset,
+        onCursorChange:ann=>schematicOverlay.setAnnotations(ann),
+        onDcAnnotationChange:({data,config})=>schematicOverlay.setDcAnnotation(data,config),
+        onOpenRawCatalog:rid=>{
+          if(!rid||!host.spiceowl.isConnected())return;
+          void handleSpiceOwlOpenWaveforms(rid,null,{returnToStage:latestAgentStage||stageRecord}).catch(err=>{
+            ui.notify(`打开原始信号目录失败：${err?.message||err}`,{kind:'warning'});
+          });
+        },
+      });
+      if(targetViewId)mounted.setView?.(targetViewId);
+      agentStageMount=mounted;
+      multiStripMount=mounted;
+      waveformMount=mounted;
+    }
+    const runEl=$('studio-run');
+    if(runEl){
+      const isGallery=stageRecord.mode==='gallery';
+      const tag=isGallery?`AI 精选波形 (${dataset.views.length} 组)`:`AI 实时排查 · ${stageRecord.title||dataset.views[0]?.label||'Waveforms'}`;
+      runEl.replaceChildren(new Option(tag,primaryRunId||'agent-stage'));
+    }
+    if(primaryRunId&&host.spiceowl.isConnected()){
+      const mountRef=agentStageMount;
+      void host.spiceowl.waveformCatalog(primaryRunId,{allowRemote:false})
+        .then(cat=>extractSpiceOwlRunDcData(host.spiceowl,primaryRunId,cat?.signals||[]))
+        .then(dc=>{if(dc&&agentStageMount===mountRef)mountRef.setDcData?.(dc);})
+        .catch(()=>{});
+    }
+    return agentStageMount;
+  };
+  const handleSpiceOwlWaveformStage=async({stageRevision=0,runId=null,viewId=null}={})=>{
+    if(!host.spiceowl.isConnected())return null;
+    if(stageRevision>0&&stageRevision===lastAppliedStageRev&&agentStageMount&&onboardingWaves){
+      ui.slots.waveforms?.setVisible(true);
+      if(viewId)agentStageMount.setView?.(viewId);
+      return agentStageMount;
+    }
+    const res=await host.spiceowl.waveformStage();
+    if(res?.active&&res?.stage?.dataset?.views?.length){
+      const rev=Number(res.revision||stageRevision)||0;
+      if(rev>0)lastAppliedStageRev=rev;
+      return mountAgentWaveformStage(res.stage,{activeViewId:viewId||res.stage.active_view_id||null});
+    }
+    if(runId)return handleSpiceOwlOpenWaveforms(runId,null);
+    return null;
+  };
+  const handleSpiceOwlOpenWaveforms=async(runId,runMeta,opts={})=>{
     const generation=++onboardingWaveEpoch;
     const waveformHost={...host,prepareOnboardingWaveformSlot(){if(generation!==onboardingWaveEpoch)throw Error('波形打开请求已被新的选择取代。');host.prepareOnboardingWaveformSlot();}};
     const handle=await openSpiceOwlRunWaveforms(waveformHost,host.spiceowl,runId,runMeta);
     if(generation!==onboardingWaveEpoch){handle?.destroy?.();return null;}
     waveformMount=handle;
+    const returnStage=opts?.returnToStage||null;
+    if(returnStage?.dataset?.views?.length){
+      const wfRoot=ui.slots.waveforms.element;
+      const bar=document.createElement('div');
+      bar.className='wf-stage-return-bar';
+      const label=document.createElement('span');
+      label.textContent=`当前为 ${runId} 完整原始信号目录`;
+      const btn=document.createElement('button');
+      btn.type='button';
+      btn.className='cd-ms-agent-btn';
+      btn.textContent='← 返回 AI 聚焦波形';
+      btn.onclick=()=>mountAgentWaveformStage(returnStage);
+      bar.append(label,btn);
+      wfRoot.prepend(bar);
+    }
     const runEl=$('studio-run');
     if(runEl&&runId){
       const label=runMeta?.cell_name?`SpiceOwl · ${runMeta.cell_name} (${runId})`:`SpiceOwl · ${runId}`;
@@ -534,6 +612,15 @@ export async function mountStudio({ui:providedUI}={}) {
     }
     if(op==='open_waveforms'){
       ui.slots.waveforms?.setVisible(true);
+      const isLiveStage=Number(action.stage_revision)>0||action.mode==='debug'||action.mode==='gallery';
+      if(isLiveStage&&host.spiceowl.isConnected()){
+        await handleSpiceOwlWaveformStage({
+          stageRevision:Number(action.stage_revision)||0,
+          runId:action.run_id||null,
+          viewId:action.active_view_id||action.view_id||null,
+        });
+        return true;
+      }
       if(action.run_id&&host.spiceowl.isConnected()){
         await handleSpiceOwlOpenWaveforms(action.run_id,null);
         return true;
@@ -707,14 +794,25 @@ export async function mountStudio({ui:providedUI}={}) {
     if(host.spiceowl.isConnected())void spiceowlPanel.refresh({silent:true});
   });
   liveSync.onWaveformStep(ev=>{
-    if(ev.waveforms?.run_id&&host.spiceowl.isConnected()){
+    const wf=ev.waveforms||{};
+    const isLiveStage=Number(wf.stage_revision)>0||wf.mode==='debug'||wf.mode==='gallery';
+    if(isLiveStage&&host.spiceowl.isConnected()){
       ui.slots.waveforms?.setVisible(true);
-      void handleSpiceOwlOpenWaveforms(ev.waveforms.run_id,ev.waveforms.run||null).catch(()=>{});
+      void handleSpiceOwlWaveformStage({
+        stageRevision:Number(wf.stage_revision)||0,
+        runId:wf.run_id||null,
+        viewId:wf.view_id||null,
+      }).catch(()=>{});
       return;
     }
-    if(ev.waveforms?.view_id){
+    if(wf.run_id&&host.spiceowl.isConnected()){
       ui.slots.waveforms?.setVisible(true);
-      const applyView=()=>multiStripMount?.setView?.(ev.waveforms.view_id,{compare:typeof ev.waveforms.compare_prev==='boolean'?ev.waveforms.compare_prev:null});
+      void handleSpiceOwlOpenWaveforms(wf.run_id,wf.run||null).catch(()=>{});
+      return;
+    }
+    if(wf.view_id){
+      ui.slots.waveforms?.setVisible(true);
+      const applyView=()=>multiStripMount?.setView?.(wf.view_id,{compare:typeof wf.compare_prev==='boolean'?wf.compare_prev:null});
       if(multiStripMount)applyView();
       else if(referenceActive())void mountReferenceWaves().then(applyView).catch(()=>{});
     }
@@ -1011,7 +1109,7 @@ export async function mountStudio({ui:providedUI}={}) {
   register({id:'project.library',menu:'project',label:'电路库…',run:()=>libraryManager.show()});
   function stopReference(){
     onboardingWaves=false;
-    setMode('none');referenceObserver?.disconnect();referenceObserver=null;multiStripMount=null;waveformMount?.destroy();waveformMount=null;plotController=null;schematicOverlay.setAnnotations(null);schematicOverlay.setDcAnnotation(null);
+    setMode('none');referenceObserver?.disconnect();referenceObserver=null;agentStageMount=null;multiStripMount=null;waveformMount?.destroy();waveformMount=null;plotController=null;schematicOverlay.setAnnotations(null);schematicOverlay.setDcAnnotation(null);
     const root=ui.slots.waveforms.element;root.replaceChildren();root.classList.remove('wf-panel','wf-minimal');root.removeAttribute('title');root.setAttribute('aria-label','库视图的数据状态');
     const empty=document.createElement('section');empty.className='cg-library-empty-wave';
     const heading=document.createElement('strong'),note=document.createElement('p');heading.textContent='此视图尚未关联仿真波形';note.textContent='公开原理图与仿真运行分别管理；连接本机即可通过 ngspice 或 SpiceOwl 实跑仿真。';empty.append(heading,note);root.append(empty);
