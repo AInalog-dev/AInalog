@@ -170,7 +170,7 @@ export function mountWaveformPanel(root,{contextAdapter,api,maxTraces=16,followS
         renderDatasets();renderList();renderLegend();paint();
         if(!isOp&&!traces.size&&manualSignals){
           const pool=(catalog?.signals||[]).filter(s=>s.status==='available'&&datasetKeyFor(s)===ds.key);
-          const pick=pool.find(s=>/\b(?:vout|out|vo)\b/i.test(s.psf_name||s.label||''))||pool.find(s=>s.quantity==='voltage')||pool[0];
+          const pick=pool.find(s=>/\b(?:loopgain|vout|out|vo)\b/i.test(s.psf_name||s.label||''))||pool.find(s=>s.quantity==='voltage')||pool[0];
           if(pick)void add(pick);
         }
       };

@@ -97,8 +97,8 @@ export function normalizeSpiceOwlWaveformCatalog(runId, idx) {
     const rawMin = typeof sweep?.min === 'number' ? sweep.min : (typeof ds?.x_min === 'number' ? ds.x_min : null);
     const rawMax = typeof sweep?.max === 'number' ? sweep.max : (typeof ds?.x_max === 'number' ? ds.x_max : null);
     const domain = (Number.isFinite(rawMin) && Number.isFinite(rawMax) && rawMax > rawMin) ? [rawMin, rawMax] : null;
-    const sweepName = String(sweep?.name || (analysis === 'ac' ? 'freq' : analysis === 'dc_op' ? 'dcOp' : 'time'));
-    const sweepUnit = String(sweep?.unit ?? (analysis === 'ac' ? 'Hz' : analysis === 'dc_op' ? '' : 's'));
+    const sweepName = String(sweep?.name || ((analysis === 'ac' || analysis === 'stb' || analysis === 'xf') ? 'freq' : analysis === 'dc_op' ? 'dcOp' : 'time'));
+    const sweepUnit = String(sweep?.unit ?? ((analysis === 'ac' || analysis === 'stb' || analysis === 'xf') ? 'Hz' : analysis === 'dc_op' ? '' : 's'));
     for (const sig of Array.isArray(ds?.signals) ? ds.signals : []) {
       let name = '';
       let unit = 'V';
@@ -125,9 +125,9 @@ export function normalizeSpiceOwlWaveformCatalog(runId, idx) {
         quantity = unit === 'A' ? 'current' : (isDeviceParam ? 'parameter' : 'voltage');
       }
       if (!name) continue;
-      const isComplexAc = analysis === 'ac' && valueKind === 'complex';
+      const isComplexAc = (analysis === 'ac' || analysis === 'stb' || analysis === 'xf') && valueKind === 'complex';
       const displayUnit = isComplexAc ? 'dB' : unit;
-      const label = name.includes(':') || name.startsWith('V(') || name.startsWith('I(')
+      const label = name.includes(':') || name.startsWith('V(') || name.startsWith('I(') || name.toLowerCase() === 'loopgain'
         ? name
         : `${quantity === 'current' ? 'I' : 'V'}(${name})`;
       signals.push({

@@ -246,7 +246,8 @@ export async function openSpiceOwlRunWaveforms(host, adapter, runId, runMeta = n
         maxPoints: Number.isInteger(params.limit) ? Math.max(16, params.limit) : 2000,
       });
       const { xs, rawYs } = extractSeriesPayload(res, sig.psf_name);
-      const toDb = String(sig.unit || '') === 'dB' || (String(sig.analysis || '').toLowerCase() === 'ac' && String(sig.kind || '').toLowerCase() === 'complex');
+      const sigAnalysis = String(sig.analysis || '').toLowerCase();
+      const toDb = String(sig.unit || '') === 'dB' || ((sigAnalysis === 'ac' || sigAnalysis === 'stb' || sigAnalysis === 'xf') && String(sig.kind || '').toLowerCase() === 'complex');
       const points = [];
       const count = Math.min(xs.length, rawYs.length);
       for (let i = 0; i < count; i++) {
