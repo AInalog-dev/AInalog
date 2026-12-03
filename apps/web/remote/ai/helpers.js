@@ -124,6 +124,22 @@ export const ICON_PATHS = {
     'M4.5 4.5l.6 8.2a1 1 0 0 0 1 .8h3.8a1 1 0 0 0 1-.8l.6-8.2',
   ],
   collapse: ['M4.5 10L8 6.5 11.5 10'],
+  send: {
+    viewBox: '0 0 24 24',
+    strokeWidth: '2.4',
+    paths: [
+      'M12 18V6',
+      'M6.5 11.5L12 6l5.5 5.5',
+    ],
+  },
+  stop: {
+    viewBox: '0 0 24 24',
+    fill: 'currentColor',
+    stroke: 'none',
+    paths: [
+      'M8.5 7h7A1.5 1.5 0 0 1 17 8.5v7a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 7 15.5v-7A1.5 1.5 0 0 1 8.5 7z',
+    ],
+  },
 };
 
 export const ICON_FALLBACK = {
@@ -133,6 +149,8 @@ export const ICON_FALLBACK = {
   settings: '⚙',
   trash: '删除',
   collapse: '▴',
+  send: '↑',
+  stop: '■',
 };
 
 export function makeUiIcon(doc, kind, size = 14) {
@@ -148,11 +166,13 @@ export function makeUiIcon(doc, kind, size = 14) {
   svg.setAttribute('viewBox', Array.isArray(spec) ? '0 0 16 16' : (spec.viewBox || '0 0 16 16'));
   svg.setAttribute('width', String(size));
   svg.setAttribute('height', String(size));
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', Array.isArray(spec) ? '1.5' : (spec.strokeWidth || '1.5'));
-  svg.setAttribute('stroke-linecap', 'round');
-  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('fill', Array.isArray(spec) ? 'none' : (spec.fill || 'none'));
+  svg.setAttribute('stroke', Array.isArray(spec) ? 'currentColor' : (spec.stroke || 'currentColor'));
+  if (Array.isArray(spec) || spec.stroke !== 'none') {
+    svg.setAttribute('stroke-width', Array.isArray(spec) ? '1.5' : (spec.strokeWidth || '1.5'));
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+  }
   svg.setAttribute('aria-hidden', 'true');
   svg.setAttribute('class', 'cg-so-ai-ico');
   for (const d of paths) {

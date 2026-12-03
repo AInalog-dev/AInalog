@@ -889,3 +889,140 @@ test('mountSpiceOwlAiPanel renders recovery banner when recovery_required is tru
   assert.ok(notices.some(m => m.includes('已归档上次中断会话并恢复连接')));
   panel.destroy();
 });
+
+test('mountSpiceOwlAiPanel morphs circular send/stop icon button during active turns and never drops lower-revision ui-patches after server restart', async () => {
+  function makeNode(tag, ownerDocument) {
+    const classes = new Set();
+    const attrs = new Map();
+    const n = {
+      tagName: String(tag).toUpperCase(),
+      ownerDocument,
+      children: [],
+      dataset: {},
+      style: {},
+      hidden: false,
+      disabled: false,
+      checked: false,
+      value: '',
+      textContent: '',
+      classList: {
+        add(...x) { x.forEach(c => classes.add(c)); },
+        remove(...x) { x.forEach(c => classes.delete(c)); },
+        toggle(c, f) { if (f === undefined ? !classes.has(c) : f) classes.add(c); else classes.delete(c); },
+        contains(c) { return classes.has(c); },
+      },
+      get className() { return [...classes].join(' '); },
+      set className(v) { classes.clear(); String(v || '').split(/\s+/).filter(Boolean).forEach(c => classes.add(c)); },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k) ?? null; },
+      append(...items) { items.forEach(it => { if (it && typeof it === 'object') n.children.push(it); }); },
+      replaceChildren(...items) { n.children = []; n.append(...items); },
+      remove() {},
+      addEventListener() {},
+      removeEventListener() {},
+      queryAll(pred, out = []) {
+        if (pred(n)) out.push(n);
+        for (const c of n.children) if (typeof c.queryAll === 'function') c.queryAll(pred, out);
+        return out;
+      },
+    };
+    return n;
+  }
+
+  let sseUrlOpened = '';
+  let bridgeHandler = null;
+  class FakeEventSource {
+    constructor(url) { sseUrlOpened = url; }
+    addEventListener(name, fn) { if (name === 'bridge') bridgeHandler = fn; }
+    close() {}
+  }
+
+  const win = { location: { origin: 'https://chipdock-dev.github.io' }, EventSource: FakeEventSource };
+  const doc = { defaultView: win, createElement(tag) { return makeNode(tag, doc); } };
+  const container = doc.createElement('div');
+  const calls = [];
+  const coEvents = [];
+  let serverUiRev = 14;
+  let serverPatches = [];
+
+  const fakeClient = {
+    baseUrl: 'http://127.0.0.1:8765',
+    sseUrl: p => 'http://127.0.0.1:8765' + p,
+    async request(path, opts = {}) {
+      calls.push({ path, method: opts.method || 'GET', body: opts.body });
+      if (path === '/api/codex/status') {
+        return { connected: true, state: 'ready', cursor: 3085, active_backend: 'codex', thread_id: 'th-1', pending_approvals: [] };
+      }
+      if (path === '/api/codex/backends') {
+        return { active_backend: 'codex', backends: [{ id: 'codex', label: 'Codex', installed: true }] };
+      }
+      if (path === '/api/mcp/status') return { clients: {} };
+      if (path === '/api/codex/models') return { models: [], default_model: '' };
+      if (path === '/api/codex/auth') return { account: null };
+      if (path.startsWith('/api/codex/ui-patches')) {
+        const after = Number(new URL('http://x' + path).searchParams.get('after') || 0);
+        return { revision: serverUiRev, patches: serverPatches.filter(p => p.revision > after) };
+      }
+      if (path === '/api/codex/interrupt') return { ok: true };
+      return {};
+    },
+  };
+  const connector = { getClient: () => fakeClient, subscribe: () => () => {} };
+  const panel = mountSpiceOwlAiPanel(container, {
+    connector,
+    onCoDesignEvent: ev => coEvents.push(ev),
+    win,
+  });
+  await new Promise(r => setTimeout(r, 30));
+
+  // SSE cursor starts from status.cursor (3085), NOT 0, preventing 1000-event historical replay poisoning!
+  assert.ok(sseUrlOpened.includes('after=3085'), `expected after=3085, got ${sseUrlOpened}`);
+
+  const sendBtn = container.queryAll(n => n.dataset?.action === 'send-message')[0];
+  const stopBtn = container.queryAll(n => n.dataset?.action === 'stop-turn')[0];
+  assert.ok(sendBtn && stopBtn);
+  assert.ok(sendBtn.className.includes('cg-so-ai-send-circle'));
+  assert.ok(stopBtn.className.includes('cg-so-ai-stop-circle'));
+  assert.equal(sendBtn.hidden, false);
+  assert.equal(stopBtn.hidden, true);
+
+  // Turn starts -> circular emerald Send morphs into circular coral-red Stop button
+  bridgeHandler({ data: JSON.stringify({ id: 3086, method: 'turn/started', params: { turnId: 't1' } }) });
+  assert.equal(sendBtn.hidden, true);
+  assert.equal(stopBtn.hidden, false);
+
+  // Mid-turn bridge/thread MUST NOT clobber running state and hide Stop button
+  bridgeHandler({ data: JSON.stringify({ id: 3087, method: 'bridge/thread', params: { thread_id: 'th-1' } }) });
+  assert.equal(stopBtn.hidden, false);
+
+  // Simulate SpiceOwl server restart resetting in-memory uiPatchRevision from 14 -> 7
+  serverUiRev = 7;
+  serverPatches = [{
+    revision: 7,
+    kind: 'chipdock_action',
+    payload: {
+      operation: 'load_rnl',
+      payload: {
+        text: '// Blank\nsimulator lang=spectre\nglobal 0\n',
+        file_name: 'cell_1.scs',
+        project_name: 'my_lib',
+        cell_name: 'cell_1',
+        rnl_applied: false,
+      },
+    },
+  }];
+  bridgeHandler({ data: JSON.stringify({ id: 3088, method: 'ui/workspace_patch', params: { kind: 'chipdock_action', operation: 'load_rnl', revision: 7 } }) });
+  await new Promise(r => setTimeout(r, 30));
+  assert.ok(
+    coEvents.some(e => e.meta?.chipdock_action?.operation === 'load_rnl' && e.meta?.chipdock_action?.payload?.cell_name === 'cell_1'),
+    'expected lower-revision patch after server restart to be fetched and dispatched to ChipDock canvas',
+  );
+
+  // Clicking circular Stop calls /api/codex/interrupt and flips back to Send
+  await stopBtn.onclick();
+  assert.ok(calls.some(c => c.path === '/api/codex/interrupt'));
+  assert.equal(stopBtn.hidden, true);
+  assert.equal(sendBtn.hidden, false);
+
+  panel.destroy();
+});

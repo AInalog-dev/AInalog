@@ -175,12 +175,20 @@ export function mountSpiceOwlAiPanel(container, {
   metaChipBtn.dataset.action = 'composer-settings';
   metaChipBtn.title = '点击调整模型、思考强度或执行权限';
 
-  const stopBtn = el('button', 'cg-so-ai-btn', '停止');
+  const stopBtn = el('button', 'cg-so-ai-stop-circle');
   stopBtn.type = 'button';
+  stopBtn.dataset.action = 'stop-turn';
+  stopBtn.title = '停止当前 AI 对话';
+  stopBtn.setAttribute('aria-label', '停止');
+  stopBtn.append(makeUiIcon(doc, 'stop', 15));
   stopBtn.hidden = true;
 
-  const sendBtn = el('button', 'cg-so-ai-send', '发送');
+  const sendBtn = el('button', 'cg-so-ai-send cg-so-ai-send-circle');
   sendBtn.type = 'submit';
+  sendBtn.dataset.action = 'send-message';
+  sendBtn.title = '发送消息 (Enter)';
+  sendBtn.setAttribute('aria-label', '发送');
+  sendBtn.append(makeUiIcon(doc, 'send', 16));
 
   formActions.append(metaChipBtn, stopBtn, sendBtn);
   form.append(input, formActions);
@@ -423,7 +431,7 @@ export function mountSpiceOwlAiPanel(container, {
   }
 
   function isRunning() {
-    return ['starting', 'running', 'awaiting_approval'].includes(status?.state);
+    return ['starting', 'running', 'awaiting_approval', 'in_progress', 'working', 'streaming'].includes(status?.state);
   }
 
   function populateModelAndEffortSelects(modelSel, effortSel) {
@@ -961,8 +969,11 @@ export function mountSpiceOwlAiPanel(container, {
       statusPill.dataset.state = (needsRecovery || status?.state === 'awaiting_approval') ? 'warn' : connected ? 'ok' : 'idle';
     }
 
+    const showStop = !isMcp && isRunning();
     newChatBtn.disabled = busy || isRunning() || needsRecovery;
-    stopBtn.hidden = isMcp || !isRunning();
+    stopBtn.hidden = !showStop;
+    stopBtn.disabled = false;
+    sendBtn.hidden = showStop;
     sendBtn.disabled = busy || isRunning() || (!isMcp && needsRecovery);
     input.disabled = false;
     input.placeholder = '向本机 AI 提问或协作调试当前电路（Enter 发送，Shift+Enter 换行）…';
@@ -1199,8 +1210,20 @@ export function mountSpiceOwlAiPanel(container, {
     uiPatchSeeded = true;
     patchSyncInFlight = (async () => {
       try {
-        const res = await c.request(`/api/codex/ui-patches?after=${uiPatchRevision}`, { timeout: 10000 });
+        // If a live event announces a smaller revision than our cached cursor (e.g., SpiceOwl
+        // server restarted and reset its in-memory revision counter), rewind cursor cleanly.
+        let queryAfter = uiPatchRevision;
+        if (Number.isInteger(minRev) && minRev > 0 && minRev <= queryAfter) {
+          queryAfter = Math.max(0, minRev - 1);
+          uiPatchRevision = queryAfter;
+        }
+        let res = await c.request(`/api/codex/ui-patches?after=${queryAfter}`, { timeout: 10000 });
         if (destroyed || !res) return;
+        if (Number.isInteger(res.revision) && res.revision < uiPatchRevision) {
+          uiPatchRevision = 0;
+          res = await c.request('/api/codex/ui-patches?after=0', { timeout: 10000 });
+          if (destroyed || !res) return;
+        }
         const patches = Array.isArray(res.patches) ? res.patches : [];
         for (const patch of patches) {
           const rev = Number(patch?.revision);
@@ -1212,7 +1235,6 @@ export function mountSpiceOwlAiPanel(container, {
         if (Number.isInteger(res.revision) && res.revision > uiPatchRevision) {
           uiPatchRevision = res.revision;
         }
-        if (minRev > uiPatchRevision) uiPatchRevision = minRev;
       } catch {}
     })();
     try {
@@ -1238,15 +1260,28 @@ export function mountSpiceOwlAiPanel(container, {
 
     if (ev.method === 'ui/workspace_patch') {
       void syncUiPatches(Number(params.revision) || 0);
+    } else if (ev.method === 'turn/started') {
+      if (!isRunning()) {
+        status = { ...status, state: 'running', turn_id: turnId || status.turn_id };
+        renderHeaderAndComposer();
+      }
     } else if (ev.method === 'bridge/user_message' && typeof params.text === 'string') {
       const id = 'user:' + (ev.request_key || params.request_key || ev.id);
       upsertItem(tid, id, 'user', { text: params.text });
     } else if (ev.method === 'item/agentMessage/delta' && typeof params.delta === 'string') {
+      if (!isRunning()) {
+        status = { ...status, state: 'running' };
+        renderHeaderAndComposer();
+      }
       const id = params.itemId || `assistant:${turnId}`;
       const th = ensureThread(tid || status?.thread_id || 'default', { selectIfEmpty: true });
       const prev = th?.items.find(m => m.id === id);
       upsertItem(tid, id, 'assistant', { text: (prev?.text || '') + params.delta, status: 'running' });
     } else if (ev.method === 'item/started' || ev.method === 'item/completed') {
+      if (ev.method === 'item/started' && !isRunning()) {
+        status = { ...status, state: 'running' };
+        renderHeaderAndComposer();
+      }
       const item = params.item || {};
       const complete = ev.method === 'item/completed';
       if (item.type === 'agentMessage') {
@@ -1294,18 +1329,24 @@ export function mountSpiceOwlAiPanel(container, {
       renderAll();
     } else if (ev.method === 'bridge/thread') {
       const nextTid = ev.thread_id || params.thread_id || status.thread_id;
-      status = { ...status, thread_id: nextTid, state: 'ready' };
+      status = { ...status, thread_id: nextTid, state: isRunning() ? status.state : 'ready' };
       if (nextTid) {
         ensureThread(nextTid, { selectIfEmpty: true });
         if (!viewingThreadId) viewingThreadId = nextTid;
       }
       renderAll();
-      } else if (ev.method === 'bridge/recovery_resolved') {
+    } else if (ev.method === 'bridge/recovery_resolved') {
       recoverySnapshot = null;
       recoveryConfirmed = false;
       status = { ...status, recovery_required: false };
       void refreshStatus();
     } else if (ev.method === 'turn/completed' || ev.method === 'bridge/interrupted' || ev.method === 'bridge/disconnected') {
+      if (ev.method === 'bridge/disconnected') {
+        status = { ...status, connected: false, state: 'disconnected', turn_id: null };
+      } else {
+        status = { ...status, state: 'ready', turn_id: null };
+      }
+      renderHeaderAndComposer();
       void refreshStatus();
     }
   }
@@ -1325,8 +1366,11 @@ export function mountSpiceOwlAiPanel(container, {
     if (destroyed || !c || typeof win.EventSource !== 'function') return;
     try {
       stream = new win.EventSource(c.sseUrl(`/api/codex/events?after=${cursor}`));
+      stream.onopen = () => {
+        reconnectDelayMs = 800;
+      };
       stream.addEventListener('bridge', (ev) => {
-        reconnectDelayMs = 2500;
+        reconnectDelayMs = 800;
         try {
           handleEvent(JSON.parse(ev.data));
         } catch {}
@@ -1386,6 +1430,11 @@ export function mountSpiceOwlAiPanel(container, {
       }
       if (st && typeof st === 'object') {
         status = { ...status, ...st };
+        // Seed SSE cursor from current bridge cursor on first load so historical events
+        // from earlier server sessions don't replay and poison live uiPatchRevision/state.
+        if (cursor === 0 && Number.isSafeInteger(st.cursor) && st.cursor > 0) {
+          cursor = st.cursor;
+        }
         if (st.active_backend || st.backend) {
           selectedBackend = st.active_backend || st.backend;
         }
@@ -1714,11 +1763,16 @@ export function mountSpiceOwlAiPanel(container, {
 
   stopBtn.onclick = async () => {
     const c = client();
-    if (!c) return;
+    if (!c || stopBtn.disabled) return;
+    stopBtn.disabled = true;
     try {
       await c.request('/api/codex/interrupt', { method: 'POST', body: {}, timeout: 15000 });
+      status = { ...status, state: 'ready', turn_id: null };
+      renderHeaderAndComposer();
       await refreshStatus();
+      notify?.('已停止当前 AI 回复。');
     } catch (err) {
+      stopBtn.disabled = false;
       setNote(err?.message || '停止请求失败', true);
     }
   };
@@ -1757,7 +1811,8 @@ export function mountSpiceOwlAiPanel(container, {
         timeout: 30000,
       });
       status = { ...status, state: 'running' };
-      openStream();
+      renderHeaderAndComposer();
+      if (!stream) openStream();
     } catch (err) {
       input.value = raw;
       const msg = String(err?.message || '发送失败');
