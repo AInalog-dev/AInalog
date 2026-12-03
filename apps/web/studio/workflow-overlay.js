@@ -12,6 +12,41 @@
 
 import { buildTrainRouteTimeline } from '../../../modules/workspace/live-sync.js';
 
+const TRANSPARENCY_STORAGE_KEY = 'ainalog.workflow-overlay.transparency.v1';
+const DEFAULT_TRANSPARENCY = 84;
+const MIN_TRANSPARENCY = 0;
+const MAX_TRANSPARENCY = 95;
+
+export function computeOverlayGlassVars(transparencyPercent = DEFAULT_TRANSPARENCY) {
+  const raw = Number(transparencyPercent);
+  const transparency = Number.isFinite(raw)
+    ? Math.max(MIN_TRANSPARENCY, Math.min(MAX_TRANSPARENCY, Math.round(raw)))
+    : DEFAULT_TRANSPARENCY;
+  const density = (100 - transparency) / 100;
+  // Keep blur near 0 at high transparency (>=80%) so thin 1px schematic wires & labels stay sharp,
+  // while smoothly deepening frosted-glass blur as the user lowers transparency toward solid glass.
+  const blurPx = transparency >= 90
+    ? 0
+    : Number((((90 - transparency) / 90) ** 1.35 * 10).toFixed(1));
+  return {
+    transparency,
+    '--wf-bg-alpha': (density * 0.92).toFixed(3),
+    '--wf-head-alpha': Math.min(0.96, density * 0.94 + 0.08).toFixed(3),
+    '--wf-card-alpha': (density * 0.50).toFixed(3),
+    '--wf-card-active-alpha': (density * 0.62).toFixed(3),
+    '--wf-callout-alpha': (density * 0.56 + 0.05).toFixed(3),
+    '--wf-chip-alpha': (density * 0.58 + 0.12).toFixed(3),
+    '--wf-border-alpha': (0.18 + density * 0.24).toFixed(3),
+    '--wf-blur': `${blurPx}px`,
+  };
+}
+
+function setCssVar(el, name, value) {
+  if (!el?.style) return;
+  if (typeof el.style.setProperty === 'function') el.style.setProperty(name, value);
+  else el.style[name] = value;
+}
+
 const STATION_STATUS_META = Object.freeze({
   in_progress: { label: '进行中', cls: 'is-running', icon: '●' },
   iterating: { label: '迭代调优', cls: 'is-iterating', icon: '◐' },
@@ -261,16 +296,63 @@ export function mountWorkflowOverlay({
   headLeft.append(headDot, headTitle, headBadge);
 
   const headRight = el('div', 'cd-wf-overlay-head-right');
+
+  const alphaCtrl = el('label', 'cd-wf-alpha-ctrl');
+  alphaCtrl.title = '拖动调整悬浮窗透明度（0% 实底 ～ 95% 极透）';
+  const alphaLbl = el('span', 'cd-wf-alpha-lbl', '透明度');
+  const alphaRange = doc.createElement('input');
+  alphaRange.className = 'cd-wf-alpha-range';
+  alphaRange.type = 'range';
+  alphaRange.min = String(MIN_TRANSPARENCY);
+  alphaRange.max = String(MAX_TRANSPARENCY);
+  alphaRange.step = '1';
+  alphaRange.dataset.action = 'workflow-overlay-transparency';
+  alphaRange.setAttribute('aria-label', '悬浮窗透明度');
+  const alphaVal = el('span', 'cd-wf-alpha-val', `${DEFAULT_TRANSPARENCY}%`);
+  alphaCtrl.append(alphaLbl, alphaRange, alphaVal);
+
   const closeBtn = el('button', 'cd-wf-close-btn', '收起');
   closeBtn.type = 'button';
   closeBtn.dataset.action = 'close-workflow-overlay';
   closeBtn.title = '收起协同轨迹窗口';
-  headRight.append(closeBtn);
+  headRight.append(alphaCtrl, closeBtn);
   head.append(headLeft, headRight);
 
   const body = el('div', 'cd-wf-overlay-body');
   overlay.append(head, body);
   doc.body?.append(overlay);
+
+  let transparency = DEFAULT_TRANSPARENCY;
+  try {
+    const saved = win?.localStorage?.getItem?.(TRANSPARENCY_STORAGE_KEY);
+    if (saved !== null && saved !== undefined && saved !== '') {
+      const parsed = Number(saved);
+      if (Number.isFinite(parsed)) {
+        transparency = Math.max(MIN_TRANSPARENCY, Math.min(MAX_TRANSPARENCY, Math.round(parsed)));
+      }
+    }
+  } catch {}
+
+  function applyTransparency(nextValue, { persist = true } = {}) {
+    const vars = computeOverlayGlassVars(nextValue);
+    transparency = vars.transparency;
+    overlay.dataset.transparency = String(transparency);
+    alphaRange.value = String(transparency);
+    alphaVal.textContent = `${transparency}%`;
+    for (const [key, val] of Object.entries(vars)) {
+      if (key.startsWith('--')) setCssVar(overlay, key, val);
+    }
+    if (persist) {
+      try { win?.localStorage?.setItem?.(TRANSPARENCY_STORAGE_KEY, String(transparency)); } catch {}
+    }
+    return transparency;
+  }
+
+  applyTransparency(transparency, { persist: false });
+  alphaRange.addEventListener('input', () => applyTransparency(alphaRange.value, { persist: true }));
+  alphaRange.addEventListener('change', () => applyTransparency(alphaRange.value, { persist: true }));
+  alphaCtrl.addEventListener('pointerdown', (e) => e.stopPropagation?.());
+  alphaRange.addEventListener('pointerdown', (e) => e.stopPropagation?.());
 
   // Drag handle on overlay header so user can park the transparent panel anywhere over the workbench
   let dragging = false;
@@ -303,7 +385,7 @@ export function mountWorkflowOverlay({
   };
   head.addEventListener('pointerdown', (e) => {
     if (e.button !== undefined && e.button !== 0) return;
-    if (e.target?.closest?.('button')) return;
+    if (e.target?.closest?.('button, input, label, .cd-wf-alpha-ctrl')) return;
     const rect = overlay.getBoundingClientRect();
     dragging = true;
     dragStartX = e.clientX;
@@ -429,6 +511,8 @@ export function mountWorkflowOverlay({
     open: () => setOpen(true),
     close: () => setOpen(false),
     isOpen: () => open,
+    getTransparency: () => transparency,
+    setTransparency: (pct) => applyTransparency(pct, { persist: true }),
     setAiActivity(next = {}) {
       const nextRunning = Boolean(next.running);
       const nextAgent = String(next.agentName || aiStatus.agentName || 'AI');

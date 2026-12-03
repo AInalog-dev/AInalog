@@ -317,17 +317,30 @@ export function mountMultiStripView(container, {
     });
   }
 
-  function drawStrip(canvas, strip, view, prevTraces = []) {
-    const width = canvas.clientWidth || 640;
-    const height = canvas.clientHeight || 112;
-    const dpr = win?.devicePixelRatio || 1;
+  const MAX_CANVAS_DIM = 8192;
+  const MAX_CANVAS_AREA = 16_777_216;
+
+  function drawStrip(canvas, strip, view, prevTraces = [], canvasWrap = null) {
+    // Measure the layout-isolated wrapper (never the replaced <canvas> itself) so setting
+    // HiDPI/Retina backing dimensions cannot feed back into CSS flex/grid sizing and exceed
+    // Chromium's canvas buffer limit (which displays the broken-canvas [x_x] icon).
+    const host = canvasWrap || (canvas.parentElement?.classList?.contains('cd-ms-canvas-wrap') ? canvas.parentElement : null);
+    const hasRealBox = host && typeof host.clientWidth === 'number' && typeof host.clientHeight === 'number';
+    if (hasRealBox && (host.clientWidth < 1 || host.clientHeight < 1)) return;
+    const width = Math.max(1, Math.min(MAX_CANVAS_DIM, host?.clientWidth || canvas.clientWidth || 640));
+    const height = Math.max(1, Math.min(MAX_CANVAS_DIM, host?.clientHeight || canvas.clientHeight || 112));
+    let dpr = Math.max(1, Math.min(3, Number(win?.devicePixelRatio) || 1));
+    if (width * dpr > MAX_CANVAS_DIM) dpr = Math.min(dpr, MAX_CANVAS_DIM / width);
+    if (height * dpr > MAX_CANVAS_DIM) dpr = Math.min(dpr, MAX_CANVAS_DIM / height);
+    const area = (width * dpr) * (height * dpr);
+    if (area > MAX_CANVAS_AREA) dpr *= Math.sqrt(MAX_CANVAS_AREA / area);
     const pw = Math.max(1, Math.round(width * dpr));
     const ph = Math.max(1, Math.round(height * dpr));
     if (canvas.width !== pw) canvas.width = pw;
     if (canvas.height !== ph) canvas.height = ph;
     const c = canvas.getContext?.('2d');
     if (!c) return;
-    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.setTransform(pw / width, 0, 0, ph / height, 0, 0);
 
     const isLog = view.x_scale === 'log';
     const compactH = height < 140;
@@ -828,7 +841,7 @@ export function mountMultiStripView(container, {
     }
 
     for (const item of stripCanvases) {
-      const { canvas, strip, prevTraces, valueNodes, prevValueNodes } = item;
+      const { canvas, canvasWrap, strip, prevTraces, valueNodes, prevValueNodes } = item;
       (strip.traces || []).forEach((tr, idx) => {
         const node = valueNodes[idx];
         if (!node) return;
@@ -841,7 +854,7 @@ export function mountMultiStripView(container, {
         const yv = Number.isFinite(xA) ? sampleSeries(pItem.trace.points, xA, isLog) : null;
         node.textContent = fmtEng(yv, pItem.unit, 4);
       });
-      drawStrip(canvas, strip, view, prevTraces);
+      drawStrip(canvas, strip, view, prevTraces, canvasWrap);
     }
     updateInspector(view, xA);
   }
@@ -1110,6 +1123,7 @@ export function mountMultiStripView(container, {
       }
       stripEl.append(head);
 
+      const canvasWrap = el('div', 'cd-ms-canvas-wrap');
       const canvas = doc.createElement('canvas');
       canvas.className = 'cd-ms-canvas';
       canvas.setAttribute('aria-label', strip.title || view.label);
@@ -1124,9 +1138,10 @@ export function mountMultiStripView(container, {
         updateStripReadouts();
         emitCursorAnnotation();
       });
-      stripEl.append(canvas);
+      canvasWrap.append(canvas);
+      stripEl.append(canvasWrap);
       stripsWrap.append(stripEl);
-      stripCanvases.push({ canvas, strip, prevTraces, valueNodes, prevValueNodes });
+      stripCanvases.push({ canvas, canvasWrap, strip, prevTraces, valueNodes, prevValueNodes });
     });
 
     body.append(stripsWrap);
@@ -1138,6 +1153,26 @@ export function mountMultiStripView(container, {
     updateStripReadouts();
     emitCursorAnnotation();
   }
+
+  let resizeRaf = 0;
+  const scheduleResizePaint = () => {
+    if (disposed) return;
+    const raf = win?.requestAnimationFrame || globalThis.requestAnimationFrame;
+    if (typeof raf !== 'function') {
+      syncInspectorVisibility();
+      syncHorizontalLayout();
+      updateStripReadouts();
+      return;
+    }
+    if (resizeRaf) return;
+    resizeRaf = raf(() => {
+      resizeRaf = 0;
+      if (disposed) return;
+      syncInspectorVisibility();
+      syncHorizontalLayout();
+      updateStripReadouts();
+    });
+  };
 
   const densityTarget = container.closest?.('.studio-panel-waveforms') || container;
   densityObserver = observePanelDensity(densityTarget, {
@@ -1158,11 +1193,7 @@ export function mountMultiStripView(container, {
   if (typeof ResizeObs === 'function') {
     try {
       resizeObserver = new ResizeObs(() => {
-        if (!disposed) {
-          syncInspectorVisibility();
-          syncHorizontalLayout();
-          updateStripReadouts();
-        }
+        scheduleResizePaint();
       });
       resizeObserver.observe(root);
     } catch {}
@@ -1311,6 +1342,11 @@ export function mountMultiStripView(container, {
     paint: () => updateStripReadouts(),
     destroy() {
       disposed = true;
+      if (resizeRaf) {
+        const caf = win?.cancelAnimationFrame || globalThis.cancelAnimationFrame;
+        caf?.(resizeRaf);
+        resizeRaf = 0;
+      }
       dcControl?.destroy?.();
       dcControl = null;
       densityObserver?.destroy?.();

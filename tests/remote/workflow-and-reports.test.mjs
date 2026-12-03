@@ -10,7 +10,7 @@ import {
   renderMarkdownMessage,
 } from '../../apps/web/remote/ai/helpers.js';
 import { mapSpiceOwlUiPatchToCoDesign } from '../../apps/web/remote/ai/protocol.js';
-import { mountWorkflowOverlay } from '../../apps/web/studio/workflow-overlay.js';
+import { mountWorkflowOverlay, computeOverlayGlassVars } from '../../apps/web/studio/workflow-overlay.js';
 import { mountSpiceOwlAiPanel } from '../../apps/web/remote/spiceowl-ai.js';
 
 function createFakeDom() {
@@ -97,6 +97,11 @@ function createFakeDom() {
       removeEventListener(type, fn) {
         this.listeners.get(type)?.delete(fn);
       },
+      dispatchEvent(ev) {
+        const event = ev || { type: '' };
+        if (!event.target) event.target = this;
+        for (const fn of this.listeners.get(event.type) || []) fn(event);
+      },
       getBoundingClientRect() { return { left: 100, top: 46, width: 520, height: 320 }; },
       closest() { return null; },
       focus() {},
@@ -132,10 +137,16 @@ function createFakeDom() {
   };
   doc.head.ownerDocument = doc;
   doc.body.ownerDocument = doc;
+  const storageMap = new Map();
   const win = {
     document: doc,
     innerWidth: 1440,
     innerHeight: 900,
+    localStorage: {
+      getItem: (k) => (storageMap.has(String(k)) ? storageMap.get(String(k)) : null),
+      setItem: (k, v) => { storageMap.set(String(k), String(v)); },
+      removeItem: (k) => { storageMap.delete(String(k)); },
+    },
     open(url) { win.lastOpenedUrl = url; return { opener: null }; },
     addEventListener() {},
     removeEventListener() {},
@@ -251,12 +262,42 @@ test('mountWorkflowOverlay mounts top-center live ticker and non-blocking toggle
   const callouts = overlay.queryAll(n => n.classList.contains('cd-wf-callout'));
   assert.equal(callouts.length, 2);
 
+  // Header transparency slider defaults to clear glass (84%), updates CSS vars live & persists
+  const slider = overlay.queryAll(n => n.dataset?.action === 'workflow-overlay-transparency')[0];
+  const readout = overlay.queryAll(n => n.classList.contains('cd-wf-alpha-val'))[0];
+  assert.ok(slider, 'expected live transparency range slider in overlay header');
+  assert.equal(wf.getTransparency(), 84);
+  assert.equal(slider.value, '84');
+  assert.equal(readout.textContent, '84%');
+  assert.ok(Number(overlay.style['--wf-bg-alpha']) < 0.2, 'default overlay background should be very sheer');
+  assert.ok(parseFloat(overlay.style['--wf-blur']) <= 0.5, 'default blur should keep schematic wires sharp');
+
+  // Dragging slider to 95% drops blur to 0px and persists to localStorage
+  const ultraClear = computeOverlayGlassVars(95);
+  assert.equal(ultraClear['--wf-blur'], '0px');
+  assert.ok(Number(ultraClear['--wf-bg-alpha']) < 0.06);
+  const solidGlass = computeOverlayGlassVars(0);
+  assert.equal(solidGlass['--wf-blur'], '10px');
+  assert.ok(Number(solidGlass['--wf-bg-alpha']) > 0.85);
+
+  slider.value = '92';
+  slider.dispatchEvent({ type: 'input', target: slider });
+  assert.equal(wf.getTransparency(), 92);
+  assert.equal(readout.textContent, '92%');
+  assert.equal(overlay.style['--wf-blur'], '0px');
+  assert.equal(win.localStorage.getItem('ainalog.workflow-overlay.transparency.v1'), '92');
+
   // Clicking ticker again closes it
   ticker.click();
   assert.equal(overlay.hidden, true);
   assert.equal(wf.isOpen(), false);
 
   wf.destroy();
+
+  // Re-mounting restores persisted transparency from localStorage
+  const wf2 = mountWorkflowOverlay({ doc, win, liveSync: sync });
+  assert.equal(wf2.getTransparency(), 92);
+  wf2.destroy();
   sync.destroy();
 });
 

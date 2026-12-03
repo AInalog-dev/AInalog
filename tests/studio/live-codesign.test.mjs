@@ -469,3 +469,54 @@ test('host.onLiveCoDesignEvent invokes exported liveSync.pushStep/ingest and dis
   assert.equal(wbActions[0]?.preset, 'schematic');
   sync.destroy();
 });
+
+test('mountMultiStripView isolates canvas sizing inside .cd-ms-canvas-wrap and prevents Retina dpr growth loops', () => {
+  const wfCss = readFileSync(join(ROOT, 'modules/waveforms/style.css'), 'utf8');
+  assert.match(wfCss, /\.cd-ms-strips\[data-layout="side-by-side"\][^}]*grid-template-rows:\s*minmax\(0,\s*1fr\)/s);
+  assert.match(wfCss, /\.cd-ms-canvas-wrap\s*\{[^}]*position:\s*relative[^}]*flex:\s*1\s+1\s+0/s);
+  assert.match(wfCss, /\.cd-ms-canvas\s*\{[^}]*position:\s*absolute[^}]*inset:\s*0[^}]*height:\s*100%/s);
+
+  const doc = createMinimalDoc();
+  doc.defaultView = { devicePixelRatio: 2 };
+  const host = doc.createElement('div');
+  const ms = mountMultiStripView(host, { dataset: OTA_JSON });
+  const root = host.children[0];
+
+  const collectClass = (node, cls, out = []) => {
+    if (!node) return out;
+    if (String(node.className || '').split(/\s+/).includes(cls)) out.push(node);
+    for (const c of node.children || []) collectClass(c, cls, out);
+    return out;
+  };
+
+  const wraps = collectClass(root, 'cd-ms-canvas-wrap');
+  const canvases = collectClass(root, 'cd-ms-canvas');
+  assert.equal(wraps.length, 2);
+  assert.equal(canvases.length, 2);
+
+  // Simulate a Retina display where the wrapper stays fixed at 420x180 while canvas.height changes
+  for (const w of wraps) {
+    w.clientWidth = 420;
+    w.clientHeight = 180;
+  }
+  for (const c of canvases) {
+    // Even if a broken layout would reflect canvas.height back into canvas.clientHeight, drawStrip
+    // must measure the wrapper (420x180) instead of canvas.clientHeight!
+    c.clientWidth = 420;
+    c.clientHeight = 99999;
+  }
+  for (let i = 0; i < 12; i += 1) ms.paint();
+  for (const c of canvases) {
+    assert.equal(c.width, 840, 'canvas backing width must stay stable at wrapperWidth * dpr');
+    assert.equal(c.height, 360, 'canvas backing height must stay stable at wrapperHeight * dpr without doubling');
+  }
+
+  // Defensive clamp prevents oversized backing buffers from exceeding Chromium GPU limits
+  wraps[0].clientWidth = 20000;
+  wraps[0].clientHeight = 20000;
+  ms.paint();
+  assert.ok(canvases[0].width <= 8192 && canvases[0].height <= 8192);
+  assert.ok(canvases[0].width * canvases[0].height <= 16_777_216 + 16384);
+
+  ms.destroy();
+});

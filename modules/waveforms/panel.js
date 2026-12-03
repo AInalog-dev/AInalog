@@ -317,9 +317,15 @@ export function mountWaveformPanel(root,{contextAdapter,api,maxTraces=16,followS
     c.beginPath();c.moveTo(x+rr,y);c.arcTo(x+w,y,x+w,y+h,rr);c.arcTo(x+w,y+h,x,y+h,rr);c.arcTo(x,y+h,x,y,rr);c.arcTo(x,y,x+w,y,rr);c.closePath();
   }
   function draw(){
-    const width=plot.clientWidth,height=plot.clientHeight,dpr=devicePixelRatio||1;if(disposed||width<1||height<1)return;
-    const pixelWidth=Math.round(width*dpr),pixelHeight=Math.round(height*dpr);if(plot.width!==pixelWidth)plot.width=pixelWidth;if(plot.height!==pixelHeight)plot.height=pixelHeight;
-    const c=plot.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);
+    const MAX_DIM=8192,MAX_AREA=16777216;
+    const rawW=plot.clientWidth,rawH=plot.clientHeight;if(disposed||rawW<1||rawH<1)return;
+    const width=Math.min(MAX_DIM,rawW),height=Math.min(MAX_DIM,rawH);
+    let dpr=Math.max(1,Math.min(3,Number(globalThis.devicePixelRatio)||1));
+    if(width*dpr>MAX_DIM)dpr=Math.min(dpr,MAX_DIM/width);
+    if(height*dpr>MAX_DIM)dpr=Math.min(dpr,MAX_DIM/height);
+    if((width*dpr)*(height*dpr)>MAX_AREA)dpr*=Math.sqrt(MAX_AREA/((width*dpr)*(height*dpr)));
+    const pixelWidth=Math.max(1,Math.round(width*dpr)),pixelHeight=Math.max(1,Math.round(height*dpr));if(plot.width!==pixelWidth)plot.width=pixelWidth;if(plot.height!==pixelHeight)plot.height=pixelHeight;
+    const c=plot.getContext('2d');if(!c)return;c.setTransform(pixelWidth/width,0,0,pixelHeight/height,0,0);
     const pal=THEMES[theme];
     const monoFont='11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace';
     const sansFont='11px -apple-system,BlinkMacSystemFont,"PingFang SC",system-ui,sans-serif';
