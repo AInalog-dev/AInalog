@@ -180,12 +180,15 @@ export function renderTrainRouteBody(container, {
             onSelectStep?.(m);
           }
         };
+        btn.title = m.detail ? `${m.title} — ${m.detail}` : m.title;
         btn.append(
           el('span', `cd-wf-minor-dot${m.active ? ' is-active' : ''}`, ''),
           el('span', `cd-wf-minor-kind is-${m.kind}`, m.kindLabel),
           el('span', 'cd-wf-minor-title', m.title),
         );
-        if (m.detail) {
+        const dupOfChange = m.detail && st.circuitChanges && m.detail.trim() === st.circuitChanges.trim();
+        const dupOfMetrics = m.detail && m.kind === 'sim_run_done' && metricEntries.length > 0;
+        if (m.detail && !dupOfChange && !dupOfMetrics && !m.title.includes(m.detail)) {
           btn.append(el('span', 'cd-wf-minor-detail', m.detail));
         }
         mLi.append(btn);
