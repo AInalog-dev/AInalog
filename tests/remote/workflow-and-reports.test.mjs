@@ -1,0 +1,412 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { normalizeWorkbenchTitle } from '../../apps/web/studio/title.js';
+import { createLiveCoDesignSync, buildTrainRouteTimeline } from '../../modules/workspace/live-sync.js';
+import {
+  classifyReportLink,
+  formatDurationMs,
+  formatClockWithSeconds,
+  renderMarkdownMessage,
+} from '../../apps/web/remote/ai/helpers.js';
+import { mapSpiceOwlUiPatchToCoDesign } from '../../apps/web/remote/ai/protocol.js';
+import { mountWorkflowOverlay } from '../../apps/web/studio/workflow-overlay.js';
+import { mountSpiceOwlAiPanel } from '../../apps/web/remote/spiceowl-ai.js';
+
+function createFakeDom() {
+  const makeEl = (tag) => {
+    const node = {
+      tagName: String(tag || 'div').toUpperCase(),
+      id: '',
+      className: '',
+      textContent: '',
+      hidden: false,
+      disabled: false,
+      value: '',
+      type: '',
+      srcdoc: '',
+      scrollTop: 0,
+      scrollHeight: 100,
+      clientHeight: 100,
+      style: {},
+      dataset: {},
+      attributes: {},
+      children: [],
+      parentNode: null,
+      ownerDocument: null,
+      listeners: new Map(),
+      classList: {
+        add(...names) {
+          const cur = new Set(String(node.className || '').split(/\s+/).filter(Boolean));
+          for (const n of names) cur.add(n);
+          node.className = [...cur].join(' ');
+        },
+        remove(...names) {
+          const cur = new Set(String(node.className || '').split(/\s+/).filter(Boolean));
+          for (const n of names) cur.delete(n);
+          node.className = [...cur].join(' ');
+        },
+        toggle(name, force) {
+          const cur = new Set(String(node.className || '').split(/\s+/).filter(Boolean));
+          const has = cur.has(name);
+          const next = force === undefined ? !has : Boolean(force);
+          if (next) cur.add(name);
+          else cur.delete(name);
+          node.className = [...cur].join(' ');
+          return next;
+        },
+        contains(name) {
+          return String(node.className || '').split(/\s+/).includes(name);
+        },
+      },
+      setAttribute(k, v) {
+        this.attributes[k] = String(v);
+        if (k === 'id') this.id = String(v);
+        if (k === 'class') this.className = String(v);
+      },
+      getAttribute(k) { return this.attributes[k] ?? null; },
+      append(...items) {
+        for (const it of items) {
+          if (!it) continue;
+          it.parentNode = this;
+          this.children.push(it);
+        }
+      },
+      insertBefore(newNode, refNode) {
+        newNode.parentNode = this;
+        const idx = this.children.indexOf(refNode);
+        if (idx >= 0) this.children.splice(idx, 0, newNode);
+        else this.children.push(newNode);
+        return newNode;
+      },
+      replaceChildren(...items) {
+        for (const c of this.children) c.parentNode = null;
+        this.children = [];
+        this.append(...items);
+      },
+      remove() {
+        if (!this.parentNode) return;
+        const idx = this.parentNode.children.indexOf(this);
+        if (idx >= 0) this.parentNode.children.splice(idx, 1);
+        this.parentNode = null;
+      },
+      addEventListener(type, fn) {
+        if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+        this.listeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        this.listeners.get(type)?.delete(fn);
+      },
+      getBoundingClientRect() { return { left: 100, top: 46, width: 520, height: 320 }; },
+      closest() { return null; },
+      focus() {},
+      click() { this.onclick?.({ preventDefault() {}, target: this }); },
+      queryAll(pred, out = []) {
+        if (pred(this)) out.push(this);
+        for (const c of this.children) c.queryAll?.(pred, out);
+        return out;
+      },
+    };
+    return node;
+  };
+
+  const doc = {
+    title: 'AInalog',
+    head: makeEl('head'),
+    body: makeEl('body'),
+    defaultView: null,
+    createElement(tag) {
+      const n = makeEl(tag);
+      n.ownerDocument = doc;
+      return n;
+    },
+    getElementById(id) {
+      return doc.body.queryAll(n => n.id === id)[0] || null;
+    },
+    addEventListener(type, fn) {
+      doc.body.addEventListener(type, fn);
+    },
+    removeEventListener(type, fn) {
+      doc.body.removeEventListener(type, fn);
+    },
+  };
+  doc.head.ownerDocument = doc;
+  doc.body.ownerDocument = doc;
+  const win = {
+    document: doc,
+    innerWidth: 1440,
+    innerHeight: 900,
+    open(url) { win.lastOpenedUrl = url; return { opener: null }; },
+    addEventListener() {},
+    removeEventListener() {},
+    Blob: class FakeBlob { constructor(parts, opts) { this.parts = parts; this.opts = opts; } },
+    URL: {
+      createObjectURL() { return 'blob:ainalog-report-preview'; },
+      revokeObjectURL() {},
+    },
+  };
+  doc.defaultView = win;
+  return { doc, win };
+}
+
+test('normalizeWorkbenchTitle strips vendored RNL Viewer suffix without touching vendor files', () => {
+  assert.equal(normalizeWorkbenchTitle('ota5t_tb.scs - RNL Viewer'), 'ota5t_tb.scs · AInalog');
+  assert.equal(normalizeWorkbenchTitle('RNL Viewer'), 'AInalog');
+  assert.equal(normalizeWorkbenchTitle(''), 'AInalog');
+  assert.equal(normalizeWorkbenchTitle('AInalog'), 'AInalog');
+  assert.equal(normalizeWorkbenchTitle('five-t-ota.scs · AInalog'), 'five-t-ota.scs · AInalog');
+});
+
+test('createLiveCoDesignSync & buildTrainRouteTimeline eliminate 120+ run-ready poll spam and group Major + Minor stations', () => {
+  const sync = createLiveCoDesignSync({ initialSteps: [] });
+
+  // Milestone v1 + schematic edit + 60 duplicate direct_run_updated polls!
+  sync.pushStep(mapSpiceOwlUiPatchToCoDesign({
+    kind: 'chipdock_action',
+    payload: {
+      operation: 'log_milestone',
+      version: 'v1',
+      title: 'T28 五管 OTA 初版搭建',
+      status: 'iterating',
+      reason_unmet: '首版基准待验证 UGBW >= 300 MHz 与 PM >= 60°',
+      circuit_changes: '新建 t28_ota_lib / ota5t_tb，W1=40u W5=48u',
+      run_id: 'ota5t_tb-152203',
+      steps: ['新建空白工程', '绘制对称五管 OTA'],
+    },
+  }));
+  for (let i = 0; i < 60; i++) {
+    sync.pushStep(mapSpiceOwlUiPatchToCoDesign({
+      kind: 'direct_run_updated',
+      payload: { run_id: 'ota5t_tb-152203', state: 'simulator_complete_pending_measurements', collection_phase: 'complete' },
+    }));
+  }
+  // v2 milestone after unmet spec
+  sync.pushStep(mapSpiceOwlUiPatchToCoDesign({
+    kind: 'chipdock_action',
+    payload: {
+      operation: 'log_milestone',
+      version: 'v2',
+      title: '加大输入对与尾电流提升带宽',
+      status: 'pass',
+      reason_unmet: 'v1 实测 UGBW=210 MHz 低于 300 MHz 目标',
+      circuit_changes: 'W1: 40u→80u, W5: 48u→96u, WB: 6u→12u',
+      metrics: { Gain: '43.45 dB', UGBW: '360.8 MHz', PM: '62.1°' },
+      run_id: 'ota5t_tb-152215',
+      steps: ['更新设计变量', 'TT/SS/FF 角仿真全通过'],
+    },
+  }));
+
+  const state = sync.getState();
+  // 60 identical direct_run_updated ticks MUST collapse to 1 step!
+  assert.equal(state.steps.length, 3);
+
+  const tl = buildTrainRouteTimeline(state.steps, state.activeStepSeq);
+  assert.equal(tl.totalStations, 2);
+  assert.equal(tl.stations[0].version, 'v1');
+  assert.equal(tl.stations[1].version, 'v2');
+  assert.equal(tl.stations[1].status, 'pass');
+  assert.equal(tl.stations[1].metrics.UGBW, '360.8 MHz');
+  assert.match(tl.stations[1].reasonUnmet, /UGBW=210 MHz/);
+  assert.match(tl.stations[1].circuitChanges, /W1: 40u→80u/);
+  sync.destroy();
+});
+
+test('mountWorkflowOverlay mounts top-center live ticker and non-blocking toggleable translucent train overlay', () => {
+  const { doc, win } = createFakeDom();
+  const menubar = doc.createElement('nav');
+  menubar.id = 'menubar';
+  const toolbar = doc.createElement('div');
+  toolbar.id = 'studio-toolbar';
+  doc.body.append(menubar, toolbar);
+
+  const sync = createLiveCoDesignSync({ initialSteps: [] });
+  sync.pushStep(mapSpiceOwlUiPatchToCoDesign({
+    kind: 'chipdock_action',
+    payload: {
+      operation: 'log_milestone',
+      version: 'v1',
+      title: '首轮 T28 五管 OTA',
+      status: 'fail',
+      reason_unmet: 'UGBW 仅 220 MHz 未达 300 MHz',
+      circuit_changes: '初始五管 OTA 尺寸 W1=40u',
+      metrics: { UGBW: '220 MHz' },
+      steps: ['绘制原理图', '提交 TT 仿真'],
+    },
+  }));
+
+  const wf = mountWorkflowOverlay({ doc, win, liveSync: sync });
+  const ticker = doc.getElementById('studio-ai-ticker');
+  const overlay = doc.getElementById('studio-workflow-overlay');
+  assert.ok(ticker);
+  assert.ok(overlay);
+  assert.equal(overlay.hidden, true);
+  assert.equal(wf.isOpen(), false);
+
+  // Clicking top-center ticker opens translucent overlay; stays open until toggled again
+  ticker.click();
+  assert.equal(overlay.hidden, false);
+  assert.equal(wf.isOpen(), true);
+  const stationCards = overlay.queryAll(n => n.classList.contains('cd-wf-station-card'));
+  assert.equal(stationCards.length, 1);
+  const callouts = overlay.queryAll(n => n.classList.contains('cd-wf-callout'));
+  assert.equal(callouts.length, 2);
+
+  // Clicking ticker again closes it
+  ticker.click();
+  assert.equal(overlay.hidden, true);
+  assert.equal(wf.isOpen(), false);
+
+  wf.destroy();
+  sync.destroy();
+});
+
+test('renderMarkdownMessage renders GFM tables and clickable HTML/MD/SpiceOwl report buttons', () => {
+  const { doc } = createFakeDom();
+  const opened = [];
+  const md = [
+    'TT、0.9 V、27°C 下实测：',
+    '',
+    '| 指标 | 实测结果 |',
+    '',
+    '|---|---:|',
+    '',
+    '| 单位增益带宽 | **360.8 MHz** |',
+    '| 增益 | **43.45 dB** |',
+    '',
+    '[最终报告](/Users/bytedance/T28_5T_OTA/final_report.html) · [工艺角对比](http://127.0.0.1:8765/api/direct/runs/ota-1/ai-report.html) · [设计说明](/Users/bytedance/T28_5T_OTA/README.md)',
+  ].join('\n');
+
+  const node = renderMarkdownMessage(doc, md, { onOpenReport: info => opened.push(info) });
+  const tables = node.queryAll(n => n.tagName === 'TABLE');
+  assert.equal(tables.length, 1);
+  const rows = tables[0].queryAll(n => n.tagName === 'TR');
+  assert.equal(rows.length, 3); // header + 2 data rows
+
+  const reportBtns = node.queryAll(n => n.classList.contains('cg-so-ai-report-link'));
+  assert.equal(reportBtns.length, 3);
+  reportBtns[0].click();
+  reportBtns[1].click();
+  reportBtns[2].click();
+  assert.equal(opened.length, 3);
+  assert.equal(opened[0].kind, 'local_report_path');
+  assert.equal(opened[0].path, '/Users/bytedance/T28_5T_OTA/final_report.html');
+  assert.equal(opened[1].kind, 'spiceowl_report_url');
+  assert.equal(opened[1].path, '/api/direct/runs/ota-1/ai-report.html');
+  assert.equal(opened[2].kind, 'local_report_path');
+  assert.equal(opened[2].path, '/Users/bytedance/T28_5T_OTA/README.md');
+
+  assert.equal(classifyReportLink('C:\\Users\\alice\\report.html').kind, 'local_report_path');
+  assert.equal(formatDurationMs(650), '<1秒');
+  assert.equal(formatDurationMs(4200), '4.2秒');
+  assert.equal(formatDurationMs(138000), '2分 18秒');
+  assert.match(formatClockWithSeconds(Date.now()), /^\d{2}:\d{2}:\d{2}$/);
+});
+
+test('mountSpiceOwlAiPanel patches streaming replies in-place without flashing, shows elapsed time footer, and opens HTML reports via connector', async () => {
+  const { doc, win } = createFakeDom();
+  let sseHandler = null;
+  win.EventSource = class FakeEventSource {
+    constructor(url) { this.url = url; }
+    addEventListener(type, fn) { if (type === 'bridge') sseHandler = fn; }
+    close() {}
+  };
+
+  const container = doc.createElement('div');
+  doc.body.append(container);
+
+  const reqCalls = [];
+  const fakeClient = {
+    baseUrl: 'http://127.0.0.1:8765',
+    sseUrl: (p) => `http://127.0.0.1:8765${p}`,
+    async request(path, opts = {}) {
+      reqCalls.push({ path, opts });
+      if (path === '/api/codex/status') return { connected: true, state: 'ready', thread_id: 'th-live', active_backend: 'codex', permission_mode: 'full_access' };
+      if (path === '/api/codex/backends') return { backends: [{ id: 'codex', label: 'Codex', installed: true }], active_backend: 'codex' };
+      if (path === '/api/mcp/status') return { enabled: true, tool_count: 10, clients: { codex: { configured: true } } };
+      if (path === '/api/codex/models') return { models: [{ id: 'gpt-5.4', displayName: 'GPT-5.4' }], default_model: 'gpt-5.4' };
+      if (path === '/api/codex/auth') return { account: { login_status: 'signed_in' } };
+      if (path.startsWith('/api/codex/ui-patches')) return { revision: 0, patches: [] };
+      if (path === '/api/local-report/read') {
+        return {
+          path: opts.body.path,
+          name: 'final_report.html',
+          kind: 'html',
+          size_bytes: 64,
+          content: '<!doctype html><html><body><h1>T28 OTA Final Report</h1></body></html>',
+        };
+      }
+      return {};
+    },
+    async requestText(path) {
+      return { text: '<!doctype html><html><body><h1>Scope Report</h1></body></html>', contentType: 'text/html' };
+    },
+  };
+  const connector = { getClient: () => fakeClient };
+  const sync = createLiveCoDesignSync({ initialSteps: [] });
+  let overlayToggled = 0;
+  const fakeOverlay = {
+    openState: false,
+    toggle() { overlayToggled += 1; this.openState = !this.openState; return this.openState; },
+    isOpen() { return this.openState; },
+    setAiActivity() {},
+    subscribe() { return () => {}; },
+  };
+
+  const panel = mountSpiceOwlAiPanel(container, {
+    connector,
+    liveSync: sync,
+    workflowOverlay: fakeOverlay,
+  });
+  await new Promise(r => setTimeout(r, 15));
+
+  // History button toggles floating workflow overlay instead of taking over AI drawer
+  const histBtn = container.queryAll(n => n.dataset?.action === 'toggle-history')[0];
+  histBtn.click();
+  assert.equal(overlayToggled, 1);
+
+  // Stream turn/started -> tool call -> multiple agentMessage deltas -> turn/completed
+  const emit = (obj) => sseHandler?.({ data: JSON.stringify(obj) });
+  emit({ id: 1, method: 'turn/started', thread_id: 'th-live', turn_id: 'turn-1', params: {} });
+  emit({
+    id: 2,
+    method: 'tool/result',
+    thread_id: 'th-live',
+    params: { call_id: 'call-1', tool: 'chipdock_workbench', success: true, result: { operation: 'load_rnl', applied: true } },
+  });
+  // Follow-up item/completed with generic type must NOT overwrite real tool name!
+  emit({
+    id: 3,
+    method: 'item/completed',
+    thread_id: 'th-live',
+    params: { item: { id: 'call-1', type: 'dynamicToolCall', status: 'completed' } },
+  });
+  const toolNameNode = container.queryAll(n => n.classList.contains('cg-so-ai-tool-name'))[0];
+  assert.equal(toolNameNode?.textContent, 'chipdock_workbench · load_rnl');
+
+  // Stream assistant deltas and verify the SAME <article> DOM node is updated in-place (zero flash!)
+  emit({ id: 4, method: 'item/agentMessage/delta', thread_id: 'th-live', turn_id: 'turn-1', params: { itemId: 'msg-1', delta: '设计已完成，详见 ' } });
+  const firstArticle = container.queryAll(n => n.tagName === 'ARTICLE')[0];
+  assert.ok(firstArticle);
+
+  emit({ id: 5, method: 'item/agentMessage/delta', thread_id: 'th-live', turn_id: 'turn-1', params: { itemId: 'msg-1', delta: '[最终报告](/Users/bytedance/T28_5T_OTA/final_report.html)' } });
+  const secondArticle = container.queryAll(n => n.tagName === 'ARTICLE')[0];
+  assert.strictEqual(secondArticle, firstArticle, 'streaming delta must patch the existing bubble DOM node in-place');
+
+  emit({ id: 6, method: 'turn/completed', thread_id: 'th-live', turn_id: 'turn-1', params: {} });
+  const footNode = secondArticle.queryAll(n => n.classList.contains('cg-so-ai-msg-foot'))[0];
+  assert.equal(footNode.hidden, false);
+  assert.match(footNode.textContent, /耗时 .+ · 完成于 \d{2}:\d{2}:\d{2}/);
+
+  // Clicking the local HTML report button fetches via /api/local-report/read and opens sandboxed iframe preview
+  const repBtn = secondArticle.queryAll(n => n.classList.contains('cg-so-ai-report-link'))[0];
+  assert.ok(repBtn);
+  repBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.ok(reqCalls.some(c => c.path === '/api/local-report/read' && c.opts.body.path === '/Users/bytedance/T28_5T_OTA/final_report.html'));
+  const iframe = doc.body.queryAll(n => n.classList.contains('cg-report-iframe'))[0];
+  assert.ok(iframe);
+  assert.match(iframe.srcdoc, /T28 OTA Final Report/);
+
+  panel.destroy();
+  sync.destroy();
+});

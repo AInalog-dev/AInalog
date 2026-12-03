@@ -389,6 +389,59 @@ export function createSpiceOwlClient({
     }
   }
 
+  async function requestText(path, { method = 'GET', timeout = 30000, signal } = {}) {
+    if (closed) throw Error('SpiceOwl Connector 连接已断开。');
+    const cleanPath = path.startsWith('/') ? path : '/' + path;
+    const headers = {
+      Authorization: `Bearer ${token}`,
+      'X-SpiceOwl-Token': token,
+    };
+    const init = {
+      method,
+      mode: 'cors',
+      cache: 'no-store',
+      credentials: 'omit',
+      headers,
+    };
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    let onAbort = null;
+    if (controller && signal) {
+      if (signal.aborted) controller.abort();
+      else {
+        onAbort = () => controller.abort();
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+    }
+    const timer = controller && timeout > 0 ? setTimeout(() => controller.abort(), timeout) : null;
+    if (controller) init.signal = controller.signal;
+    try {
+      const res = await fetcher(`${cleanBase}${cleanPath}`, init);
+      const text = await res.text();
+      if (!res.ok) {
+        let payload = null;
+        try { payload = text ? JSON.parse(text) : null; } catch {}
+        const errCode = payload?.error?.code || payload?.code || '';
+        const errMsg = payload?.error?.message || payload?.message || `SpiceOwl Connector 请求失败 (${res.status})`;
+        if (res.status === 401 || (res.status === 403 && ['forbidden', 'auth_required'].includes(errCode))) {
+          try { onUnauthorized(); } catch {}
+        }
+        const err = Error(errMsg);
+        err.status = res.status;
+        err.code = errCode;
+        throw err;
+      }
+      return { text, contentType: res.headers?.get?.('content-type') || 'text/html; charset=utf-8' };
+    } catch (err) {
+      if (err?.name === 'AbortError') {
+        throw Error('连接 SpiceOwl Connector 超时，请确认本机连接器仍在后台运行。');
+      }
+      throw err;
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+      if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+    }
+  }
+
   function sseUrl(path) {
     const cleanPath = path.startsWith('/') ? path : '/' + path;
     const sep = cleanPath.includes('?') ? '&' : '?';
@@ -402,6 +455,7 @@ export function createSpiceOwlClient({
     version: String(version || ''),
     capabilities: capabilities && typeof capabilities === 'object' ? { ...capabilities } : {},
     request,
+    requestText,
     sseUrl,
     close() {
       closed = true;

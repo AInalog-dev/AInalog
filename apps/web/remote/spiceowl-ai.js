@@ -17,8 +17,9 @@
  */
 
 import { observePanelDensity } from '../../../modules/workspace/panel-density.js';
+import { buildTrainRouteTimeline } from '../../../modules/workspace/live-sync.js';
 
-import { EFFORT_LABELS, PERMISSION_META, shortBackendName, normalizeEffortValue, stripContextPrefix, deriveThreadTitle, formatClock, formatAccountLabel, makeRequestKey, makeUiIcon, THREAD_STORE_PREFIX, readStoredThreads, writeStoredThreads, buildResumeRecapPrefix, renderMarkdownMessage } from './ai/helpers.js';
+import { EFFORT_LABELS, PERMISSION_META, shortBackendName, normalizeEffortValue, stripContextPrefix, deriveThreadTitle, formatClock, formatClockWithSeconds, formatDurationMs, formatAccountLabel, makeRequestKey, makeUiIcon, THREAD_STORE_PREFIX, readStoredThreads, writeStoredThreads, buildResumeRecapPrefix, renderMarkdownMessage } from './ai/helpers.js';
 import { mapSpiceOwlEventToCoDesign, mapSpiceOwlUiPatchToCoDesign, buildChipDockContextPrefix } from './ai/protocol.js';
 import { renderCoDesignHistoryContent } from './ai/history.js';
 
@@ -33,6 +34,7 @@ export function mountSpiceOwlAiPanel(container, {
   onDisconnectConnector = null,
   onCoDesignEvent = null,
   liveSync = null,
+  workflowOverlay = null,
   storage = null,
 } = {}) {
   const doc = container.ownerDocument;
@@ -254,7 +256,197 @@ export function mountSpiceOwlAiPanel(container, {
   let liveState = null;
   const approvals = new Map();
 
+  const hasFloatingOverlay = Boolean(workflowOverlay && typeof workflowOverlay.toggle === 'function');
+  let activeTurnStartedAt = 0;
+  let activeTurnLastAssistantId = '';
+  let renderedThreadId = '';
+  /** @type {Map<string, { el: HTMLElement, sig: string, role: string }>} */
+  const itemNodeMap = new Map();
+  let transcriptRafId = 0;
+  let transcriptPending = false;
+  let saveThreadsTimer = null;
+  let lastHeaderSig = '';
+  let lastAsideSig = '';
+  let reportModalCleanup = null;
+
   const client = () => connector?.getClient?.() || null;
+
+  function flushSaveThreads() {
+    if (saveThreadsTimer !== null) {
+      clearTimeout(saveThreadsTimer);
+      saveThreadsTimer = null;
+    }
+    writeStoredThreads(persistStore, storeKey(), threads, viewingThreadId);
+  }
+
+  function scheduleSaveThreads() {
+    if (saveThreadsTimer !== null) return;
+    if (typeof setTimeout !== 'function') {
+      flushSaveThreads();
+      return;
+    }
+    saveThreadsTimer = setTimeout(() => {
+      saveThreadsTimer = null;
+      if (!destroyed) writeStoredThreads(persistStore, storeKey(), threads, viewingThreadId);
+    }, 400);
+  }
+
+  function cancelTranscriptRaf() {
+    if (transcriptRafId && typeof win?.cancelAnimationFrame === 'function') {
+      win.cancelAnimationFrame(transcriptRafId);
+    }
+    transcriptRafId = 0;
+    transcriptPending = false;
+  }
+
+  function scheduleTranscriptRender() {
+    if (destroyed) return;
+    if (typeof win?.requestAnimationFrame !== 'function') {
+      renderTranscript();
+      return;
+    }
+    if (transcriptPending) return;
+    transcriptPending = true;
+    transcriptRafId = win.requestAnimationFrame(() => {
+      transcriptRafId = 0;
+      transcriptPending = false;
+      if (!destroyed) renderTranscript();
+    });
+  }
+
+  function closeReportViewer() {
+    if (typeof reportModalCleanup === 'function') {
+      const fn = reportModalCleanup;
+      reportModalCleanup = null;
+      try { fn(); } catch {}
+    }
+  }
+
+  async function openReportViewer(info) {
+    if (!info || destroyed) return;
+    closeReportViewer();
+    const title = String(info.title || info.path || info.url || '仿真报告').trim();
+
+    const backdrop = el('div', 'cg-report-modal-backdrop');
+    backdrop.setAttribute('role', 'dialog');
+    backdrop.setAttribute('aria-modal', 'true');
+    backdrop.setAttribute('aria-label', title);
+
+    const modalBox = el('section', 'cg-report-modal');
+    const mHead = el('header', 'cg-report-modal-head');
+    const mTitleWrap = el('div', 'cg-report-modal-title-wrap');
+    mTitleWrap.append(
+      el('strong', 'cg-report-modal-title', title),
+      el('span', 'cg-report-modal-sub', info.path || info.url || ''),
+    );
+    const mActions = el('div', 'cg-report-modal-actions');
+    const openTabBtn = el('button', 'cg-so-ai-btn cg-so-ai-xs', '新标签页打开 ↗');
+    openTabBtn.type = 'button';
+    openTabBtn.hidden = true;
+    const closeBtn = el('button', 'cg-so-ai-btn cg-so-ai-xs', '关闭');
+    closeBtn.type = 'button';
+    mActions.append(openTabBtn, closeBtn);
+    mHead.append(mTitleWrap, mActions);
+
+    const mBody = el('div', 'cg-report-modal-body');
+    mBody.append(el('div', 'cg-report-loading', '正在从本机 SpiceOwl Connector 读取报告…'));
+    modalBox.append(mHead, mBody);
+    backdrop.append(modalBox);
+    doc.body?.append(backdrop);
+
+    let blobUrl = '';
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') closeReportViewer();
+    };
+    const cleanup = () => {
+      doc.removeEventListener('keydown', onKeyDown);
+      if (blobUrl && typeof win?.URL?.revokeObjectURL === 'function') {
+        try { win.URL.revokeObjectURL(blobUrl); } catch {}
+      }
+      blobUrl = '';
+      backdrop.remove();
+    };
+    reportModalCleanup = cleanup;
+    closeBtn.onclick = () => closeReportViewer();
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) closeReportViewer();
+    });
+    doc.addEventListener('keydown', onKeyDown);
+
+    const c = client();
+    if (!c) {
+      mBody.replaceChildren(el('div', 'cg-report-error', '当前未连接本机 SpiceOwl Connector，无法读取报告内容。请先完成连接后重试。'));
+      return;
+    }
+
+    const mountHtmlContent = (htmlText) => {
+      const iframe = doc.createElement('iframe');
+      iframe.className = 'cg-report-iframe';
+      iframe.setAttribute('sandbox', 'allow-scripts');
+      iframe.setAttribute('title', title);
+      iframe.srcdoc = htmlText;
+      mBody.replaceChildren(iframe);
+      if (typeof win?.Blob === 'function' && typeof win?.URL?.createObjectURL === 'function') {
+        blobUrl = win.URL.createObjectURL(new win.Blob([htmlText], { type: 'text/html;charset=utf-8' }));
+        openTabBtn.hidden = false;
+        openTabBtn.onclick = () => {
+          const opened = win.open?.(blobUrl, '_blank', 'noopener');
+          if (!opened) notify('浏览器拦截了新标签页弹窗，请在当前预览窗口查看。', { kind: 'warning' });
+        };
+      }
+    };
+
+    try {
+      if (info.kind === 'spiceowl_report_url') {
+        const res = typeof c.requestText === 'function'
+          ? await c.requestText(info.path, { timeout: 20000 })
+          : { text: String(await c.request(info.path, { timeout: 20000 }) || '') };
+        if (reportModalCleanup !== cleanup) return;
+        mountHtmlContent(res.text || '<!doctype html><html><body><p>报告内容为空。</p></body></html>');
+      } else if (info.kind === 'local_report_path') {
+        const res = await c.request('/api/local-report/read', {
+          method: 'POST',
+          body: { path: info.path },
+          timeout: 20000,
+        });
+        if (reportModalCleanup !== cleanup) return;
+        if (res?.kind === 'html') {
+          mountHtmlContent(res.content || '');
+        } else if (res?.kind === 'svg') {
+          mountHtmlContent(`<!doctype html><html><body style="margin:16px;background:#fff;display:flex;justify-content:center;">${res.content || ''}</body></html>`);
+        } else if (res?.kind === 'markdown') {
+          const mdBox = el('div', 'cg-report-md-view');
+          mdBox.append(renderMarkdownMessage(doc, res.content || '', { onOpenReport: openReportViewer }));
+          mBody.replaceChildren(mdBox);
+        } else {
+          const pre = el('pre', 'cg-report-pre', res?.content || '');
+          mBody.replaceChildren(pre);
+        }
+      }
+    } catch (err) {
+      if (reportModalCleanup !== cleanup) return;
+      const msg = err?.message || '读取报告失败';
+      const hint = /not_found|does not exist/i.test(String(err?.code || msg))
+        ? '（若刚刚升级 SpiceOwl，请重启本机 SpiceOwl Connector 以启用本地报告安全读取接口）'
+        : '';
+      mBody.replaceChildren(el('div', 'cg-report-error', `无法打开报告：${msg}${hint}`));
+    }
+  }
+
+  function formatToolDisplayName(rawName, payload) {
+    const clean = String(rawName || '').trim();
+    const isGeneric = !clean || clean === '工具调用' || clean === 'dynamicToolCall';
+    const base = isGeneric ? '' : clean;
+    if (payload && typeof payload === 'object') {
+      const op = String(payload.operation || payload.arguments?.operation || '').trim();
+      if (base && op && !base.includes('·')) return `${base} · ${op}`;
+      if (base === 'commandExecution' && typeof payload.command === 'string' && payload.command.trim()) {
+        const cmdShort = payload.command.trim().replace(/^\/bin\/(?:ba|z)?sh\s+-lc\s+/, '').replace(/^['"]|['"]$/g, '').slice(0, 44);
+        if (cmdShort) return `Shell · ${cmdShort}${payload.command.length > 48 ? '…' : ''}`;
+      }
+    }
+    return base || '工具调用';
+  }
 
   function activeBackendId() {
     return selectedBackend || status?.active_backend || status?.backend || backends.find(b => b.installed)?.id || backends[0]?.id || 'codex';
@@ -265,8 +457,9 @@ export function mountSpiceOwlAiPanel(container, {
     return `${THREAD_STORE_PREFIX}::${base}::${activeBackendId()}`;
   }
 
-  function saveThreads() {
-    writeStoredThreads(persistStore, storeKey(), threads, viewingThreadId);
+  function saveThreads({ immediate = false } = {}) {
+    if (immediate) flushSaveThreads();
+    else scheduleSaveThreads();
   }
 
   function hydrateThreadsIfNeeded() {
@@ -548,19 +741,25 @@ export function mountSpiceOwlAiPanel(container, {
   }
 
   function renderHistoryDrawer() {
-    const count = liveSteps.length;
+    const timeline = buildTrainRouteTimeline(liveSteps, liveState?.activeStepSeq ?? null);
+    const stationCount = timeline.totalStations;
     const hasConflict = Boolean(liveState?.pendingConflict);
-    historyBadge.hidden = count === 0 && !hasConflict;
-    historyBadge.textContent = hasConflict ? '!' : (count > 99 ? '99+' : String(count));
+    historyBadge.hidden = stationCount === 0 && !hasConflict;
+    historyBadge.textContent = hasConflict ? '!' : (stationCount > 99 ? '99+' : String(stationCount));
     historyBtn.classList.toggle('has-conflict', hasConflict);
     historyBtn.title = hasConflict
-      ? 'AI 协同历史（有待处理的修改冲突 · 点击查看）'
-      : `AI 协同历史（${count} 步 · 实时跟随已常开）`;
+      ? 'AI 协同工作流轨迹（有待处理的修改冲突 · 点击悬浮查看）'
+      : `AI 协同工作流轨迹（${stationCount} 站 · 点击展开透明悬浮列车轨迹）`;
 
+    const isExpanded = hasFloatingOverlay ? Boolean(workflowOverlay.isOpen?.()) : historyOpen;
+    historyBtn.setAttribute('aria-expanded', String(isExpanded));
+    historyBtn.classList.toggle('is-active', isExpanded);
+    if (hasFloatingOverlay) {
+      historyDrawer.hidden = true;
+      return;
+    }
     const show = historyOpen;
     historyDrawer.hidden = !show;
-    historyBtn.setAttribute('aria-expanded', String(show));
-    historyBtn.classList.toggle('is-active', show);
     if (!show) return;
     renderCoDesignHistoryContent(historyDrawer, {
       doc,
@@ -819,54 +1018,170 @@ export function mountSpiceOwlAiPanel(container, {
     mcpView.append(card);
   }
 
-  function renderTranscript() {
-    transcript.replaceChildren();
+  function itemRenderSig(item) {
+    const txt = String(item.text || '');
+    const tail = txt.length > 48 ? txt.slice(-48) : txt;
+    return `${item.role}|${item.status || ''}|${item.name || ''}|${txt.length}|${tail}|${item.completedAt || 0}|${item.durationMs ?? ''}|${activeAgentName()}`;
+  }
+
+  function buildAssistantFooterText(item) {
+    if (item.role !== 'assistant' || item.status === 'running') return '';
+    const parts = [];
+    const dur = formatDurationMs(item.durationMs);
+    if (dur) parts.push(`耗时 ${dur}`);
+    const clk = formatClockWithSeconds(item.completedAt);
+    if (clk) parts.push(`完成于 ${clk}`);
+    return parts.join(' · ');
+  }
+
+  function createTranscriptNode(item) {
+    if (item.role === 'tool') {
+      const det = el('details', 'cg-so-ai-tool');
+      det.dataset.itemId = item.id;
+      const sum = el('summary', '');
+      const mark = el('span', 'cg-so-ai-tool-mark');
+      const nameEl = el('span', 'cg-so-ai-tool-name');
+      const stateEl = el('span', 'cg-so-ai-tool-state');
+      sum.append(mark, nameEl, stateEl);
+      const pre = el('pre', '');
+      det.append(sum, pre);
+      const refs = { mark, nameEl, stateEl, pre };
+      patchTranscriptNode(refs, item);
+      return { el: det, refs };
+    }
+    const bubble = el('article', 'cg-so-ai-msg is-' + item.role);
+    bubble.dataset.itemId = item.id;
+    const label = el('span', 'cg-so-ai-role');
+    const bodyBox = el('div', 'cg-so-ai-msg-body');
+    const foot = el('footer', 'cg-so-ai-msg-foot');
+    foot.hidden = true;
+    bubble.append(label, bodyBox, foot);
+    const refs = { label, bodyBox, foot };
+    patchTranscriptNode(refs, item);
+    return { el: bubble, refs };
+  }
+
+  function patchTranscriptNode(refs, item) {
+    if (item.role === 'tool') {
+      const stIcon = item.status === 'failed' ? '✗' : item.status === 'running' ? '⋯' : '✓';
+      const stLabel = item.status === 'failed' ? '失败' : item.status === 'running' ? '执行中' : '已完成';
+      if (refs.mark) {
+        refs.mark.className = `cg-so-ai-tool-mark is-${item.status || 'completed'}`;
+        refs.mark.textContent = stIcon;
+      }
+      if (refs.nameEl) refs.nameEl.textContent = item.name || '工具调用';
+      if (refs.stateEl) refs.stateEl.textContent = stLabel;
+      if (refs.pre) refs.pre.textContent = item.text || '';
+      return;
+    }
+    if (refs.label) refs.label.textContent = item.role === 'user' ? '你' : activeAgentName();
+    if (refs.bodyBox) {
+      if (item.role === 'user') {
+        const cleanUser = stripContextPrefix(item.text || '');
+        if (refs.userText) {
+          refs.userText.textContent = cleanUser;
+        } else {
+          refs.userText = el('div', 'cg-so-ai-user-text', cleanUser);
+          refs.bodyBox.replaceChildren(refs.userText);
+        }
+      } else if (!item.text && item.status === 'running') {
+        refs.bodyBox.replaceChildren(el('div', 'cg-so-ai-thinking', '思考中…'));
+      } else {
+        refs.bodyBox.replaceChildren(renderMarkdownMessage(doc, item.text || '', { onOpenReport: openReportViewer }));
+      }
+    }
+    if (refs.foot) {
+      const footText = buildAssistantFooterText(item);
+      refs.foot.textContent = footText;
+      refs.foot.hidden = !footText;
+    }
+  }
+
+  function renderTranscript({ forceRebuild = false } = {}) {
     const cur = activeThread();
+    const curId = cur?.id || '';
     const items = cur?.items || [];
+
+    const scrollGap = (transcript.scrollHeight || 0) - (transcript.scrollTop || 0) - (transcript.clientHeight || 0);
+    const wasNearBottom = forceRebuild || renderedThreadId !== curId || scrollGap < 72 || !(transcript.children?.length);
+
     if (!items.length) {
+      renderedThreadId = curId;
+      itemNodeMap.clear();
       const empty = el('div', 'cg-so-ai-empty');
       empty.append(
         el('strong', '', `${activeAgentName()} 已就绪`),
         el('p', '', '直接描述你的电路设计或仿真需求；AI 修改原理图、调整配置与跑完波形后，都会实时联动对应窗口。'),
       );
-      transcript.append(empty);
+      transcript.replaceChildren(empty);
       return;
     }
-    for (const item of items) {
-      if (item.role === 'tool') {
-        // Keep tool payloads collapsed by default (clean 1-line status pill; click to inspect JSON)
-        const det = el('details', 'cg-so-ai-tool');
-        const stIcon = item.status === 'failed' ? '✗' : item.status === 'running' ? '⋯' : '✓';
-        const stLabel = item.status === 'failed' ? '失败' : item.status === 'running' ? '执行中' : '已完成';
-        const sum = el('summary', '');
-        sum.append(
-          el('span', `cg-so-ai-tool-mark is-${item.status || 'completed'}`, stIcon),
-          el('span', 'cg-so-ai-tool-name', item.name || '工具调用'),
-          el('span', 'cg-so-ai-tool-state', stLabel),
-        );
-        const pre = el('pre', '', item.text || '');
-        det.append(sum, pre);
-        transcript.append(det);
-      } else {
-        const bubble = el('article', 'cg-so-ai-msg is-' + item.role);
-        const label = el('span', 'cg-so-ai-role', item.role === 'user' ? '你' : activeAgentName());
-        bubble.append(label);
-        if (item.role === 'user') {
-          bubble.append(el('div', 'cg-so-ai-user-text', stripContextPrefix(item.text || '')));
-        } else if (!item.text && item.status === 'running') {
-          bubble.append(el('div', 'cg-so-ai-thinking', '思考中…'));
-        } else {
-          bubble.append(renderMarkdownMessage(doc, item.text || ''));
+
+    const needsReset = forceRebuild || renderedThreadId !== curId || !itemNodeMap.size;
+    if (needsReset) {
+      renderedThreadId = curId;
+      itemNodeMap.clear();
+      transcript.replaceChildren();
+    } else {
+      // Prune nodes that are no longer in items (e.g. truncated old messages)
+      const activeIds = new Set(items.map(it => it.id));
+      for (const [id, rec] of itemNodeMap.entries()) {
+        if (!activeIds.has(id)) {
+          rec.el.remove?.();
+          itemNodeMap.delete(id);
         }
-        transcript.append(bubble);
       }
     }
-    transcript.scrollTop = transcript.scrollHeight;
+
+    for (let idx = 0; idx < items.length; idx++) {
+      const item = items[idx];
+      const sig = itemRenderSig(item);
+      const existing = itemNodeMap.get(item.id);
+      if (existing && existing.role === item.role) {
+        if (existing.sig !== sig) {
+          patchTranscriptNode(existing.refs, item);
+          existing.sig = sig;
+        }
+      } else {
+        if (existing) existing.el.remove?.();
+        const created = createTranscriptNode(item);
+        itemNodeMap.set(item.id, { el: created.el, refs: created.refs, sig, role: item.role });
+        const refChild = transcript.children?.[idx] || null;
+        if (refChild && refChild !== created.el && typeof transcript.insertBefore === 'function') {
+          transcript.insertBefore(created.el, refChild);
+        } else {
+          transcript.append(created.el);
+        }
+      }
+    }
+
+    if (wasNearBottom) {
+      transcript.scrollTop = transcript.scrollHeight;
+    }
   }
 
-  function renderAside() {
+  function renderAside({ force = false } = {}) {
     aside.hidden = densityMode !== 'expanded';
-    if (densityMode !== 'expanded') return;
+    if (densityMode !== 'expanded') {
+      lastAsideSig = '';
+      return;
+    }
+    const active = getActiveCircuit?.();
+    const timeline = buildTrainRouteTimeline(liveSteps, liveState?.activeStepSeq ?? null);
+    const asideSig = JSON.stringify({
+      threads: threads.map(t => [t.id, t.title, t.items.length, t.updatedAt]),
+      cur: activeThread()?.id || '',
+      busy,
+      run: isRunning(),
+      circuit: active?.label || '',
+      model: selectedModel || defaultModel || '',
+      eff: selectedEffort || '',
+      perm: currentPermissionMode(),
+      stations: timeline.stations.map(s => [s.id, s.version, s.title, s.status, s.minorSteps.length]),
+      activeStation: timeline.activeStation?.id || '',
+    });
+    if (!force && asideSig === lastAsideSig) return;
+    lastAsideSig = asideSig;
     aside.replaceChildren();
 
     // 1. Conversation Manager (in expanded sidebar, quick 1-click thread switcher)
@@ -885,10 +1200,9 @@ export function mountSpiceOwlAiPanel(container, {
     convSec.append(list);
     aside.append(convSec);
 
-    // 2. Active Circuit & Model Context (concise, circuit-focused — NO redundant agent backend list!)
+    // 2. Active Circuit & Model Context
     const ctxSec = el('section', 'cg-so-ai-aside-sec');
     ctxSec.append(el('h4', 'cg-so-ai-aside-title', '当前协同上下文'));
-    const active = getActiveCircuit?.();
     const modelLabel = selectedModel || defaultModel || '默认模型';
     const effLabel = selectedEffort ? (EFFORT_LABELS[selectedEffort] || selectedEffort) : '默认';
     ctxSec.append(
@@ -898,31 +1212,52 @@ export function mountSpiceOwlAiPanel(container, {
     );
     aside.append(ctxSec);
 
-    // 3. Live Co-Design Trajectory (primary value in expanded sidebar)
+    // 3. Clean Major-Station Summary (never polluted by 100+ identical run-ready ticks)
     const stepSec = el('section', 'cg-so-ai-aside-sec cg-so-ai-aside-traj');
-    stepSec.append(el('h4', 'cg-so-ai-aside-title', `实时协同轨迹 (${liveSteps.length})`));
-    if (liveSteps.length) {
+    const stepHead = el('div', 'cg-so-ai-aside-head');
+    stepHead.append(el('h4', 'cg-so-ai-aside-title', `实时协同轨迹 (${timeline.totalStations} 站)`));
+    if (hasFloatingOverlay) {
+      const openOvBtn = el('button', 'cg-so-ai-link-btn', '悬浮展开');
+      openOvBtn.type = 'button';
+      openOvBtn.onclick = () => workflowOverlay.toggle();
+      stepHead.append(openOvBtn);
+    }
+    stepSec.append(stepHead);
+    if (timeline.stations.length) {
       const sList = el('div', 'cg-so-ai-aside-steps');
-      for (const st of [...liveSteps].slice(-12).reverse()) {
-        const row = el('button', 'cg-so-ai-aside-step' + (st.seq === liveState?.activeStepSeq ? ' is-active' : ''));
+      for (const st of [...timeline.stations].slice(-8).reverse()) {
+        const row = el('button', 'cg-so-ai-aside-step' + (st.id === timeline.activeStation?.id ? ' is-active' : ''));
         row.type = 'button';
-        row.onclick = () => liveSync?.selectStep?.(st.seq);
+        row.onclick = () => {
+          if (st.seq != null) liveSync?.selectStep?.(st.seq);
+          if (hasFloatingOverlay) workflowOverlay.open();
+        };
         row.append(
-          el('span', 'cg-so-ai-aside-seq', `#${st.seq}`),
-          el('span', 'cg-so-ai-aside-stitle', st.title || st.kind),
+          el('span', 'cg-so-ai-aside-seq', st.version),
+          el('span', 'cg-so-ai-aside-stitle', `${st.title} (${st.minorSteps.length}步)`),
         );
         sList.append(row);
       }
       stepSec.append(sList);
     } else {
-      stepSec.append(el('div', 'cg-so-ai-aside-kv', 'AI 修改原理图、调整仿真配置或跑完波形后，每一步协同轨迹将实时记录在此。'));
+      stepSec.append(el('div', 'cg-so-ai-aside-kv', 'AI 每次修改电路版本、提交仿真或验收指标后，将在此显示精简大节点。'));
     }
     aside.append(stepSec);
   }
 
-  function renderHeaderAndComposer() {
+  function renderHeaderAndComposer({ force = false } = {}) {
     const isExpanded = densityMode === 'expanded';
     const isMcp = connectMode === 'mcp';
+    const connected = Boolean(status?.connected);
+    const needsRecovery = Boolean(status?.recovery_required);
+    const mcpReady = Boolean(currentMcpClient()?.configured);
+    const headerSig = JSON.stringify([
+      densityMode, connectMode, busy, status?.state, connected, needsRecovery,
+      mcpReady, activeBackendId(), selectedModel, defaultModel, selectedEffort,
+      currentPermissionMode(), models.length,
+    ]);
+    if (!force && headerSig === lastHeaderSig) return;
+    lastHeaderSig = headerSig;
 
     root.dataset.density = densityMode;
     root.dataset.connectMode = connectMode;
@@ -949,10 +1284,7 @@ export function mountSpiceOwlAiPanel(container, {
     mcpModeBtn.classList.toggle('is-active', isMcp);
     mcpModeBtn.setAttribute('aria-pressed', String(isMcp));
 
-    const connected = Boolean(status?.connected);
-    const needsRecovery = Boolean(status?.recovery_required);
     if (isMcp) {
-      const mcpReady = Boolean(currentMcpClient()?.configured);
       statusPill.textContent = `${activeAgentName()} · ${mcpReady ? 'MCP 已接入' : 'MCP 待连'}`;
       statusPill.dataset.state = mcpReady ? 'ok' : 'idle';
     } else {
@@ -987,6 +1319,7 @@ export function mountSpiceOwlAiPanel(container, {
 
   function renderAll() {
     if (destroyed) return;
+    cancelTranscriptRaf();
     renderHeaderAndComposer();
     renderRecoveryBanner();
     renderThreadsDrawer();
@@ -1154,24 +1487,41 @@ export function mountSpiceOwlAiPanel(container, {
     }
   }
 
-  function upsertItem(threadId, id, role, patch = {}) {
+  function upsertItem(threadId, id, role, patch = {}, { streaming = false } = {}) {
     const tid = threadId || status?.thread_id || viewingThreadId || 'default';
     const th = ensureThread(tid, { selectIfEmpty: true });
     if (!th) return null;
     let row = th.items.find(m => m.id === id);
+    const isNew = !row;
     if (!row) {
       row = { id, role, text: '', name: '', status: '' };
       th.items.push(row);
     }
-    Object.assign(row, patch);
+    // Never overwrite a real tool display name with a generic fallback like '工具调用' or 'dynamicToolCall'
+    if (role === 'tool' && patch.name && row.name && !['工具调用', 'dynamicToolCall'].includes(row.name)) {
+      if (['工具调用', 'dynamicToolCall'].includes(patch.name) || (row.name.includes(' · ') && !patch.name.includes(' · ') && row.name.startsWith(patch.name))) {
+        const nextPatch = { ...patch };
+        delete nextPatch.name;
+        Object.assign(row, nextPatch);
+      } else {
+        Object.assign(row, patch);
+      }
+    } else {
+      Object.assign(row, patch);
+    }
     th.updatedAt = Date.now();
     if (role === 'user' && patch.text && /^新对话 #/.test(th.title)) {
       th.title = deriveThreadTitle(patch.text, threads.length);
     }
-    saveThreads();
-    if (activeThread()?.id === th.id) renderTranscript();
-    if (densityMode === 'expanded') renderAside();
-    if (threadsOpen) renderThreadsDrawer();
+    saveThreads({ immediate: !streaming });
+    if (activeThread()?.id === th.id) {
+      if (streaming) scheduleTranscriptRender();
+      else renderTranscript();
+    }
+    if (!streaming && isNew) {
+      if (densityMode === 'expanded') renderAside();
+      if (threadsOpen) renderThreadsDrawer();
+    }
     return row;
   }
 
@@ -1277,6 +1627,9 @@ export function mountSpiceOwlAiPanel(container, {
     if (ev.method === 'ui/workspace_patch') {
       void syncUiPatches(Number(params.revision) || 0);
     } else if (ev.method === 'turn/started') {
+      if (!activeTurnStartedAt) activeTurnStartedAt = Date.now();
+      activeTurnLastAssistantId = '';
+      workflowOverlay?.setAiActivity?.({ running: true, agentName: activeAgentName(), label: '思考与规划中…' });
       if (!isRunning()) {
         status = { ...status, state: 'running', turn_id: turnId || status.turn_id };
         renderHeaderAndComposer();
@@ -1285,14 +1638,20 @@ export function mountSpiceOwlAiPanel(container, {
       const id = 'user:' + (ev.request_key || params.request_key || ev.id);
       upsertItem(tid, id, 'user', { text: params.text });
     } else if (ev.method === 'item/agentMessage/delta' && typeof params.delta === 'string') {
+      if (!activeTurnStartedAt) activeTurnStartedAt = Date.now();
       if (!isRunning()) {
         status = { ...status, state: 'running' };
         renderHeaderAndComposer();
       }
       const id = params.itemId || `assistant:${turnId}`;
+      activeTurnLastAssistantId = id;
       const th = ensureThread(tid || status?.thread_id || 'default', { selectIfEmpty: true });
       const prev = th?.items.find(m => m.id === id);
-      upsertItem(tid, id, 'assistant', { text: (prev?.text || '') + params.delta, status: 'running' });
+      upsertItem(tid, id, 'assistant', {
+        text: (prev?.text || '') + params.delta,
+        status: 'running',
+        startedAt: prev?.startedAt || activeTurnStartedAt,
+      }, { streaming: true });
     } else if (ev.method === 'item/started' || ev.method === 'item/completed') {
       if (ev.method === 'item/started' && !isRunning()) {
         status = { ...status, state: 'running' };
@@ -1302,27 +1661,46 @@ export function mountSpiceOwlAiPanel(container, {
       const complete = ev.method === 'item/completed';
       if (item.type === 'agentMessage') {
         const id = item.id || `assistant:${turnId}`;
+        activeTurnLastAssistantId = id;
         const th = ensureThread(tid || status?.thread_id || 'default', { selectIfEmpty: true });
         const prev = th?.items.find(m => m.id === id);
+        const startedAt = prev?.startedAt || activeTurnStartedAt || Date.now();
+        const completedAt = complete ? Date.now() : undefined;
+        const durationMs = complete && startedAt ? Math.max(0, completedAt - startedAt) : undefined;
         upsertItem(tid, id, 'assistant', {
           text: typeof item.text === 'string' ? item.text : (prev?.text || ''),
           status: complete ? 'completed' : 'running',
-        });
+          startedAt,
+          ...(complete ? { completedAt, durationMs } : {}),
+        }, { streaming: !complete });
       } else if (item.id && item.type !== 'userMessage') {
-        const name = item.type === 'fileChange'
+        const rawName = item.type === 'fileChange'
           ? '编辑电路/源码文件'
-          : (item.name || item.tool || item.type || '工具调用');
+          : (item.tool || item.name || item.type || '工具调用');
+        const displayName = formatToolDisplayName(rawName, item);
+        const th = ensureThread(tid || status?.thread_id || 'default', { selectIfEmpty: true });
+        const prevTool = th?.items.find(m => m.id === item.id);
+        const nextText = typeof item.output === 'string'
+          ? item.output
+          : (complete && prevTool?.text && prevTool.text.length > 2 && !item.output
+            ? prevTool.text
+            : JSON.stringify(item.changes ?? item.arguments ?? item.command ?? item, null, 2).slice(0, 4000));
+        const nextStatus = complete
+          ? (item.status === 'failed' || (typeof item.exitCode === 'number' && item.exitCode !== 0) ? 'failed' : (prevTool?.status === 'failed' ? 'failed' : 'completed'))
+          : 'running';
+        if (!complete) {
+          workflowOverlay?.setAiActivity?.({ running: true, agentName: activeAgentName(), label: `执行：${displayName}` });
+        }
         upsertItem(tid, item.id, 'tool', {
-          name,
-          text: typeof item.output === 'string'
-            ? item.output
-            : JSON.stringify(item.changes ?? item.arguments ?? item.command ?? item, null, 2).slice(0, 4000),
-          status: complete ? (item.status || 'completed') : 'running',
-        });
+          name: displayName,
+          text: nextText,
+          status: nextStatus,
+        }, { streaming: !complete });
       }
     } else if (ev.method === 'tool/result') {
+      const displayName = formatToolDisplayName(params.tool || '工具调用', params.result);
       upsertItem(tid, params.call_id || `tool:${ev.id}`, 'tool', {
-        name: params.tool || '工具调用',
+        name: displayName,
         text: JSON.stringify(params.result ?? {}, null, 2).slice(0, 4000),
         status: params.success === true ? 'completed' : 'failed',
       });
@@ -1332,6 +1710,7 @@ export function mountSpiceOwlAiPanel(container, {
     } else if (ev.method === 'approval/required' && typeof params.approval_id === 'string') {
       approvals.set(params.approval_id, { ...params, status: 'pending' });
       status = { ...status, state: 'awaiting_approval' };
+      workflowOverlay?.setAiActivity?.({ running: true, agentName: activeAgentName(), label: '等待人工批准操作…' });
       renderApprovals();
       renderHeaderAndComposer();
     } else if (ev.method === 'approval/resolved' && typeof params.approval_id === 'string') {
@@ -1357,12 +1736,43 @@ export function mountSpiceOwlAiPanel(container, {
       status = { ...status, recovery_required: false };
       void refreshStatus();
     } else if (ev.method === 'turn/completed' || ev.method === 'bridge/interrupted' || ev.method === 'bridge/disconnected') {
+      const finishedAt = Date.now();
+      if (ev.method === 'turn/completed') {
+        const th = ensureThread(tid || status?.thread_id || viewingThreadId || 'default', { selectIfEmpty: false });
+        if (th && th.items.length) {
+          let targetMsg = activeTurnLastAssistantId
+            ? th.items.find(m => m.id === activeTurnLastAssistantId && m.role === 'assistant')
+            : null;
+          if (!targetMsg) {
+            for (let idx = th.items.length - 1; idx >= 0; idx--) {
+              if (th.items[idx].role === 'assistant') {
+                targetMsg = th.items[idx];
+                break;
+              }
+            }
+          }
+          if (targetMsg) {
+            const turnStart = activeTurnStartedAt || targetMsg.startedAt || finishedAt;
+            targetMsg.status = 'completed';
+            targetMsg.startedAt = turnStart;
+            targetMsg.completedAt = finishedAt;
+            targetMsg.durationMs = Math.max(0, finishedAt - turnStart);
+          }
+        }
+      }
+      activeTurnStartedAt = 0;
+      activeTurnLastAssistantId = '';
+      workflowOverlay?.setAiActivity?.({ running: false, agentName: activeAgentName(), label: '' });
       if (ev.method === 'bridge/disconnected') {
         status = { ...status, connected: false, state: 'disconnected', turn_id: null };
       } else {
         status = { ...status, state: 'ready', turn_id: null };
       }
+      flushSaveThreads();
+      cancelTranscriptRaf();
+      renderTranscript();
       renderHeaderAndComposer();
+      if (densityMode === 'expanded') renderAside();
       void refreshStatus();
     }
   }
@@ -1732,6 +2142,11 @@ export function mountSpiceOwlAiPanel(container, {
   };
 
   historyBtn.onclick = () => {
+    if (hasFloatingOverlay) {
+      workflowOverlay.toggle();
+      renderHistoryDrawer();
+      return;
+    }
     historyOpen = !historyOpen;
     if (historyOpen) { settingsOpen = false; threadsOpen = false; }
     renderAll();
@@ -1810,7 +2225,11 @@ export function mountSpiceOwlAiPanel(container, {
       const ctxPrefix = buildChipDockContextPrefix(active, wbCtx);
       const requestKey = makeRequestKey();
       input.value = '';
+      activeTurnStartedAt = Date.now();
+      activeTurnLastAssistantId = '';
+      workflowOverlay?.setAiActivity?.({ running: true, agentName: activeAgentName(), label: '正在发送请求…' });
       upsertItem(threadId, 'user:' + requestKey, 'user', { text: raw });
+      flushSaveThreads();
       const body = {
         thread_id: threadId,
         text: ctxPrefix + recapPrefix + raw,
@@ -1866,6 +2285,8 @@ export function mountSpiceOwlAiPanel(container, {
   });
   densityMode = densityObserver.getMode();
 
+  const offOverlay = hasFloatingOverlay ? workflowOverlay.subscribe?.(() => renderHistoryDrawer()) : null;
+
   const offLive = liveSync?.subscribe?.(snap => {
     liveState = snap || null;
     liveSteps = Array.isArray(snap?.steps) ? snap.steps : [];
@@ -1912,10 +2333,14 @@ export function mountSpiceOwlAiPanel(container, {
     }),
     destroy() {
       destroyed = true;
+      cancelTranscriptRaf();
+      flushSaveThreads();
+      closeReportViewer();
       if (mcpPatchTimer) {
         clearInterval(mcpPatchTimer);
         mcpPatchTimer = null;
       }
+      offOverlay?.();
       offLive?.();
       densityObserver.destroy();
       closeStream();

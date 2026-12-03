@@ -32,11 +32,16 @@ export function mapSpiceOwlEventToCoDesign(ev) {
       };
     }
     if (tool === 'chipdock_workbench') {
-      const op = String(res.operation || 'workbench');
+      const op = String(res.operation || '');
+      // Structured workbench actions already emit clean ui_patch records (new_project, load_rnl,
+      // edit_design_vars, manage_panels, open_waveforms, log_milestone, etc.) — skip noisy duplicates.
+      if (['read_state', 'new_project', 'switch_project', 'load_rnl', 'edit_design_vars', 'sync_to_sim', 'open_waveforms', 'set_dc_annotation', 'focus_panel', 'manage_panels', 'log_milestone'].includes(op)) {
+        return null;
+      }
       return {
         actor: 'ai',
         kind: 'step_note',
-        title: `AI 执行了 AInalog 工作台操作 (${op})`,
+        title: `AI 执行了 AInalog 工作台操作 (${op || 'workbench'})`,
       };
     }
     if (tool.includes('circuitgit')) {
@@ -192,6 +197,31 @@ export function mapSpiceOwlUiPatchToCoDesign(patch) {
         meta: { chipdock_action: actionWithRev },
       };
     }
+    if (op === 'log_milestone') {
+      const version = String(data.version || '').trim();
+      const title = String(data.title || '设计迭代节点').trim();
+      const status = String(data.status || 'in_progress').trim().toLowerCase();
+      const runId = data.run_id ? String(data.run_id).trim() : null;
+      const metrics = data.metrics && typeof data.metrics === 'object' ? data.metrics : {};
+      const steps = Array.isArray(data.steps) ? data.steps.map(s => String(s || '').trim()).filter(Boolean) : [];
+      return {
+        actor: 'ai',
+        kind: 'workflow_milestone',
+        title: version ? `${version} · ${title}` : title,
+        milestone: {
+          version,
+          title,
+          status,
+          reason_unmet: String(data.reason_unmet || '').trim(),
+          circuit_changes: String(data.circuit_changes || '').trim(),
+          metrics,
+          run_id: runId,
+          steps,
+          logged_at: data.logged_at || null,
+        },
+        ...(runId ? { sim: { backend: 'spiceowl', run_id: runId, status, metrics } } : {}),
+      };
+    }
     if (op === 'set_dc_annotation' || op === 'focus_panel' || op === 'manage_panels' || op === 'sync_to_sim') {
       let title = 'AI 同步当前原理图到仿真面板';
       if (op === 'set_dc_annotation') {
@@ -273,9 +303,9 @@ export function buildChipDockContextPrefix(active, wbCtx = null) {
   const lines = [];
   if (label || fileName) {
     const bits = [label, fileName && fileName !== label ? `file=${fileName}` : '', origin ? `origin=${origin}` : '', meta].filter(Boolean);
-    lines.push(`[ChipDock 工作台上下文] 当前原理图：${bits.join(' · ')}`);
+    lines.push(`[AInalog 工作台上下文] 当前原理图：${bits.join(' · ')}`);
   } else {
-    lines.push('[ChipDock 工作台上下文]');
+    lines.push('[AInalog 工作台上下文]');
   }
   const vars = Array.isArray(wbCtx?.designVariables) ? wbCtx.designVariables.slice(0, 10) : [];
   if (vars.length) {
@@ -312,7 +342,7 @@ export function buildChipDockContextPrefix(active, wbCtx = null) {
     ? wbCtx.builtinProjects.map(p => `${p.project}(${p.label})`).join(' / ')
     : '5t-ota(5T-OTA) / 1g-adc(1G 12-bit ADC) / rc-smoke(RC)';
   lines.push(`内置库快捷项：${builtins}`);
-  lines.push('提示：从零新建电路项目请调 chipdock_workbench(operation="new_project")，局部修改/重绘调 load_rnl，改变量调 edit_design_vars，按阶段打开/关闭/预设调度窗口调 manage_panels，切项目/开波形/DC标注均走 chipdock_workbench（含自动 RNL 编译布局回执）；打开远端 Virtuoso/SSH 电路请调 spiceowl_library_browse + spiceowl_library_open（详见 skill: chipdock-workbench-ops / chipdock-window-orchestration / chipdock-rnl-design）；切勿用 shell 探测网页状态。');
+  lines.push('提示：新建电路调 chipdock_workbench(operation="new_project")，改图调 load_rnl，改变量调 edit_design_vars，窗口调度调 manage_panels，每次改版/提交仿真/验收指标请调 log_milestone 记录大节点（写明未达标原因、结构/尺寸修改与指标）；交付报告一律输出自包含 HTML 并附上工具返回的 markdown_link（或单文件 .html 链接）以便网页一键点开（详见 skill: chipdock-workbench-ops / chipdock-window-orchestration / chipdock-rnl-design）；切勿用 shell 探测网页状态。');
   return lines.join('\n') + '\n';
 }
 

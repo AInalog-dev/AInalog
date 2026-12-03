@@ -15,6 +15,8 @@ import {whenVisible} from '../studio/lazy-slot.js';
 import {importWithRetry} from '../studio/import-retry.js';
 import {mountWorkflowLink} from '../studio/workflow-link.js';
 import {mountStudioMenuBar} from '../studio/menubar.js';
+import {installWorkbenchTitleGuard} from '../studio/title.js';
+import {mountWorkflowOverlay} from '../studio/workflow-overlay.js';
 import {command,isChecked,isEnabled,registerStudioCommand} from '../studio/rnl-commands.js';
 import {openSource,showBuilt,adoptSource,isLoading} from '../vendor/rnl-viewer/open.js';
 import {doc,current,path,selected} from '../vendor/rnl-viewer/state.js';
@@ -74,6 +76,7 @@ function ensureStylesheetLink(url){
 export async function mountStudio({ui:providedUI}={}) {
   ensureStylesheetLink(new URL('./style.css',import.meta.url));
   const ui=providedUI||await createLayout();document.body.classList.add('circuitgit-demo');document.title='AInalog';
+  const stopTitleGuard=installWorkbenchTitleGuard(document);
   // If booted via vendored RNL index.html?studio=1, replace the vendor menubar with the streamlined host menubar.
   const existingBar=document.getElementById('menubar');
   if(existingBar&&!existingBar.dataset.studioMenubar){
@@ -336,7 +339,7 @@ export async function mountStudio({ui:providedUI}={}) {
   function showEnvironment(){showSpiceOwl({page:'hosts'});}
   renderSimulationPage();
   let libraryManager=null,verilogaPanel=null,verilogaJump=null,schematicSidebar=null,schematicEditor=null,importedLayoutActions=null,aiLoader=null,versionLoader=null;
-  let liveSync=null,schematicOverlay=null,panelReportTimer=null,lastPanelReportSig='';
+  let liveSync=null,workflowOverlay=null,schematicOverlay=null,panelReportTimer=null,lastPanelReportSig='';
   const offPanelLayout=ui.onPanelLayoutChange?.(panelState=>{
     const sig=JSON.stringify(panelState||null);
     if(sig===lastPanelReportSig)return;
@@ -347,7 +350,7 @@ export async function mountStudio({ui:providedUI}={}) {
       if(host.spiceowl?.isConnected?.())void reportSchematicStatus();
     },400);
   });
-  window.addEventListener('pagehide',()=>{clearTimeout(panelReportTimer);offPanelLayout?.();liveSync?.destroy();schematicOverlay?.destroy();offConnectorState?.();spiceowlPanel?.destroy();host.spiceowl?.destroy();verilogaJump?.destroy();verilogaPanel?.destroy();importedLayoutActions?.destroy();projectImporter?.destroy();workspaceHub?.destroy();aiLoader?.dispose();versionLoader?.dispose();},{once:true});
+  window.addEventListener('pagehide',()=>{clearTimeout(panelReportTimer);stopTitleGuard?.();offPanelLayout?.();workflowOverlay?.destroy();liveSync?.destroy();schematicOverlay?.destroy();offConnectorState?.();spiceowlPanel?.destroy();host.spiceowl?.destroy();verilogaJump?.destroy();verilogaPanel?.destroy();importedLayoutActions?.destroy();projectImporter?.destroy();workspaceHub?.destroy();aiLoader?.dispose();versionLoader?.dispose();},{once:true});
   let waveModule=null,waveMountTask=null;
   schematicOverlay=mountSchematicLiveOverlay(document.getElementById('canvas')||document.getElementById('app'));
   host.setSchematicDcAnnotation=(data,config)=>schematicOverlay.setDcAnnotation(data,config);
@@ -358,6 +361,8 @@ export async function mountStudio({ui:providedUI}={}) {
     isHumanEditing:()=>Boolean(dirtyPaths().length||unappliedPaths().length||schematicEditor?.isDirty?.()),
   });
   host.liveSync=liveSync;
+  workflowOverlay=mountWorkflowOverlay({doc:document,win:window,liveSync,notify:ui.notify});
+  host.workflowOverlay=workflowOverlay;
   host.onLiveCoDesignEvent=ev=>liveSync.pushStep(ev);
   async function handleApplyNetlistPatch(patch){
     const text=typeof patch?.netlist_text==='string'?patch.netlist_text:'';

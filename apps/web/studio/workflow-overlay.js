@@ -1,0 +1,454 @@
+/**
+ * Top-center Live AI Status Ticker + Non-Blocking Translucent Floating Train-Route Workflow Overlay.
+ *
+ * - Mounted in the empty center of the AInalog top bar (`#studio-ai-ticker`).
+ * - Clicking either the top-center ticker OR the AI panel's history icon toggles a
+ *   frosted-glass floating train-route overlay over the workbench that:
+ *     1. Clearly separates Major Design Stations (circuit revisions / sim iterations with
+ *        unmet-spec rationale, topology/sizing changes, and measured metrics) and Minor Stops.
+ *     2. Stays translucent so schematics & waveforms behind it remain visible.
+ *     3. Never blocks operations outside the floating panel and only closes when toggled again.
+ */
+
+import { buildTrainRouteTimeline } from '../../../modules/workspace/live-sync.js';
+
+const STATION_STATUS_META = Object.freeze({
+  in_progress: { label: '进行中', cls: 'is-running', icon: '●' },
+  iterating: { label: '迭代调优', cls: 'is-iterating', icon: '◐' },
+  pass: { label: '指标达标', cls: 'is-pass', icon: '✓' },
+  done: { label: '仿真就绪', cls: 'is-done', icon: '✓' },
+  fail: { label: '待继续优化', cls: 'is-fail', icon: '!' },
+});
+
+function formatShortClock(ts) {
+  if (!ts) return '';
+  try {
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return '';
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+  } catch {
+    return '';
+  }
+}
+
+export function renderTrainRouteBody(container, {
+  doc,
+  timeline,
+  liveSync = null,
+  pendingConflict = null,
+  notify = null,
+  onSelectStep = null,
+} = {}) {
+  const el = (tag, cls, text) => {
+    const n = doc.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = text;
+    return n;
+  };
+  const stations = Array.isArray(timeline?.stations) ? timeline.stations : [];
+  const activeStationId = timeline?.activeStation?.id || '';
+
+  container.replaceChildren();
+
+  if (pendingConflict && liveSync) {
+    const conflict = el('div', 'cd-wf-conflict');
+    conflict.append(el('span', 'cd-wf-conflict-msg', '检测到未保存的手动原理图修改，是否应用 AI 最新更改？'));
+    const acts = el('div', 'cd-wf-conflict-acts');
+    const applyBtn = el('button', 'cd-wf-btn is-primary', '应用 AI 修改');
+    applyBtn.type = 'button';
+    applyBtn.onclick = () => {
+      const applied = liveSync.applyPendingConflict();
+      if (applied) notify?.(`已应用 AI 修改：${applied.title || '原理图更新'}`);
+    };
+    const skipBtn = el('button', 'cd-wf-btn', '保留手动修改');
+    skipBtn.type = 'button';
+    skipBtn.onclick = () => {
+      liveSync.dismissPendingConflict();
+      notify?.('已保留你的未保存修改。');
+    };
+    acts.append(applyBtn, skipBtn);
+    conflict.append(acts);
+    container.append(conflict);
+  }
+
+  if (!stations.length) {
+    const empty = el('div', 'cd-wf-empty');
+    empty.append(
+      el('strong', '', '列车式协同工作流已就绪'),
+      el('p', '', 'AI 每次修改电路版本、提交仿真或验收指标时，都会按「大节点（未达标原因 · 改动内容 · 实测指标）+ 小节点（操作步骤）」清晰记录于此，绝不被轮询状态刷屏。'),
+    );
+    container.append(empty);
+    return;
+  }
+
+  // 1. Horizontal Metro / Train Arrival Mini Route Strip (click a station stop to scroll directly to it)
+  const routeStrip = el('div', 'cd-wf-route-strip');
+  routeStrip.setAttribute('role', 'navigation');
+  routeStrip.setAttribute('aria-label', '设计版本站点总览');
+  const cardRefs = new Map();
+
+  stations.forEach((st, idx) => {
+    const meta = STATION_STATUS_META[st.status] || STATION_STATUS_META.done;
+    const isCurrent = st.id === activeStationId;
+    if (idx > 0) {
+      routeStrip.append(el('span', `cd-wf-route-rail ${st.status === 'pass' || st.status === 'done' ? 'is-passed' : ''}`, ''));
+    }
+    const stopBtn = el('button', `cd-wf-route-stop ${meta.cls}${isCurrent ? ' is-current' : ''}`);
+    stopBtn.type = 'button';
+    stopBtn.dataset.stationId = st.id;
+    stopBtn.title = `${st.version} · ${st.title}（${meta.label}）`;
+    const dot = el('span', `cd-wf-route-dot ${meta.cls}${isCurrent ? ' is-current' : ''}`, isCurrent ? '' : meta.icon);
+    const lbl = el('span', 'cd-wf-route-lbl', st.version);
+    stopBtn.append(dot, lbl);
+    stopBtn.onclick = () => {
+      const targetCard = cardRefs.get(st.id);
+      if (targetCard && typeof targetCard.scrollIntoView === 'function') {
+        targetCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+      if (st.seq != null) {
+        liveSync?.selectStep?.(st.seq);
+        onSelectStep?.(st);
+      }
+    };
+    routeStrip.append(stopBtn);
+  });
+  container.append(routeStrip);
+
+  // 2. Vertical Train-Station Timeline (newest or chronological? Train arrival reads cleanly top-to-bottom from v1 -> current arriving station!)
+  const track = el('ol', 'cd-wf-track');
+  for (const st of stations) {
+    const meta = STATION_STATUS_META[st.status] || STATION_STATUS_META.done;
+    const isCurrent = st.id === activeStationId;
+    const li = el('li', `cd-wf-station ${meta.cls}${isCurrent ? ' is-current' : ''}`);
+    li.dataset.stationId = st.id;
+    cardRefs.set(st.id, li);
+
+    const railCol = el('div', 'cd-wf-rail-col');
+    const nodeRing = el('span', `cd-wf-node-ring ${meta.cls}${isCurrent ? ' is-current' : ''}`, meta.icon);
+    const railLine = el('span', 'cd-wf-rail-line');
+    railCol.append(nodeRing, railLine);
+
+    const card = el('div', 'cd-wf-station-card');
+    const head = el('div', 'cd-wf-station-head');
+    head.append(
+      el('span', 'cd-wf-version', st.version),
+      el('strong', 'cd-wf-station-title', st.title),
+      el('span', `cd-wf-status-pill ${meta.cls}`, isCurrent && st.status === 'in_progress' ? '当前站点 · 进行中' : meta.label),
+    );
+    if (st.runId || st.ts) {
+      const subMeta = el('div', 'cd-wf-station-meta');
+      if (st.runId) subMeta.append(el('span', 'cd-wf-run-chip', `Run · ${st.runId}`));
+      const clk = formatShortClock(st.ts);
+      if (clk) subMeta.append(el('span', 'cd-wf-time', clk));
+      card.append(head, subMeta);
+    } else {
+      card.append(head);
+    }
+
+    if (st.reasonUnmet) {
+      const box = el('div', 'cd-wf-callout is-reason');
+      box.append(el('span', 'cd-wf-callout-lbl', '未达标 / 触发原因'), el('span', 'cd-wf-callout-txt', st.reasonUnmet));
+      card.append(box);
+    }
+    if (st.circuitChanges) {
+      const box = el('div', 'cd-wf-callout is-change');
+      box.append(el('span', 'cd-wf-callout-lbl', '结构 / 尺寸修改'), el('span', 'cd-wf-callout-txt', st.circuitChanges));
+      card.append(box);
+    }
+    const metricEntries = Object.entries(st.metrics || {});
+    if (metricEntries.length) {
+      const mRow = el('div', 'cd-wf-metrics');
+      for (const [k, v] of metricEntries.slice(0, 10)) {
+        const chip = el('span', 'cd-wf-metric-chip');
+        chip.append(el('span', 'cd-wf-metric-k', k), el('strong', 'cd-wf-metric-v', String(v)));
+        mRow.append(chip);
+      }
+      card.append(mRow);
+    }
+
+    if (st.minorSteps.length) {
+      const minorList = el('ul', 'cd-wf-minors');
+      for (const m of st.minorSteps) {
+        const mLi = el('li', `cd-wf-minor${m.active ? ' is-active' : ''}`);
+        const btn = el('button', 'cd-wf-minor-btn');
+        btn.type = 'button';
+        btn.dataset.action = 'select-codesign-step';
+        if (m.seq != null) btn.dataset.seq = String(m.seq);
+        btn.onclick = () => {
+          if (m.seq != null) {
+            liveSync?.selectStep?.(m.seq);
+            onSelectStep?.(m);
+          }
+        };
+        btn.append(
+          el('span', `cd-wf-minor-dot${m.active ? ' is-active' : ''}`, ''),
+          el('span', `cd-wf-minor-kind is-${m.kind}`, m.kindLabel),
+          el('span', 'cd-wf-minor-title', m.title),
+        );
+        if (m.detail) {
+          btn.append(el('span', 'cd-wf-minor-detail', m.detail));
+        }
+        mLi.append(btn);
+        minorList.append(mLi);
+      }
+      card.append(minorList);
+    }
+
+    li.append(railCol, card);
+    track.append(li);
+  }
+  container.append(track);
+}
+
+export function mountWorkflowOverlay({
+  doc = globalThis.document,
+  win = doc?.defaultView || globalThis.window,
+  liveSync = null,
+  notify = null,
+} = {}) {
+  const el = (tag, cls, text) => {
+    const n = doc.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = text;
+    return n;
+  };
+
+  // 1. Top-center live dynamic ticker slot & pill (mounted into empty center of top header bar)
+  const tickerSlot = el('div', 'studio-ai-ticker-slot');
+  tickerSlot.id = 'studio-ai-ticker-slot';
+
+  const ticker = el('button', 'studio-ai-ticker');
+  ticker.id = 'studio-ai-ticker';
+  ticker.type = 'button';
+  ticker.setAttribute('aria-expanded', 'false');
+  ticker.setAttribute('aria-controls', 'studio-workflow-overlay');
+  ticker.title = '点击展开 / 收起透明悬浮列车式协同轨迹（不阻塞画布操作）';
+
+  const tickerDot = el('span', 'studio-ai-ticker-dot', '');
+  const tickerMajor = el('span', 'studio-ai-ticker-major', 'AI 协同轨迹');
+  const tickerSep = el('span', 'studio-ai-ticker-sep', '›');
+  const tickerMinor = el('span', 'studio-ai-ticker-minor', '待命中');
+  const tickerCount = el('span', 'studio-ai-ticker-count', '');
+  tickerCount.hidden = true;
+  ticker.append(tickerDot, tickerMajor, tickerSep, tickerMinor, tickerCount);
+  tickerSlot.append(ticker);
+
+  const menubar = doc.getElementById?.('menubar');
+  const toolbar = doc.getElementById?.('studio-toolbar');
+  if (toolbar && toolbar.parentNode) {
+    toolbar.parentNode.insertBefore(tickerSlot, toolbar);
+  } else if (menubar && menubar.parentNode) {
+    menubar.parentNode.insertBefore(tickerSlot, menubar.nextSibling);
+  } else {
+    doc.body?.append(tickerSlot);
+  }
+
+  // 2. Non-blocking translucent floating train-route overlay (only closes on explicit toggle)
+  const overlay = el('section', 'cd-wf-overlay');
+  overlay.id = 'studio-workflow-overlay';
+  overlay.setAttribute('role', 'region');
+  overlay.setAttribute('aria-label', 'AI 协同工作流列车轨迹');
+  overlay.hidden = true;
+
+  const head = el('header', 'cd-wf-overlay-head');
+  const headLeft = el('div', 'cd-wf-overlay-head-left');
+  const headDot = el('span', 'cd-wf-live-dot', '');
+  const headTitle = el('strong', 'cd-wf-overlay-title', 'AI 协同工作流轨迹');
+  const headBadge = el('span', 'cd-wf-overlay-badge', '透明悬浮 · 不阻塞操作');
+  headLeft.append(headDot, headTitle, headBadge);
+
+  const headRight = el('div', 'cd-wf-overlay-head-right');
+  const closeBtn = el('button', 'cd-wf-close-btn', '收起');
+  closeBtn.type = 'button';
+  closeBtn.dataset.action = 'close-workflow-overlay';
+  closeBtn.title = '收起协同轨迹窗口';
+  headRight.append(closeBtn);
+  head.append(headLeft, headRight);
+
+  const body = el('div', 'cd-wf-overlay-body');
+  overlay.append(head, body);
+  doc.body?.append(overlay);
+
+  // Drag handle on overlay header so user can park the transparent panel anywhere over the workbench
+  let dragging = false;
+  let dragStartX = 0;
+  let dragStartY = 0;
+  let origLeft = 0;
+  let origTop = 0;
+  let hasCustomPos = false;
+
+  const onPointerMove = (e) => {
+    if (!dragging) return;
+    const dx = e.clientX - dragStartX;
+    const dy = e.clientY - dragStartY;
+    const vw = win?.innerWidth || 1280;
+    const vh = win?.innerHeight || 800;
+    const rect = overlay.getBoundingClientRect();
+    const nextLeft = Math.max(8, Math.min(vw - Math.min(rect.width || 420, vw - 16) - 8, origLeft + dx));
+    const nextTop = Math.max(42, Math.min(vh - 72, origTop + dy));
+    overlay.style.left = `${Math.round(nextLeft)}px`;
+    overlay.style.top = `${Math.round(nextTop)}px`;
+    overlay.style.transform = 'none';
+    hasCustomPos = true;
+  };
+  const onPointerUp = () => {
+    if (!dragging) return;
+    dragging = false;
+    overlay.classList.remove('is-dragging');
+    win?.removeEventListener?.('pointermove', onPointerMove);
+    win?.removeEventListener?.('pointerup', onPointerUp);
+  };
+  head.addEventListener('pointerdown', (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    if (e.target?.closest?.('button')) return;
+    const rect = overlay.getBoundingClientRect();
+    dragging = true;
+    dragStartX = e.clientX;
+    dragStartY = e.clientY;
+    origLeft = rect.left;
+    origTop = rect.top;
+    overlay.classList.add('is-dragging');
+    win?.addEventListener?.('pointermove', onPointerMove);
+    win?.addEventListener?.('pointerup', onPointerUp);
+  });
+
+  let open = false;
+  let aiStatus = { running: false, agentName: 'AI', label: '' };
+  let liveSnap = liveSync?.getState?.() || { steps: [], activeStepSeq: null, pendingConflict: null };
+  let lastBodySig = '';
+  const openListeners = new Set();
+
+  function emitOpenChange() {
+    for (const fn of openListeners) {
+      try { fn(open); } catch {}
+    }
+  }
+
+  function render() {
+    const timeline = buildTrainRouteTimeline(liveSnap?.steps || [], liveSnap?.activeStepSeq ?? null);
+    const activeSt = timeline.activeStation;
+    const latestMinor = timeline.latestMinor;
+    const hasConflict = Boolean(liveSnap?.pendingConflict);
+    const isRunning = Boolean(aiStatus.running) || activeSt?.status === 'in_progress' || activeSt?.status === 'iterating';
+
+    ticker.classList.toggle('is-open', open);
+    ticker.classList.toggle('is-running', isRunning);
+    ticker.classList.toggle('has-conflict', hasConflict);
+    ticker.setAttribute('aria-expanded', String(open));
+    tickerDot.classList.toggle('is-running', isRunning);
+    tickerDot.classList.toggle('is-pass', !isRunning && activeSt?.status === 'pass');
+    tickerDot.classList.toggle('is-warn', hasConflict || activeSt?.status === 'fail');
+
+    if (hasConflict) {
+      tickerMajor.textContent = '待处理修改冲突';
+      tickerSep.hidden = false;
+      tickerMinor.textContent = '点击决定是否应用 AI 修改';
+    } else if (activeSt) {
+      tickerMajor.textContent = `${activeSt.version} · ${activeSt.title}`;
+      const subText = aiStatus.running && aiStatus.label
+        ? aiStatus.label
+        : (latestMinor?.title || STATION_STATUS_META[activeSt.status]?.label || '进行中');
+      tickerSep.hidden = !subText;
+      tickerMinor.textContent = subText;
+    } else if (aiStatus.running) {
+      tickerMajor.textContent = `${aiStatus.agentName || 'AI'} 执行中`;
+      tickerSep.hidden = !aiStatus.label;
+      tickerMinor.textContent = aiStatus.label || '分析与规划电路…';
+    } else {
+      tickerMajor.textContent = 'AI 协同轨迹';
+      tickerSep.hidden = false;
+      tickerMinor.textContent = '就绪 · 点击查看';
+    }
+
+    if (timeline.totalStations > 0 || hasConflict) {
+      tickerCount.hidden = false;
+      tickerCount.textContent = hasConflict ? '!' : `${timeline.totalStations} 站`;
+    } else {
+      tickerCount.hidden = true;
+    }
+
+    overlay.hidden = !open;
+    if (!open) return;
+
+    headTitle.textContent = timeline.totalStations
+      ? `AI 协同工作流轨迹（${timeline.totalStations} 大站 · ${timeline.totalMinorSteps} 步）`
+      : 'AI 协同工作流轨迹';
+    headDot.classList.toggle('is-running', isRunning);
+
+    const bodySig = JSON.stringify({
+      conflict: Boolean(liveSnap?.pendingConflict),
+      activeSeq: liveSnap?.activeStepSeq ?? null,
+      stations: timeline.stations.map(s => [
+        s.id, s.version, s.title, s.status, s.reasonUnmet, s.circuitChanges,
+        s.runId, s.ts, Object.keys(s.metrics || {}).length,
+        s.minorSteps.length, s.minorSteps[s.minorSteps.length - 1]?.title || '',
+      ]),
+    });
+    if (bodySig === lastBodySig) return;
+    lastBodySig = bodySig;
+
+    renderTrainRouteBody(body, {
+      doc,
+      timeline,
+      liveSync,
+      pendingConflict: liveSnap?.pendingConflict || null,
+      notify,
+    });
+  }
+
+  function setOpen(next) {
+    const target = Boolean(next);
+    if (open === target) return open;
+    open = target;
+    if (open && !hasCustomPos) {
+      overlay.style.left = '50%';
+      overlay.style.top = '46px';
+      overlay.style.transform = 'translateX(-50%)';
+    }
+    lastBodySig = '';
+    render();
+    emitOpenChange();
+    return open;
+  }
+
+  ticker.onclick = () => setOpen(!open);
+  closeBtn.onclick = () => setOpen(false);
+
+  const offLive = liveSync?.subscribe?.((snap) => {
+    liveSnap = snap || { steps: [], activeStepSeq: null, pendingConflict: null };
+    render();
+  });
+
+  render();
+
+  return Object.freeze({
+    toggle: () => setOpen(!open),
+    open: () => setOpen(true),
+    close: () => setOpen(false),
+    isOpen: () => open,
+    setAiActivity(next = {}) {
+      const nextRunning = Boolean(next.running);
+      const nextAgent = String(next.agentName || aiStatus.agentName || 'AI');
+      const nextLabel = String(next.label || '');
+      if (aiStatus.running === nextRunning && aiStatus.agentName === nextAgent && aiStatus.label === nextLabel) {
+        return;
+      }
+      aiStatus = { running: nextRunning, agentName: nextAgent, label: nextLabel };
+      render();
+    },
+    subscribe(fn) {
+      if (typeof fn !== 'function') return () => {};
+      openListeners.add(fn);
+      try { fn(open); } catch {}
+      return () => openListeners.delete(fn);
+    },
+    destroy() {
+      offLive?.();
+      win?.removeEventListener?.('pointermove', onPointerMove);
+      win?.removeEventListener?.('pointerup', onPointerUp);
+      openListeners.clear();
+      tickerSlot.remove();
+      overlay.remove();
+    },
+  });
+}

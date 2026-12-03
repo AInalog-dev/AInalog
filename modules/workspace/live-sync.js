@@ -243,8 +243,31 @@ export function createLiveCoDesignSync({
     }
   }
 
+  function isDuplicateSimStep(rawEvent) {
+    const kind = rawEvent?.kind || '';
+    const runId = String(rawEvent?.sim?.run_id || rawEvent?.waveforms?.run_id || '').trim();
+    if (!runId || (kind !== 'sim_run_start' && kind !== 'sim_run_done')) return false;
+    const status = String(rawEvent?.sim?.status || '').toLowerCase();
+    // Skip repeated identical status/ready polls for the same run_id (eliminates 100+ poll spam)
+    for (let i = steps.length - 1; i >= 0; i -= 1) {
+      const prev = steps[i];
+      const prevRunId = String(prev.sim?.run_id || prev.waveforms?.run_id || '').trim();
+      if (prevRunId !== runId) continue;
+      if (prev.kind === kind) {
+        const prevStatus = String(prev.sim?.status || '').toLowerCase();
+        if (kind === 'sim_run_done' || prevStatus === status) return true;
+      }
+      if (kind === 'sim_run_start' && prev.kind === 'sim_run_done') {
+        // Never downgrade a run that already completed back to running from a stale poll
+        return true;
+      }
+    }
+    return false;
+  }
+
   function ingest(rawEvent, { silentDispatch = false } = {}) {
     if (disposed || !rawEvent || typeof rawEvent !== 'object') return null;
+    if (isDuplicateSimStep(rawEvent)) return null;
     const seq = Number.isInteger(rawEvent.seq) && rawEvent.seq > 0 ? rawEvent.seq : ++latestSeq;
     if (seq > latestSeq) latestSeq = seq;
     // Deduplicate already ingested seqs
@@ -262,6 +285,7 @@ export function createLiveCoDesignSync({
       changes: Array.isArray(rawEvent.changes) ? rawEvent.changes : [],
       sim: rawEvent.sim || null,
       waveforms: rawEvent.waveforms || null,
+      milestone: rawEvent.milestone && typeof rawEvent.milestone === 'object' ? rawEvent.milestone : null,
       step: rawEvent.step || null,
       meta: rawEvent.meta || null,
     };
@@ -418,4 +442,251 @@ export function createLiveCoDesignSync({
       workbenchListeners.clear();
     },
   });
+}
+
+const MINOR_KIND_LABELS = Object.freeze({
+  workflow_milestone: '版本节点',
+  schematic_edit: '电路修改',
+  sim_config_edit: '仿真配置',
+  sim_run_start: '提交仿真',
+  sim_run_done: '仿真就绪',
+  waveform_focus: '波形分析',
+  workbench_action: '窗口调度',
+  step_note: '步骤',
+});
+
+function formatChangesBrief(changes) {
+  if (!Array.isArray(changes) || !changes.length) return '';
+  return changes.slice(0, 6).map((c) => {
+    if (!c || typeof c !== 'object') return '';
+    if (c.before != null && c.after != null) {
+      const label = c.param && c.param !== c.target ? `${c.target}.${c.param}` : c.target;
+      return `${label}: ${c.before}→${c.after}`;
+    }
+    if (c.after != null && c.target) {
+      return `${c.target}=${c.after}`;
+    }
+    const prefix = c.action === 'added' ? '+' : c.action === 'removed' ? '−' : '';
+    return c.target ? `${prefix}${c.target}` : '';
+  }).filter(Boolean).join(' · ');
+}
+
+/**
+ * Group raw co-design events into a clean, deduplicated train-route hierarchy:
+ * Major Stations (circuit revisions / simulation iterations with unmet-spec rationale,
+ * circuit/sizing changes, and measured metrics) + compact Minor Stops inside each station.
+ */
+export function buildTrainRouteTimeline(rawSteps, activeStepSeq = null) {
+  const list = Array.isArray(rawSteps) ? rawSteps : [];
+  const stations = [];
+  const seenRunStatus = new Set();
+
+  const makeStation = ({
+    version = '',
+    title = '设计与仿真',
+    status = 'in_progress',
+    reasonUnmet = '',
+    circuitChanges = '',
+    metrics = {},
+    runId = null,
+    seq = null,
+    ts = '',
+    explicit = false,
+  } = {}) => {
+    const idx = stations.length + 1;
+    const st = {
+      id: `station-${idx}`,
+      index: idx,
+      version: version || `v${idx}`,
+      title: String(title || `迭代节点 ${idx}`).trim(),
+      status: status || 'in_progress',
+      reasonUnmet: String(reasonUnmet || '').trim(),
+      circuitChanges: String(circuitChanges || '').trim(),
+      metrics: metrics && typeof metrics === 'object' ? { ...metrics } : {},
+      runId: runId || null,
+      seq,
+      ts: ts || '',
+      explicit: Boolean(explicit),
+      hasSimDone: false,
+      minorSteps: [],
+      _seenMinorKeys: new Set(),
+    };
+    stations.push(st);
+    return st;
+  };
+
+  const appendMinor = (station, minor) => {
+    if (!station || !minor || !minor.title) return;
+    const dedupKey = minor.dedupKey || `${minor.kind}|${minor.runId || ''}|${minor.title}`;
+    if (station._seenMinorKeys.has(dedupKey)) return;
+    station._seenMinorKeys.add(dedupKey);
+    station.minorSteps.push({
+      seq: minor.seq ?? null,
+      kind: minor.kind || 'step_note',
+      kindLabel: MINOR_KIND_LABELS[minor.kind] || '步骤',
+      title: minor.title,
+      detail: minor.detail || '',
+      ts: minor.ts || '',
+      runId: minor.runId || null,
+      actor: minor.actor || 'ai',
+      active: Boolean(minor.seq != null && activeStepSeq != null && minor.seq === activeStepSeq),
+    });
+  };
+
+  for (const step of list) {
+    if (!step || typeof step !== 'object') continue;
+    const kind = String(step.kind || 'step_note');
+    const runId = String(step.sim?.run_id || step.waveforms?.run_id || step.milestone?.run_id || '').trim() || null;
+
+    if (kind === 'workflow_milestone' && step.milestone) {
+      const ms = step.milestone;
+      const msVer = String(ms.version || '').trim();
+      const msRun = String(ms.run_id || runId || '').trim() || null;
+      let target = null;
+      if (msVer) {
+        target = stations.find(s => s.version.toLowerCase() === msVer.toLowerCase()) || null;
+      }
+      if (!target && msRun) {
+        target = stations.find(s => s.runId && s.runId === msRun && (!msVer || !s.explicit)) || null;
+      }
+      if (!target && stations.length && !stations[stations.length - 1].explicit && !stations[stations.length - 1].hasSimDone && stations[stations.length - 1].minorSteps.length <= 4) {
+        // Upgrade the open implicit setup station with the first explicit milestone
+        target = stations[stations.length - 1];
+      }
+      if (!target) {
+        target = makeStation({
+          version: msVer,
+          title: ms.title || step.title,
+          status: ms.status || 'in_progress',
+          reasonUnmet: ms.reason_unmet,
+          circuitChanges: ms.circuit_changes,
+          metrics: ms.metrics,
+          runId: msRun,
+          seq: step.seq ?? null,
+          ts: step.ts || '',
+          explicit: true,
+        });
+      } else {
+        target.explicit = true;
+        if (msVer) target.version = msVer;
+        if (ms.title) target.title = String(ms.title).trim();
+        if (ms.status) target.status = String(ms.status).trim().toLowerCase();
+        if (ms.reason_unmet) target.reasonUnmet = String(ms.reason_unmet).trim();
+        if (ms.circuit_changes) target.circuitChanges = String(ms.circuit_changes).trim();
+        if (ms.metrics && typeof ms.metrics === 'object') {
+          target.metrics = { ...target.metrics, ...ms.metrics };
+        }
+        if (msRun) target.runId = msRun;
+        if (step.seq != null) target.seq = step.seq;
+        if (step.ts) target.ts = step.ts;
+      }
+      if (['pass', 'fail', 'done'].includes(target.status)) target.hasSimDone = true;
+      if (Array.isArray(ms.steps)) {
+        for (const sub of ms.steps) {
+          const text = String(sub || '').trim();
+          if (text) {
+            appendMinor(target, {
+              seq: step.seq ?? null,
+              kind: 'step_note',
+              title: text,
+              ts: step.ts || '',
+              runId: msRun,
+              actor: step.actor || 'ai',
+              dedupKey: `ms-step|${text}`,
+            });
+          }
+        }
+      }
+      continue;
+    }
+
+    // Deduplicate noisy repeated sim_run_start / sim_run_done polls for the same run_id
+    if (runId && (kind === 'sim_run_start' || kind === 'sim_run_done')) {
+      const simKey = `${kind}:${runId}`;
+      if (seenRunStatus.has(simKey)) continue;
+      if (kind === 'sim_run_start' && seenRunStatus.has(`sim_run_done:${runId}`)) continue;
+      seenRunStatus.add(simKey);
+    }
+
+    let current = stations[stations.length - 1] || null;
+    const isNewRevisionTrigger = (
+      kind === 'schematic_edit' &&
+      current &&
+      (current.hasSimDone || /^AI 新建项目/.test(String(step.title || '')))
+    );
+    if (!current || isNewRevisionTrigger) {
+      const changesBrief = formatChangesBrief(step.changes);
+      const fallbackTitle = kind === 'schematic_edit'
+        ? String(step.title || '原理图设计与修改').replace(/^AI\s*/, '')
+        : (kind === 'sim_run_start' || kind === 'sim_run_done')
+          ? `仿真运行${runId ? ` (${runId})` : ''}`
+          : String(step.title || '工作台协同').replace(/^AI\s*/, '');
+      current = makeStation({
+        title: fallbackTitle,
+        status: kind === 'sim_run_done' ? 'done' : 'in_progress',
+        circuitChanges: changesBrief,
+        metrics: step.sim?.metrics || {},
+        runId,
+        seq: step.seq ?? null,
+        ts: step.ts || '',
+        explicit: false,
+      });
+    }
+
+    const detail = formatChangesBrief(step.changes) || (
+      step.sim?.metrics && typeof step.sim.metrics === 'object'
+        ? Object.entries(step.sim.metrics).slice(0, 5).map(([k, v]) => `${k}=${v}`).join(' · ')
+        : ''
+    );
+
+    if (kind === 'schematic_edit' && !current.circuitChanges && detail) {
+      current.circuitChanges = detail;
+    }
+    if (runId && !current.runId) {
+      current.runId = runId;
+    }
+    if (step.sim?.metrics && typeof step.sim.metrics === 'object') {
+      current.metrics = { ...current.metrics, ...step.sim.metrics };
+    }
+    if (kind === 'sim_run_done') {
+      current.hasSimDone = true;
+      if (current.status === 'in_progress' || current.status === 'iterating') {
+        current.status = 'done';
+      }
+    }
+    if (step.seq != null) current.seq = step.seq;
+    if (step.ts) current.ts = step.ts;
+
+    appendMinor(current, {
+      seq: step.seq ?? null,
+      kind,
+      title: String(step.title || MINOR_KIND_LABELS[kind] || '协同步骤'),
+      detail,
+      ts: step.ts || '',
+      runId,
+      actor: step.actor || 'ai',
+      dedupKey: runId && (kind === 'sim_run_start' || kind === 'sim_run_done')
+        ? `${kind}|${runId}`
+        : `${kind}|${step.seq ?? ''}|${step.title || ''}`,
+    });
+  }
+
+  const cleanStations = stations.map(({ _seenMinorKeys, ...rest }) => rest);
+  let activeStation = cleanStations[cleanStations.length - 1] || null;
+  if (activeStepSeq != null) {
+    const matched = cleanStations.find(
+      s => s.seq === activeStepSeq || s.minorSteps.some(m => m.seq === activeStepSeq),
+    );
+    if (matched) activeStation = matched;
+  }
+  const latestMinor = activeStation?.minorSteps?.[activeStation.minorSteps.length - 1] || null;
+  const totalMinorSteps = cleanStations.reduce((acc, s) => acc + s.minorSteps.length, 0);
+
+  return {
+    stations: cleanStations,
+    activeStation,
+    latestMinor,
+    totalStations: cleanStations.length,
+    totalMinorSteps,
+  };
 }
