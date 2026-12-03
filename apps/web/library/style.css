@@ -22,9 +22,8 @@
 .cg-library-columns{display:grid;grid-template-columns:1fr 1.2fr 1.2fr;gap:10px}.cg-library-columns label{display:grid;gap:6px;color:#64786e;font-size:11px}
 .cg-library-columns select{width:100%;height:240px;border:1px solid #dbe3df;border-radius:4px;background:#fff;color:#253e32;padding:3px;font:12px/1.5 ui-monospace,monospace}.cg-library-columns option{padding:6px 7px}
 .cg-library-manager :focus-visible,.cg-library-entry button:focus-visible,#studio-library-button:focus-visible{outline:2px solid #62a086;outline-offset:2px}
-.cg-library-description{padding:12px 0;overflow-wrap:anywhere}.cg-library-description p{margin:5px 0;color:#64786e;font-size:11px}.cg-library-description .cg-library-dependency{color:#8a6729}
-.cg-library-description details{font-size:11px;color:#64786e}.cg-library-description summary{cursor:pointer;padding-top:5px}
-.cg-library-description pre,.cg-library-preview pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto;background:#f5f8f6;padding:10px;font:11px/1.6 ui-monospace,monospace}
+.cg-library-description{padding:10px 0;overflow-wrap:anywhere}.cg-library-description p{margin:4px 0 0;color:#64786e;font-size:11px}.cg-library-description p[hidden]{display:none}
+.cg-library-preview pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto;background:#f5f8f6;padding:10px;font:11px/1.6 ui-monospace,monospace}
 .cg-library-preview h3{font:11px ui-monospace,monospace;overflow-wrap:anywhere}.cg-library-manager footer{border-top:1px solid #e3e9e6;padding-top:10px;color:#76867f;font-size:10px}.cg-library-footer-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.cg-library-manager footer button{background:#1c7756;color:#fff;border-color:#1c7756}.cg-library-columns optgroup{font-style:normal;font-weight:600;color:#20563e;background:#f3f8f5}
 .cg-library-entry{padding:10px;margin:8px;border:1px solid #dbe5de;border-radius:5px;background:#f8faf9;color:#355744;font:11px/1.5 system-ui}.cg-library-entry p{margin:4px 0;color:#75867c}.cg-library-entry button{width:100%;margin-top:5px;font-size:11px}
 .cg-library-entry-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:5px}.cg-library-entry-actions button{margin-top:0;padding:5px 6px}

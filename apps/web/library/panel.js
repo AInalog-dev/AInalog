@@ -77,7 +77,7 @@ export function mountLibraryManager({
   const columns=el('div',undefined,'cg-library-columns');
   function column(label,key){const box=el('label'),name=el('span',label),select=el('select');select.size=10;select.dataset.libraryField=key;select.setAttribute('aria-label',label);box.append(name,select);columns.append(box);return select;}
   const libraries=column('Project / Library · 本地项目','library'),cells=column('Hierarchy · 顶层与模块','cell'),views=column('View · 视图','view');
-  const description=el('div',undefined,'cg-library-description'),crumb=el('strong'),summary=el('p'),dependency=el('p'),identity=el('details'),identityTitle=el('summary','文件与身份'),identityText=el('pre');identity.append(identityTitle,identityText);description.append(crumb,summary,dependency,identity);
+  const description=el('div',undefined,'cg-library-description'),crumb=el('strong'),summary=el('p');description.append(crumb,summary);
   const preview=el('section',undefined,'cg-library-preview');preview.hidden=true;const previewTitle=el('h3'),previewText=el('pre'),previewFiles=el('label','视图文件'),previewFile=el('select');previewFile.setAttribute('aria-label','视图文件');previewFiles.style.cssText='display:grid;gap:5px';previewFile.style.cssText='width:100%;font:inherit;padding:5px';previewFiles.append(previewFile);preview.append(previewFiles,previewTitle,previewText);
   const footer=el('footer'),basis=el('span','本地 / 内置电路库；打开顶层原理图后可双击下钻任意子模块'),footerActions=el('div',undefined,'cg-library-footer-actions'),openTop=button('打开项目顶层',()=>void openProjectTop()),open=button('打开视图',()=>void openSelected());footerActions.append(openTop,open);footer.append(basis,footerActions);
   localPane.append(tools,crudBar,crudDrawer,status,columns,description,preview,footer);
@@ -944,16 +944,15 @@ export function mountLibraryManager({
     const canonicalView=exact.view?.backingViewId?exact.cell?.views.find(v=>v.id===exact.view.backingViewId)||exact.view:exact.view;
     const nextKey=JSON.stringify([exact.library?.id,exact.cell?.id,canonicalView?.id]);if(nextKey!==selectionKey){selectionKey=nextKey;onSelection(canonicalView?{library:exact.library,cell:exact.cell,view:canonicalView}:null);}
     crumb.textContent=exact.cell?[formatLibraryName(exact.library),exact.cell.name,exact.view?formatViewLabel(exact.view):''].filter(Boolean).join(' / '):loaded?'没有匹配的单元':'按项目、顶层与视图浏览';
-    summary.textContent=exact.view?.virtualSymbol
-      ?'该单元的符号（@DEFINE-SYMBOL）内嵌于 RNL 原理图源码中；打开后会自动展开左侧「符号」面板查看 SVG 符号、引脚坐标与定义代码。'
+    const summaryText=exact.view?.virtualSymbol
+      ?'该单元的符号（@DEFINE-SYMBOL）内嵌于 RNL 原理图源码中；打开后可查看 SVG 符号与定义代码。'
       :exact.view?.id==='veriloga'
         ?(exact.view.files?.length>1
-          ?`包含本单元引用的 ${exact.view.files.length} 个 Verilog-A (.va) 行为模型；打开后会在原理图同组的「Verilog-A」标签页展示源码。`
-          :`Verilog-A 行为模型源码（${exact.view.entry.split('/').pop()}）；打开后会在原理图同组的「Verilog-A」标签页查看端口、参数与完整代码。`)
+          ?`包含本单元引用的 ${exact.view.files.length} 个 Verilog-A (.va) 行为模型。`
+          :`Verilog-A 行为模型源码（${exact.view.entry.split('/').pop()}）。`)
         :(exact.cell?.description||exact.library?.description||'');
-    dependency.textContent=exact.cell?(exact.cell.builtinReference?'内置 ngspice-47 实跑示例 · 存储在 apps/web/demo/five-t-ota.scs 与 ota-results.json。':exact.cell.requires_external_models?'需要外部模型 · 可查看已有原理图；本页不运行仿真。':'本页只浏览已发布文件；是否可重放仿真请查看单元说明。'):'';
-    dependency.className=exact.cell?.requires_external_models?'cg-library-dependency':'';
-    identity.hidden=!exact.view;identityText.textContent=exact.view?JSON.stringify({library:exact.library.id,cell:exact.cell.id,project_id:exact.cell.project_id,view:exact.view.id,kind:exact.view.kind,entry:exact.view.entry,files:exact.view.files,...(exact.view.virtualSymbol?{embedded_in:'schematic'}:{}),...(exact.view.sourceLibraryId&&exact.view.sourceLibraryId!==exact.library.id?{source_library:exact.view.sourceLibraryId}:{})},null,2):'';
+    summary.textContent=summaryText;
+    summary.hidden=!summaryText;
     const topCell=hierarchy?.primary||null,topRnl=topCell?.views?.find(v=>v.kind==='rnl')||null;
     openTop.hidden=!topRnl||exact.cell?.id===topCell?.id&&exact.view?.id===topRnl?.id;
     openTop.disabled=busy||loading||crudBusy||!topRnl;

@@ -174,6 +174,7 @@ test('sidebar uses a compact iconic Library Manager trigger, unifies all library
   assert.match(libPanel, /远端服务器库/);
   assert.match(libPanel, /\+ 导入本地网表/);
   assert.match(libPanel, /cg-library-head-right/);
+  assert.doesNotMatch(libPanel, /文件与身份|本页不运行仿真|cg-library-dependency/, 'obsolete demo disclaimer and raw identity JSON dump must stay removed');
   assert.equal(fs.existsSync(path.join(ROOT, 'apps/web/studio/welcome-guide.js')), false, 'welcome-guide.js must be removed');
   assert.doesNotMatch(demoMain, /welcome-guide|mountWelcomeGuide/, 'demo main must not load welcome guide');
   assert.match(css, /\.sidebar\.cg-sidebar-clean\s+\.view-tabs\s*\{[^}]*display:\s*none\s*!important/);
