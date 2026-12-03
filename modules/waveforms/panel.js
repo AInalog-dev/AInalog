@@ -1,6 +1,34 @@
 import {mountNativeDatasets} from './native.js';
 import {freshness,resolveSelection} from './mapping.js';
-import {displayEnvelope,frameScheduler,niceTicks,sampleAtTime} from './rendering.js';
+import {displayEnvelope,frameScheduler,logTicks,niceTicks,sampleAtTime} from './rendering.js';
+
+const ANALYSIS_TITLES={
+  tran:'TRAN 瞬态',
+  ac:'AC 交流',
+  dc:'DC 扫描',
+  dc_op:'DC 工作点',
+  dcop:'DC 工作点',
+  op:'DC 工作点',
+  noise:'NOISE 噪声',
+  stb:'STB 稳定性',
+  xf:'XF 传输',
+  sp:'S 参数',
+  pss:'PSS 稳态',
+};
+const LOG_ANALYSES=new Set(['ac','noise','stb','xf','sp']);
+function datasetKeyFor(sig){return String(sig?.dataset||sig?.analysis||'tran');}
+function formatDatasetTab(key,analysis){
+  const a=String(analysis||'').toLowerCase();
+  const base=ANALYSIS_TITLES[a]||(a?a.toUpperCase():key);
+  if(!key||key.toLowerCase()===a||key.toLowerCase()===`${a}.${a}`)return base;
+  return `${base} (${key})`;
+}
+function defaultAxisForAnalysis(analysis){
+  const a=String(analysis||'tran').toLowerCase();
+  if(LOG_ANALYSES.has(a))return {name:'freq',unit:'Hz',isLog:true};
+  if(a==='dc'||a==='dc_op'||a==='dcop'||a==='op')return {name:'sweep',unit:'V',isLog:false};
+  return {name:'time',unit:'s',isLog:false};
+}
 
 const PALETTES={
   light:['#0f8b6d','#2563eb','#d97706','#dc2626','#7c3aed','#0891b2','#be185d','#4d7c0f'],
@@ -54,7 +82,7 @@ export function mountWaveformPanel(root,{contextAdapter,api,maxTraces=16,followS
   // Only constant markup; all external labels are assigned with textContent.
   root.innerHTML=`<div class="wf-top"><h2>Waveforms <small>波形</small></h2><select class="wf-run" aria-label="选择运行"><option value="">选择已保存运行</option></select><button data-action="refresh">刷新运行</button></div>
     <div class="wf-banner" role="status"></div><div class="wf-provenance"></div>
-    <div class="wf-body"><aside><input class="wf-search" type="search" aria-label="搜索信号" placeholder="搜索已导出信号…"><button type="button" data-action="add-all" disabled>绘制已导出波形</button><div class="wf-list"></div><p class="wf-note">目录仅覆盖已导出信号。电压是节点量；电流需器件端口与方向。</p><p class="wf-note">瞬态信号在此选择；AC / DC 使用图表上方保存数据集选项。</p></aside>
+    <div class="wf-body"><aside><div class="wf-datasets" role="tablist" aria-label="仿真分析列表"></div><input class="wf-search" type="search" aria-label="搜索信号" placeholder="搜索已导出信号…"><button type="button" data-action="add-all" disabled>绘制已导出波形</button><div class="wf-list"></div><p class="wf-note">目录仅覆盖已导出信号。电压是节点量；电流需器件端口与方向。</p><p class="wf-note">瞬态与频域/扫描信号均可在上方分析列表中切换。</p></aside>
     <div><div class="wf-toolbar"><button data-action="fit">Fit</button><button data-action="zoom-in" aria-label="放大">＋</button><button data-action="zoom-out" aria-label="缩小">−</button><label>开始(s) <input class="wf-start" type="number" step="any"></label><label>结束(s) <input class="wf-end" type="number" step="any"></label><button data-action="window">应用时间窗</button><button data-action="cancel">取消读取</button></div>
     <canvas class="wf-plot" tabindex="0" aria-label="瞬态波形：滚轮缩放、拖动平移、点击设置游标" role="img"></canvas><div class="wf-legend"></div>
     <div class="wf-toolbar"><label>游标 <select class="wf-cursor-mode" aria-label="活动游标"><option>A</option><option>B</option></select></label><label>A(s) <input class="wf-a" type="number" step="any"></label><label>B(s) <input class="wf-b" type="number" step="any"></label><button data-action="measure">读取游标</button></div><div class="wf-cursors"></div><p class="wf-note wf-data-note"></p><p class="wf-layout-note">滚轮以指针为中心缩放 · 拖动平移 · ←/→平移 · ＋/−缩放 · F适配 · V/A分 pane</p></div></div>
@@ -64,6 +92,7 @@ export function mountWaveformPanel(root,{contextAdapter,api,maxTraces=16,followS
   const frames=frameScheduler(draw,requestAnimationFrame,cancelAnimationFrame),drawCache=new WeakMap();
   run.disabled=managedRun;
   let rid='',catalog=null,manifest=null,traces=new Map(),windowRange=null,cursors={a:null,b:null},disposed=false,revision=0,controller=null,lastSelection='',lastContextRun=null,colorIndex=0;
+  let activeDataset='',activeAxis={name:'time',unit:'s',isLog:false};
   let refreshTimer=null,activeRead=null,queuedRefresh=false,viewGeneration=0,lastReadAt=0;
   let hoverPos=null;
   let plotBounds={left:64,right:100};
@@ -74,7 +103,26 @@ export function mountWaveformPanel(root,{contextAdapter,api,maxTraces=16,followS
   function banner(){const f=freshness(manifest,context());$('.wf-banner').textContent=f.message+(!f.ok&&manualSignals?' 可从信号列表查看该运行的历史波形。':'');$('.wf-banner').dataset.state=f.status;}
   function invalidate(){clearTimeout(refreshTimer);refreshTimer=null;queuedRefresh=false;viewGeneration++;controller?.abort();controller=new AbortController();return {version:++revision,signal:controller.signal};}
   const isActive=v=>!disposed&&v===revision;
-  function bounds(){const ranges=catalog?.signals.filter(s=>s.status==='available'&&s.domain).map(s=>s.domain)||[];return ranges.length?[Math.min(...ranges.map(d=>d[0])),Math.max(...ranges.map(d=>d[1]))]:[0,1];}
+  function catalogDatasets(){
+    const byKey=new Map();
+    for(const sig of catalog?.signals||[]){
+      const key=datasetKeyFor(sig);
+      if(!byKey.has(key))byKey.set(key,{key,analysis:String(sig.analysis||'tran').toLowerCase(),count:0});
+      byKey.get(key).count++;
+    }
+    return [...byKey.values()];
+  }
+  function bounds(datasetKey=activeDataset){
+    const pool=(catalog?.signals||[]).filter(s=>s.status==='available'&&(!datasetKey||datasetKeyFor(s)===datasetKey));
+    const ranges=pool.filter(s=>Array.isArray(s.domain)&&s.domain.length===2&&Number.isFinite(s.domain[0])&&Number.isFinite(s.domain[1])&&s.domain[1]>s.domain[0]).map(s=>s.domain);
+    if(ranges.length)return [Math.min(...ranges.map(d=>d[0])),Math.max(...ranges.map(d=>d[1]))];
+    const loadedPts=[...traces.values()].flatMap(t=>t.data?.points||t.overview?.points||[]);
+    if(loadedPts.length>=2){
+      const lo=loadedPts[0][0],hi=loadedPts.at(-1)[0];
+      if(Number.isFinite(lo)&&Number.isFinite(hi)&&hi>lo)return [lo,hi];
+    }
+    return [0,1];
+  }
   function setWindow(a,b){if(!Number.isFinite(a)||!Number.isFinite(b)||a>=b){status('时间窗需有限数字且开始 < 结束。');return false;}windowRange=[a,b];$('.wf-start').value=a;$('.wf-end').value=b;return true;}
   function setTheme(next){
     const resolved=next==='dark'?'dark':'light';
@@ -85,9 +133,47 @@ export function mountWaveformPanel(root,{contextAdapter,api,maxTraces=16,followS
     renderLegend();paint();
     return theme;
   }
+  function renderDatasets(){
+    const box=$('.wf-datasets');if(!box)return;
+    const dsList=catalogDatasets();
+    box.replaceChildren();
+    box.hidden=!dsList.length;
+    if(!dsList.length)return;
+    if(!activeDataset||!dsList.some(d=>d.key===activeDataset)){
+      const preferred=dsList.find(d=>d.analysis==='tran')||dsList.find(d=>!['dc_op','dcop','op'].includes(d.analysis))||dsList[0];
+      activeDataset=preferred?.key||'';
+      activeAxis=defaultAxisForAnalysis(preferred?.analysis||'tran');
+    }
+    for(const ds of dsList){
+      const active=ds.key===activeDataset;
+      const b=document.createElement('button');
+      b.type='button';
+      b.className='wf-dataset-tab'+(active?' is-active':'');
+      b.dataset.datasetKey=ds.key;
+      b.dataset.analysis=ds.analysis;
+      b.setAttribute('role','tab');
+      b.setAttribute('aria-selected',String(active));
+      b.title=`${formatDatasetTab(ds.key,ds.analysis)} · ${ds.count} 个信号`;
+      const lbl=document.createElement('span');lbl.className='wf-dataset-name';lbl.textContent=formatDatasetTab(ds.key,ds.analysis);
+      const cnt=document.createElement('span');cnt.className='wf-dataset-count';cnt.textContent=String(ds.count);
+      b.append(lbl,cnt);
+      b.onclick=()=>{
+        if(activeDataset===ds.key)return;
+        activeDataset=ds.key;
+        activeAxis=defaultAxisForAnalysis(ds.analysis);
+        setWindow(...bounds(ds.key));
+        renderDatasets();renderList();paint();
+      };
+      box.append(b);
+    }
+  }
   function renderList(){
-    const list=$('.wf-list');list.replaceChildren();$('[data-action=add-all]').hidden=!manualSignals;$('[data-action=add-all]').disabled=!manualSignals||!catalog?.signals.some(s=>s.status==='available'&&s.analysis==='tran');const q=$('.wf-search').value.toLowerCase();
-    for(const signal of catalog?.signals||[]){if(!signal.label.toLowerCase().includes(q))continue;const b=document.createElement('button');b.type='button';b.dataset.signalId=signal.id;b.textContent=`${signal.label} · ${signal.unit||'待提取'}`;b.title=signal.psf_name;b.disabled=!manualSignals;b.onclick=()=>signal.status==='available'?void add(signal):status('已在真实 raw catalog 保存，尚未提取；不会自动启动 OCEAN。');list.append(b);}
+    renderDatasets();
+    const list=$('.wf-list');list.replaceChildren();
+    const pool=(catalog?.signals||[]).filter(s=>!activeDataset||datasetKeyFor(s)===activeDataset);
+    $('[data-action=add-all]').hidden=!manualSignals;$('[data-action=add-all]').disabled=!manualSignals||!pool.some(s=>s.status==='available'&&!['dc_op','dcop','op'].includes(String(s.analysis||'').toLowerCase()));
+    const q=$('.wf-search').value.toLowerCase();
+    for(const signal of pool){if(!signal.label.toLowerCase().includes(q))continue;const b=document.createElement('button');b.type='button';b.dataset.signalId=signal.id;b.textContent=`${signal.label} · ${signal.unit||'待提取'}`;b.title=signal.psf_name;b.disabled=!manualSignals;b.onclick=()=>signal.status==='available'?void add(signal):status('已在真实 raw catalog 保存，尚未提取；不会自动启动 OCEAN。');list.append(b);}
     if(!list.childElementCount)list.textContent=catalog?'无匹配的已导出信号。':'选择一个运行。';
   }
   function renderLegend(){
@@ -134,13 +220,37 @@ export function mountWaveformPanel(root,{contextAdapter,api,maxTraces=16,followS
     const current=generation===viewGeneration&&!drag?.moved;
     const errors=[];for(const result of results){if(result.status==='fulfilled'){const [id,data]=result.value;if(traces.has(id)){
       const t=traces.get(id);t.data=data;t.pending=!current;
+      if(data?.axis?.unit||data?.axis?.name){
+        const aName=String(data.axis.name||activeAxis.name||'time');
+        const aUnit=String(data.axis.unit??activeAxis.unit??'s');
+        const isLog=LOG_ANALYSES.has(String(t.signal?.analysis||'').toLowerCase())||/freq/i.test(aName)||aUnit==='Hz';
+        activeAxis={name:aName,unit:aUnit,isLog};
+      }
       const span=d=>d?.points?.length?(d.points.at(-1)[0]-d.points[0][0]):-1;
       if(span(data)>span(t.overview))t.overview=data;
+      if(data?.points?.length>=2&&windowRange&&windowRange[0]===0&&windowRange[1]===1&&(data.points[0][0]!==0||data.points.at(-1)[0]!==1)){
+        setWindow(data.points[0][0],data.points.at(-1)[0]);
+      }
     }}else if(result.reason?.name!=='AbortError')errors.push(result.reason.message);}
-    renderLegend();renderMeasurements();paint();status(errors.length?'读取失败：'+errors.join('；'):!current?'预览中，实时更新细节…':traces.size?(labels.loaded||'已加载真实运行数据。'):'点击 RNL 节点或目录中的信号叠加。');
+    renderLegend();renderMeasurements();paint();status(errors.length?'读取失败：'+errors.join('；'):!current?'预览中，实时更新细节…':traces.size?(labels.loaded||'已加载真实运行数据。'):'点击原理图节点或左侧列表中的信号叠加。');
   }
   async function add(signal,mapping=null){
-    if(signal.analysis!=='tran'){status('此分析尚不支持。');return;}
+    const sigAnalysis=String(signal?.analysis||'tran').toLowerCase();
+    if(['dc_op','dcop','op'].includes(sigAnalysis)){status('直流工作点请在原理图上开启「DC 标注」查看。');return;}
+    const sigDs=datasetKeyFor(signal);
+    const existingFirst=[...traces.values()][0];
+    if(existingFirst&&datasetKeyFor(existingFirst.signal)!==sigDs){
+      traces.clear();
+      colorIndex=0;
+      activeDataset=sigDs;
+      activeAxis=defaultAxisForAnalysis(sigAnalysis);
+      setWindow(...bounds(sigDs));
+      renderDatasets();renderList();
+    }else if(!traces.size){
+      activeDataset=sigDs;
+      activeAxis=defaultAxisForAnalysis(sigAnalysis);
+      if(Array.isArray(signal.domain)&&signal.domain.length===2&&signal.domain[1]>signal.domain[0])setWindow(signal.domain[0],signal.domain[1]);
+    }
     const scale=mapping?.scale??1,id=signal.id+':'+scale;
     if(!traces.has(id)){if(traces.size>=maxTraces){status(`最多叠加 ${maxTraces} 条曲线，请移除后继续。`);return;}const slot=colorIndex++;traces.set(id,{signal,mapping,scale,colorSlot:slot,color:traceColor(slot),visible:true,data:null});}
     else traces.get(id).visible=true;
@@ -148,7 +258,8 @@ export function mountWaveformPanel(root,{contextAdapter,api,maxTraces=16,followS
   }
   async function addAll(){
     if(!manualSignals||!catalog||!rid)return;
-    const available=catalog.signals.filter(s=>s.status==='available'&&s.analysis==='tran');
+    const pool=(catalog.signals||[]).filter(s=>s.status==='available'&&(!activeDataset||datasetKeyFor(s)===activeDataset)&&!['dc_op','dcop','op'].includes(String(s.analysis||'').toLowerCase()));
+    const available=pool.length?pool:catalog.signals.filter(s=>s.status==='available'&&s.analysis==='tran');
     let skipped=0;
     for(const signal of available){
       const id=signal.id+':1';
@@ -161,11 +272,11 @@ export function mountWaveformPanel(root,{contextAdapter,api,maxTraces=16,followS
     if(skipped)status(`最多叠加 ${maxTraces} 条；其余 ${skipped} 条请移除已有曲线后选择。`);
   }
   async function setRun(id){
-    const {version,signal}=invalidate();rid=id;run.value=id;traces.clear();catalog=null;manifest=null;windowRange=null;colorIndex=0;native.setCatalog(id,null);
+    const {version,signal}=invalidate();rid=id;run.value=id;traces.clear();catalog=null;manifest=null;windowRange=null;colorIndex=0;activeDataset='';activeAxis={name:'time',unit:'s',isLog:false};native.setCatalog(id,null);
     $('.wf-provenance').textContent='';$('.wf-choices').replaceChildren();$('.wf-proposal').hidden=true;renderList();renderLegend();renderMeasurements();paint();banner();
     if(!rid)return;status('读取该运行的信号库存与映射…');
-    try{const [c,m]=await Promise.all([api.catalog(id,{signal}),api.mapping(id,{signal})]);if(!isActive(version))return;catalog=c;manifest=m;native.setCatalog(id,c);setWindow(...bounds());
-      cursors={a:bounds()[0]+(bounds()[1]-bounds()[0])/3,b:bounds()[0]+2*(bounds()[1]-bounds()[0])/3};$('.wf-a').value=cursors.a;$('.wf-b').value=cursors.b;
+    try{const [c,m]=await Promise.all([api.catalog(id,{signal}),api.mapping(id,{signal})]);if(!isActive(version))return;catalog=c;manifest=m;native.setCatalog(id,c);renderDatasets();const b=bounds(activeDataset);setWindow(...b);
+      cursors={a:b[0]+(b[1]-b[0])/3,b:b[0]+2*(b[1]-b[0])/3};$('.wf-a').value=cursors.a;$('.wf-b').value=cursors.b;
       $('.wf-provenance').textContent=labels.provenance||`${id} · source ${c.source_commit} · ${c.csv_sha256?'CSV SHA256 '+c.csv_sha256:'独立保存数据集 '+(c.datasets?.length||0)}`;banner();renderList();paint();status(labels.catalog||'目录为真实导出子集；选择信号开始查看。');lastSelection='';if(followSelection)void acceptContext(context());
     }catch(e){if(isActive(version)&&e.name!=='AbortError')status('目录读取失败：'+e.message);}
   }
@@ -203,24 +314,38 @@ export function mountWaveformPanel(root,{contextAdapter,api,maxTraces=16,followS
     const monoFont='11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace';
     const sansFont='11px -apple-system,BlinkMacSystemFont,"PingFang SC",system-ui,sans-serif';
     c.fillStyle=pal.bg;c.fillRect(0,0,width,height);
-    const groups=['V','A'].map(unit=>({unit,items:[...traces.values()].filter(t=>t.visible&&t.signal.unit===unit&&t.data&&(t.data.points.length||t.overview?.points.length))})).filter(g=>g.items.length);
+    const unitOrder=[];
+    for(const t of traces.values()){
+      if(!t.visible||!t.data||!(t.data.points.length||t.overview?.points.length))continue;
+      const u=t.signal.unit||'V';
+      if(!unitOrder.includes(u))unitOrder.push(u);
+    }
+    const groups=unitOrder.map(unit=>({unit,items:[...traces.values()].filter(t=>t.visible&&(t.signal.unit||'V')===unit&&t.data&&(t.data.points.length||t.overview?.points.length))})).filter(g=>g.items.length);
     if(!groups.length){
       c.font=sansFont;c.fillStyle=pal.emptyInk;c.textAlign='center';c.textBaseline='middle';
-      c.fillText(traces.size?'当前时间窗暂无样本 / 正在读取…':'点击原理图节点或顶部「+ 信号」叠加波形',width/2,height/2);
+      c.fillText(traces.size?'当前时间窗暂无样本 / 正在读取…':'点击原理图节点或左侧信号列表叠加波形',width/2,height/2);
       c.textAlign='start';c.textBaseline='alphabetic';
       return;
     }
     const compactCanvas=height<210||width<520;
-    const left=compactCanvas?58:68,right=Math.max(left+24,width-(compactCanvas?12:18));
+    const left=compactCanvas?54:66,right=Math.max(left+24,width-(compactCanvas?10:16));
     plotBounds={left,right};
-    const top=compactCanvas?10:14,bottomPad=compactCanvas?22:26,paneGap=groups.length>1?(compactCanvas?14:18):0;
+    const top=compactCanvas?8:12,bottomPad=compactCanvas?20:24,paneGap=groups.length>1?(compactCanvas?12:16):0;
     const availH=Math.max(40,height-top-bottomPad-paneGap*(groups.length-1));
     const paneH=availH/groups.length;
-    const xSpan=Math.max(1e-30,windowRange[1]-windowRange[0]);
-    const xMap=vx=>left+(vx-windowRange[0])/xSpan*(right-left);
-    const xTicks=niceTicks(windowRange[0],windowRange[1],width<440?4:width<760?6:8);
+    const useLogX=Boolean(activeAxis.isLog&&windowRange[0]>0&&windowRange[1]>windowRange[0]);
+    const xUnit=activeAxis.unit||'s';
+    const lx0=useLogX?Math.log10(windowRange[0]):windowRange[0];
+    const lx1=useLogX?Math.log10(windowRange[1]):windowRange[1];
+    const xSpan=Math.max(1e-30,lx1-lx0);
+    const xMap=vx=>{
+      const v=useLogX?Math.log10(Math.max(1e-30,vx)):vx;
+      return left+(v-lx0)/xSpan*(right-left);
+    };
+    const xTicks=useLogX?logTicks(windowRange[0],windowRange[1]).major:niceTicks(windowRange[0],windowRange[1],width<440?4:width<760?6:8);
     const hoverActive=Boolean(hoverPos&&!drag?.moved&&hoverPos.x>=left&&hoverPos.x<=right&&hoverPos.y>=top&&hoverPos.y<=height-bottomPad);
-    const hoverT=hoverActive?windowRange[0]+(hoverPos.x-left)/Math.max(1,right-left)*xSpan:null;
+    const hoverRaw=hoverActive?lx0+(hoverPos.x-left)/Math.max(1,right-left)*xSpan:null;
+    const hoverT=hoverRaw===null?null:(useLogX?(10**hoverRaw):hoverRaw);
     const hoverReadings=[];
 
     groups.forEach((g,gi)=>{
@@ -274,7 +399,7 @@ export function mountWaveformPanel(root,{contextAdapter,api,maxTraces=16,followS
         c.strokeStyle=pal.grid;c.lineWidth=1;
         c.beginPath();c.moveTo(px,y0+1);c.lineTo(px,y1-1);c.stroke();
         if(gi===groups.length-1){
-          const txt=engineering(vx,'s',3);
+          const txt=engineering(vx,xUnit,3);
           const tw=c.measureText(txt).width;
           const cx=Math.max(left+tw/2,Math.min(right-tw/2,px));
           if(cx-tw/2>lastLabelRight+10){
@@ -333,9 +458,9 @@ export function mountWaveformPanel(root,{contextAdapter,api,maxTraces=16,followS
         }
       }
 
-      // Expanded inline Δt badge between A and B cursors when there is room
+      // Expanded inline Δx badge between A and B cursors when there is room
       if(gi===0&&!compactCanvas&&Number.isFinite(drawnCursors.a)&&Number.isFinite(drawnCursors.b)&&Math.abs(drawnCursors.b-drawnCursors.a)>96){
-        const dtText='Δt '+engineering(cursors.b-cursors.a,'s',4);
+        const dtText=(xUnit==='Hz'?'Δf ':'Δt ')+engineering(cursors.b-cursors.a,xUnit,4);
         c.font='600 10.5px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace';
         const tw=c.measureText(dtText).width+14,bh=18;
         const mx=(drawnCursors.a+drawnCursors.b)/2,bx=Math.max(left+28,Math.min(right-tw-8,mx-tw/2)),by=y0+5;
@@ -373,7 +498,8 @@ export function mountWaveformPanel(root,{contextAdapter,api,maxTraces=16,followS
 
     // Floating glass hover readout tooltip
     if(hoverActive&&hoverReadings.length){
-      const lines=[{text:'t = '+engineering(hoverT,'s',4),color:null},...hoverReadings.slice(0,5).map(r=>({text:`${r.label}: ${r.value}`,color:r.color}))];
+      const xPrefix=xUnit==='Hz'?'f = ':xUnit==='s'?'t = ':'x = ';
+      const lines=[{text:xPrefix+engineering(hoverT,xUnit,4),color:null},...hoverReadings.slice(0,5).map(r=>({text:`${r.label}: ${r.value}`,color:r.color}))];
       c.font=monoFont;
       const padX=9,padY=7,rowH=15;
       const boxW=Math.min(260,Math.max(...lines.map(l=>c.measureText(l.text).width+(l.color?14:0)))+padX*2);

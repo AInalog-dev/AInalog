@@ -352,7 +352,39 @@ export async function openSpiceOwlRunWaveforms(host, adapter, runId, runMeta = n
   activeByHost.set(host, handle);
   host.slots.waveforms.setVisible(true);
   mounted.controller.openWindow();
-  host.slots.waveforms.element.querySelector('.wf-add-signals')?.click();
+  // When the horizontal-first left rail is visible, keep the canvas unblocked and auto-plot up to 2 primary signals;
+  // only open the signal dialog automatically on narrow viewports where the left rail is hidden.
+  const asideHidden = Boolean(host.slots.waveforms.element.querySelector('aside')?.hidden);
+  if (asideHidden) {
+    host.slots.waveforms.element.querySelector('.wf-add-signals')?.click();
+  } else {
+    const autoPick = () => {
+      const listBtns = [...host.slots.waveforms.element.querySelectorAll('.wf-list button[data-signal-id]')];
+      if (!listBtns.length) return false;
+      const ranked = [...listBtns].sort((a, b) => {
+        const score = btn => {
+          const txt = (btn.textContent || '').toLowerCase();
+          if (/\bv\((?:vout|out|vo\b)/i.test(txt)) return 0;
+          if (/\bv\((?:vin|in|vinp)/i.test(txt)) return 1;
+          if (/·\s*v\b/i.test(txt)) return 2;
+          return 3;
+        };
+        return score(a) - score(b);
+      });
+      for (const btn of ranked.slice(0, 2)) btn.click();
+      return true;
+    };
+    if (!autoPick()) {
+      const listEl = host.slots.waveforms.element.querySelector('.wf-list');
+      if (listEl && typeof MutationObserver === 'function') {
+        const obs = new MutationObserver(() => {
+          if (disposed || autoPick()) obs.disconnect();
+        });
+        obs.observe(listEl, { childList: true });
+        setTimeout(() => obs.disconnect(), 8000);
+      }
+    }
+  }
   host.notify(
     canProbe()
       ? `已打开 SpiceOwl 任务「${runId}」的波形（${signals.length} 个信号），源码哈希完全匹配：支持电压/电流探针及右键节点直接绘图。`

@@ -215,3 +215,44 @@ test('mountMultiStripView probeNode switches to TRAN and highlights node, while 
   assert.equal(ms.getProbeState().plotMode, 'voltage');
   ms.destroy();
 });
+
+test('mountMultiStripView uses left analysis rail and adaptive side-by-side 2-strip layout in wide-short dock', () => {
+  const doc = createMinimalDoc();
+  const host = doc.createElement('div');
+  const ms = mountMultiStripView(host, { dataset: OTA_JSON });
+  const root = host.children[0];
+  assert.ok(root.className.includes('cd-ms-root'));
+
+  // Helper to walk children in minimal fake DOM
+  const findClass = (node, cls) => {
+    if (!node) return null;
+    if (String(node.className || '').split(/\s+/).includes(cls)) return node;
+    for (const c of node.children || []) {
+      const hit = findClass(c, cls);
+      if (hit) return hit;
+    }
+    return null;
+  };
+
+  const rail = findClass(root, 'cd-ms-rail');
+  const strips = findClass(root, 'cd-ms-strips');
+  assert.ok(rail, 'expected left analysis rail (.cd-ms-rail)');
+  assert.ok(strips, 'expected strips wrapper');
+
+  // Wide & short bottom dock (900x240) -> left rail + side-by-side 2-column AC Gain/Phase strips
+  ms.setDensityForTest(900, 240);
+  assert.equal(root.dataset.rail, 'left');
+  assert.equal(strips.dataset.layout, 'side-by-side');
+
+  // Tall expanded window (900x520) -> left rail + stacked oscilloscope strips
+  ms.setDensityForTest(900, 520);
+  assert.equal(root.dataset.rail, 'left');
+  assert.equal(strips.dataset.layout, 'stack');
+
+  // Narrow split pane (360x240) -> graceful top-strip fallback + stacked strips
+  ms.setDensityForTest(360, 240);
+  assert.equal(root.dataset.rail, 'top');
+  assert.equal(strips.dataset.layout, 'stack');
+
+  ms.destroy();
+});

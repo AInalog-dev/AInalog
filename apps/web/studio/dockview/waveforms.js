@@ -114,8 +114,10 @@ export function mount(host,{api=waveformAPI(),labels={}}={}){
   const expandedTools=document.createElement('div');expandedTools.className='wf-expanded-tools';expandedTools.hidden=true;
   const expandedDock=document.createElement('section');expandedDock.className='wf-expanded-dock';expandedDock.setAttribute('aria-label','游标测量与数据信息');expandedDock.hidden=true;
   const asideHeader=document.createElement('div');asideHeader.className='wf-aside-section-head';asideHeader.textContent='已选曲线';
-  const catalogHeader=document.createElement('div');catalogHeader.className='wf-aside-section-head';catalogHeader.textContent='信号目录';
+  const catalogHeader=document.createElement('div');catalogHeader.className='wf-aside-section-head';catalogHeader.textContent='分析与信号';
   const catalogSlot=document.createElement('div');catalogSlot.className='wf-aside-catalog';
+  const railFoot=document.createElement('div');railFoot.className='wf-rail-foot';
+  const quickActionNodes=[...quickActions.children];
 
   root.insertBefore(quickBar,body);
   root.insertBefore(expandedTools,body);
@@ -126,27 +128,51 @@ export function mount(host,{api=waveformAPI(),labels={}}={}){
   if($('.wf-top'))storage.append($('.wf-top'));
 
   let currentDensity='compact';
-  function applyDensityLayout(density){
-    currentDensity=density==='expanded'?'expanded':'compact';
+  let currentRail='left';
+  function computeRailMode(){
+    const w=root.clientWidth||density.getSize?.()?.width||0;
+    return (w>0&&w<500)?'top':'left';
+  }
+  function applyDensityLayout(densityMode){
+    currentDensity=densityMode==='expanded'?'expanded':'compact';
+    currentRail=computeRailMode();
+    root.dataset.rail=currentRail;
     if(currentDensity==='expanded'){
       if(signals.open)signals.close();
       if(details.open)details.close();
+      quickBar.hidden=false;
       expandedTools.hidden=false;
       expandedDock.hidden=false;
       aside.hidden=false;
       measureBtn.hidden=true;
       quickTraces.replaceChildren(runButton);
+      quickActions.replaceChildren(...quickActionNodes);
       aside.replaceChildren(asideHeader,legend,catalogHeader,catalogSlot);
       catalogSlot.replaceChildren(...catalogNodes);
       expandedTools.replaceChildren(...toolbarNodes);
       expandedDock.replaceChildren(...detailNodes);
+    }else if(currentRail==='left'){
+      // Horizontal-first docked mode: put analysis list, signals, traces, and compact tools in the left rail
+      // so the waveform canvas gets 100% of the vertical height (zero top toolbar).
+      if(signals.open)signals.close();
+      quickBar.hidden=true;
+      expandedTools.hidden=true;
+      expandedDock.hidden=true;
+      aside.hidden=false;
+      measureBtn.hidden=false;
+      railFoot.replaceChildren(dcCtrl.element,...quickActionNodes.filter(n=>n!==dcCtrl.element),runButton);
+      aside.replaceChildren(catalogSlot,legend,railFoot);
+      catalogSlot.replaceChildren(...catalogNodes);
+      for(const node of detailNodes)details.append(node);
+      for(const node of toolbarNodes)details.append(node);
     }else{
+      quickBar.hidden=false;
       expandedTools.hidden=true;
       expandedDock.hidden=true;
       aside.hidden=true;
       measureBtn.hidden=false;
       quickTraces.replaceChildren(legend,add);
-      quickActions.prepend(runButton);
+      quickActions.replaceChildren(runButton,...quickActionNodes);
       for(const node of catalogNodes)signals.append(node);
       for(const node of detailNodes)details.append(node);
       for(const node of toolbarNodes)details.append(node);
@@ -159,7 +185,7 @@ export function mount(host,{api=waveformAPI(),labels={}}={}){
   const table=document.createElement('table');for(const [key,description] of keys){const row=table.insertRow();row.insertCell().textContent=key;row.insertCell().textContent=description;}help.append(table);
   function show(d){
     if(!slot.isVisible())slot.setVisible(true);
-    if(d===signals&&currentDensity==='expanded'){
+    if(d===signals&&!aside.hidden){
       $('.wf-search')?.focus();
       return;
     }
@@ -173,6 +199,13 @@ export function mount(host,{api=waveformAPI(),labels={}}={}){
     thresholds:'waveforms',
     onChange:next=>applyDensityLayout(next),
   });
+  let railObserver=null;
+  if(typeof ResizeObserver==='function'){
+    railObserver=new ResizeObserver(()=>{
+      if(!destroyed&&computeRailMode()!==currentRail)applyDensityLayout(currentDensity);
+    });
+    railObserver.observe(root);
+  }
   applyDensityLayout(density.getMode());
 
   // Successful operations stay quiet. Read failures are reported in the shared status line.
@@ -220,7 +253,7 @@ export function mount(host,{api=waveformAPI(),labels={}}={}){
     dcCtrl.setConfig(dcConfig);
     host.setSchematicDcAnnotation?.(dcData,dcConfig);
   }
-  const controller={setPlotMode(value){mode=value;syncProbeButtons();},openWindow(){slot.setVisible(true);plot.focus();return {opened:true};},onSelection(ctx){void panel.probe(ctx);},setDcAnnotation,destroy(){if(destroyed)return;destroyed=true;dcCtrl.destroy();density.destroy();unsubscribe();statusObserver.disconnect();choiceObserver.disconnect();listeners.forEach(fn=>fn());unregister.forEach(fn=>fn?.());for(const d of dialogs){if(d.open)d.close();d.remove();}quickBar.remove();expandedTools.remove();expandedDock.remove();panel.destroy();css.remove();}};
+  const controller={setPlotMode(value){mode=value;syncProbeButtons();},openWindow(){slot.setVisible(true);plot.focus();return {opened:true};},onSelection(ctx){void panel.probe(ctx);},setDcAnnotation,destroy(){if(destroyed)return;destroyed=true;railObserver?.disconnect();dcCtrl.destroy();density.destroy();unsubscribe();statusObserver.disconnect();choiceObserver.disconnect();listeners.forEach(fn=>fn());unregister.forEach(fn=>fn?.());for(const d of dialogs){if(d.open)d.close();d.remove();}quickBar.remove();expandedTools.remove();expandedDock.remove();panel.destroy();css.remove();}};
   const detach=host.plot.attach(controller);
   return {controller,setDcAnnotation,destroy(){detach?.();}};
 }

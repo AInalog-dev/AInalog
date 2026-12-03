@@ -117,8 +117,28 @@ export function mountMultiStripView(container, {
   let vProbeBtn = null;
   let iProbeBtn = null;
   let dcControl = null;
+  let stripsWrapEl = null;
+  let bodyEl = null;
   let resizeObserver = null;
   let densityObserver = null;
+
+  function syncHorizontalLayout() {
+    const dSize = densityObserver?.getSize?.() || { width: 0, height: 0 };
+    const rw = dSize.width > 0 ? dSize.width : (root.clientWidth || 0);
+    const rh = dSize.height > 0 ? dSize.height : (root.clientHeight || 0);
+    // Use left rail whenever horizontal room >= 420px; fall back to compact top strip on tiny narrow panes.
+    root.dataset.rail = (rw > 0 && rw < 420) ? 'top' : 'left';
+    if (stripsWrapEl) {
+      const stripCount = stripsWrapEl.children.length;
+      const railW = root.dataset.rail === 'left' ? 140 : 0;
+      const insW = root.dataset.inspector === 'open' ? 300 : 0;
+      const bw = Math.max(0, rw - railW - insW);
+      // In wide-and-short docked panes, place 2-strip views (e.g. AC Gain+Phase, CMRR/PSRR) side-by-side
+      // to use horizontal space and double the vertical plot height; stack vertically when tall or narrow.
+      const sideBySide = stripCount === 2 && bw >= 580 && (rh === 0 || rh < 340);
+      stripsWrapEl.dataset.layout = sideBySide ? 'side-by-side' : 'stack';
+    }
+  }
 
   function isInspectorVisible() {
     if (densityMode !== 'expanded') return false;
@@ -215,10 +235,11 @@ export function mountMultiStripView(container, {
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     const isLog = view.x_scale === 'log';
-    const left = 52;
-    const right = Math.max(left + 30, width - 14);
-    const top = 8;
-    const bottom = Math.max(top + 24, height - 20);
+    const compactH = height < 140;
+    const left = compactH ? 46 : 52;
+    const right = Math.max(left + 30, width - 10);
+    const top = compactH ? 5 : 8;
+    const bottom = Math.max(top + 22, height - (compactH ? 17 : 20));
     const plotW = right - left;
     const plotH = bottom - top;
 
@@ -676,6 +697,8 @@ export function mountMultiStripView(container, {
   function render() {
     if (disposed) return;
     stripCanvases.length = 0;
+    stripsWrapEl = null;
+    bodyEl = null;
     dcControl?.destroy?.();
     dcControl = null;
     root.replaceChildren();
@@ -687,14 +710,17 @@ export function mountMultiStripView(container, {
     const view = activeView();
     if (cursorA === null) cursorA = defaultCursorFor(view);
 
-    // 1. Compact Control Bar: Tabs + Always-accessible Virtuoso DC Annotate control + Expanded tools
-    const bar = el('div', 'cd-ms-bar');
+    // 1. Left Analysis Rail: vertical simulation view list + pinned DC annotation & expanded tools (saves full vertical plot height)
+    const rail = el('aside', 'cd-ms-rail');
+    rail.setAttribute('aria-label', '仿真分析列表');
     const tabs = el('div', 'cd-ms-tabs');
     tabs.setAttribute('role', 'tablist');
+    tabs.setAttribute('aria-orientation', 'vertical');
     for (const v of data.views) {
       const btn = el('button', 'cd-ms-tab' + (v.id === view.id ? ' is-active' : ''), v.label);
       btn.type = 'button';
       btn.dataset.viewId = v.id;
+      btn.title = v.label;
       btn.setAttribute('role', 'tab');
       btn.setAttribute('aria-selected', String(v.id === view.id));
       btn.onclick = () => {
@@ -707,11 +733,11 @@ export function mountMultiStripView(container, {
       };
       tabs.append(btn);
     }
-    bar.append(tabs);
+    rail.append(tabs);
 
-    const actionsRight = el('div', 'cd-ms-bar-right');
+    const railFoot = el('div', 'cd-ms-rail-foot');
 
-    // Virtuoso DC schematic annotation toggle + field menu (always accessible, even in compact mode!)
+    // Virtuoso DC schematic annotation toggle + field menu (always accessible inside rail, zero top-bar height cost!)
     if (dcData) {
       dcControl = createDcAnnotateControl(doc, {
         hasData: Boolean(dcData),
@@ -722,7 +748,7 @@ export function mountMultiStripView(container, {
           updateInspector(activeView(), cursorA ?? defaultCursorFor(activeView()));
         },
       });
-      actionsRight.append(dcControl.element);
+      railFoot.append(dcControl.element);
     }
 
     const toggles = el('div', 'cd-ms-toggles');
@@ -743,6 +769,7 @@ export function mountMultiStripView(container, {
     annLabel.append(annInput, doc.createTextNode('标注光标 A'));
     toggles.append(annLabel);
 
+    const toolRow = el('div', 'cd-ms-tool-grid');
     if (typeof onToggleProbe === 'function') {
       vProbeBtn = el('button', 'cd-ms-tool-btn' + (plotMode === 'voltage' ? ' is-active' : ''), '电压探针');
       vProbeBtn.type = 'button';
@@ -758,21 +785,21 @@ export function mountMultiStripView(container, {
       iProbeBtn.setAttribute('aria-pressed', String(plotMode === 'current'));
       iProbeBtn.onclick = () => onToggleProbe('current');
 
-      toggles.append(vProbeBtn, iProbeBtn);
+      toolRow.append(vProbeBtn, iProbeBtn);
     }
 
     clearBBtn = el('button', 'cd-ms-tool-btn', '清除 B');
     clearBBtn.type = 'button';
     clearBBtn.hidden = !Number.isFinite(cursorB);
     clearBBtn.onclick = () => { cursorB = null; updateStripReadouts(); };
-    toggles.append(clearBBtn);
+    toolRow.append(clearBBtn);
 
     if (view.kind !== 'op') {
       const csvBtn = el('button', 'cd-ms-tool-btn', 'CSV');
       csvBtn.type = 'button';
       csvBtn.title = '导出当前波形视图为 CSV';
       csvBtn.onclick = () => exportActiveCsv();
-      toggles.append(csvBtn);
+      toolRow.append(csvBtn);
     }
 
     inspectorBtn = el('button', 'cd-ms-tool-btn', '详情栏');
@@ -782,18 +809,21 @@ export function mountMultiStripView(container, {
     inspectorBtn.onclick = () => {
       inspectorPref = !isInspectorVisible();
       syncInspectorVisibility();
+      syncHorizontalLayout();
       updateStripReadouts();
     };
-    toggles.append(inspectorBtn);
+    toolRow.append(inspectorBtn);
+    toggles.append(toolRow);
 
     if (data.provenance_badge) {
       toggles.append(el('span', 'cd-ms-prov', data.provenance_badge));
     }
-    actionsRight.append(toggles);
-    bar.append(actionsRight);
-    root.append(bar);
+    railFoot.append(toggles);
+    rail.append(railFoot);
+    root.append(rail);
 
-    // 2. Single-row Specs Ribbon (hidden automatically when right inspector is open to prevent duplication)
+    // 2. Main Area: Specs ribbon (expanded only when inspector closed) + Full-height Plots + Optional Right Inspector
+    const mainCol = el('div', 'cd-ms-main');
     if (Array.isArray(data.specs) && data.specs.length) {
       const specsBar = el('div', 'cd-ms-specs');
       for (const sp of data.specs) {
@@ -808,12 +838,13 @@ export function mountMultiStripView(container, {
         }
         specsBar.append(chip);
       }
-      root.append(specsBar);
+      mainCol.append(specsBar);
     }
 
-    // 3. View Body: compact = pure waveforms; expanded = plots + collapsible right inspector
+    // 3. View Body: compact = pure full-height waveforms (side-by-side when wide); expanded = plots + collapsible right inspector
     const workspace = el('div', 'cd-ms-workspace');
     const body = el('div', 'cd-ms-body');
+    bodyEl = body;
     inspectorBody = el('aside', 'cd-ms-inspector');
     inspectorBody.setAttribute('aria-label', '详细测量与器件工作点');
     syncInspectorVisibility();
@@ -861,7 +892,9 @@ export function mountMultiStripView(container, {
       if (view.note) tableWrap.append(el('p', 'cd-ms-note', view.note));
       body.append(tableWrap);
       workspace.append(body, inspectorBody);
-      root.append(workspace);
+      mainCol.append(workspace);
+      root.append(mainCol);
+      syncHorizontalLayout();
       updateInspector(view, cursorA);
       emitCursorAnnotation();
       return;
@@ -873,6 +906,7 @@ export function mountMultiStripView(container, {
 
     const prevView = prevViewFor(view.id);
     const stripsWrap = el('div', 'cd-ms-strips');
+    stripsWrapEl = stripsWrap;
     (view.strips || []).forEach((strip, si) => {
       const prevStrip = prevView?.strips?.[si] || null;
       const stripEl = el('div', 'cd-ms-strip');
@@ -918,8 +952,10 @@ export function mountMultiStripView(container, {
 
     body.append(stripsWrap);
     workspace.append(body, inspectorBody);
-    root.append(workspace);
+    mainCol.append(workspace);
+    root.append(mainCol);
 
+    syncHorizontalLayout();
     updateStripReadouts();
     emitCursorAnnotation();
   }
@@ -932,6 +968,7 @@ export function mountMultiStripView(container, {
       if (densityMode !== next) {
         densityMode = next;
         syncInspectorVisibility();
+        syncHorizontalLayout();
         updateStripReadouts();
       }
     },
@@ -944,6 +981,7 @@ export function mountMultiStripView(container, {
       resizeObserver = new ResizeObs(() => {
         if (!disposed) {
           syncInspectorVisibility();
+          syncHorizontalLayout();
           updateStripReadouts();
         }
       });
@@ -1075,7 +1113,9 @@ export function mountMultiStripView(container, {
     },
     getProbeState: () => ({ plotMode, probedNode, probedDevice }),
     setDensityForTest(width, height) {
-      return densityObserver?.setSizeForTest?.(width, height) || densityMode;
+      const next = densityObserver?.setSizeForTest?.(width, height) || densityMode;
+      syncHorizontalLayout();
+      return next;
     },
     getDensity: () => densityMode,
     getActiveViewId: () => activeViewId,

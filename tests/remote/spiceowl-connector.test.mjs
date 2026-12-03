@@ -179,7 +179,14 @@ test('createSpiceOwlConnectorManager and createSpiceOwlAdapter route simulation,
     if (path === '/api/library/circuitgit-entry' && init.method === 'POST') return okJson({ active: true, entry: JSON.parse(init.body) });
     if (path === '/api/direct/watch-script/config' && (init.method === 'POST' || init.method === 'PUT')) return okJson({ script: { config: { enabled: false }, sha256: 'def' } });
     if (path === '/api/direct/runs/run-42/waveforms?allow_remote=0') {
-      return okJson({ datasets: [{ name: 'tran.tran', analysis: 'tran', x_min: 0, x_max: 1e-6, signals: ['vout', { name: 'I(V0)', unit: 'A' }] }] });
+      return okJson({
+        datasets: [
+          { name: 'tran.tran', analysis: 'tran', x_min: 0, x_max: 1e-6, signals: ['vout', { name: 'I(V0)', unit: 'A' }] },
+          { name: 'ac.ac', x_min: 1, x_max: 1e9, signals: ['vout'] },
+          { name: 'noise.noise', x_min: 1, x_max: 1e8, signals: ['in'] },
+          { name: 'dcOp.dc', signals: ['M1:id'] },
+        ],
+      });
     }
     if (path === '/api/direct/runs/run-42/waveforms/query' && init.method === 'POST') {
       return okJson({ x: [0, 1e-6], signals: { vout: [0.9, 1.1] }, x_name: 'time', x_unit: 's' });
@@ -218,9 +225,12 @@ test('createSpiceOwlConnectorManager and createSpiceOwlAdapter route simulation,
   assert.equal(toggled.enabled, false);
 
   const cat = await adapter.waveformCatalog('run-42');
-  assert.equal(cat.signals.length, 2);
+  assert.equal(cat.signals.length, 5);
   assert.equal(cat.signals[0].id, 'tran.tran::vout');
   assert.equal(cat.signals[1].quantity, 'current');
+  assert.equal(cat.signals[2].analysis, 'ac');
+  assert.equal(cat.signals[3].analysis, 'noise');
+  assert.equal(cat.signals[4].analysis, 'dc_op');
 
   const winData = await adapter.waveformWindow({ runId: 'run-42', dataset: 'tran.tran', signals: ['vout'] });
   assert.deepEqual(winData.signals.vout, [0.9, 1.1]);

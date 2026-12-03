@@ -79,6 +79,10 @@
   gap: 12px;
 }
 .wf-panel .wf-body > * { min-width: 0; }
+.wf-panel .wf-datasets { display: flex; flex-direction: column; gap: 3px; margin-bottom: 6px; }
+.wf-panel .wf-datasets[hidden] { display: none; }
+.wf-panel .wf-dataset-tab { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; text-align: left; padding: 4px 8px; font-size: 11.5px; }
+.wf-panel .wf-dataset-tab.is-active { background: var(--wf-accent-soft); border-color: var(--wf-accent-line); color: var(--cd-accent-ink, #115e48); font-weight: 600; }
 .wf-panel .wf-list {
   max-height: 360px;
   overflow: auto;
@@ -243,81 +247,168 @@
 .wf-minimal.wf-native-active .wf-chart > .wf-native-view { height: 100%; overflow: auto; }
 
 
-/* --- Multi-Strip Professional Analog Waveform & Specs View (harmonized with 0622a0b Ceramic theme) --- */
+/* --- Multi-Strip Professional Analog Waveform & Specs View (Horizontal-First Left-Rail Layout) --- */
 .cd-ms-root {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   height: 100%;
   min-height: 0;
+  min-width: 0;
+  overflow: hidden;
   background: var(--cd-surface, #ffffff);
   color: var(--cd-ink, #162831);
   font: 11.5px/1.4 var(--cd-font-sans, -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif);
 }
 .cd-ms-root * { box-sizing: border-box; }
-.cd-ms-bar {
-  flex: none;
+.cd-ms-rail {
+  flex: 0 0 140px;
+  width: 140px;
+  min-height: 0;
   display: flex;
-  align-items: center;
+  flex-direction: column;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 4px 8px;
   background: var(--cd-surface-subtle, #f5f9f7);
-  border-bottom: 1px solid var(--cd-line, #d8e3dd);
+  border-right: 1px solid var(--cd-line, #d8e3dd);
+  overflow: hidden;
 }
 .cd-ms-tabs {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  flex-wrap: wrap;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 5px 4px;
+  scrollbar-width: thin;
 }
 .cd-ms-tab {
-  height: 22px;
-  padding: 0 8px;
-  border: 1px solid var(--cd-line, #d8e3dd);
+  width: 100%;
+  min-height: 24px;
+  padding: 3px 7px;
+  border: 1px solid transparent;
+  border-left: 2.5px solid transparent;
   border-radius: 5px;
-  background: var(--cd-surface, #ffffff);
+  background: transparent;
   color: var(--cd-ink-2, #3c545d);
-  font: 500 11px/1 var(--cd-font-sans, system-ui, sans-serif);
+  font: 500 11px/1.25 var(--cd-font-sans, system-ui, sans-serif);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
+  flex: none;
+  transition: background .12s ease, color .12s ease, border-color .12s ease;
 }
-.cd-ms-tab:hover { background: var(--cd-surface-hover, #e8f3ee); color: var(--cd-accent-ink, #115e48); }
+.cd-ms-tab:hover {
+  background: var(--cd-surface-hover, #e8f3ee);
+  color: var(--cd-accent-ink, #115e48);
+}
 .cd-ms-tab.is-active {
-  background: var(--cd-accent, #178868);
-  border-color: var(--cd-accent, #178868);
-  color: #ffffff;
-  font-weight: 600;
+  background: var(--cd-accent-soft, #e4f5ec);
+  border-color: var(--cd-accent-line, #b6dccb);
+  border-left-color: var(--cd-accent, #178868);
+  color: var(--cd-accent-ink, #115e48);
+  font-weight: 650;
+}
+.cd-ms-rail-foot {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 5px;
+  border-top: 1px solid var(--cd-line-soft, #e2ece7);
+  background: var(--cd-surface-subtle, #f5f9f7);
+}
+.cd-ms-rail-foot .cd-dc-ctrl {
+  width: 100%;
+}
+.cd-ms-rail-foot .cd-dc-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .cd-ms-toggles {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cd-ms-tool-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+}
+.cd-ms-tool-grid .cd-ms-tool-btn {
+  width: 100%;
+  padding: 3px 4px;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cd-ms-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 .cd-ms-check {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--cd-ink-2, #3c545d);
   cursor: pointer;
   user-select: none;
+  padding: 0 2px;
 }
 .cd-ms-check input { margin: 0; accent-color: var(--cd-accent, #178868); }
 .cd-ms-prov {
-  padding: 1px 6px;
+  padding: 1px 5px;
   border-radius: 4px;
   background: var(--cd-accent-soft, #e7f6f0);
   border: 1px solid var(--cd-accent-line, #afd8c7);
   color: var(--cd-accent-ink, #115e48);
-  font: 600 10px/1.4 var(--cd-font-mono, ui-monospace, monospace);
+  font: 600 9.5px/1.35 var(--cd-font-mono, ui-monospace, monospace);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.cd-ms-bar-right {
-  display: inline-flex;
+/* Narrow container fallback: flip left rail to compact top strip only when width < 420px */
+.cd-ms-root[data-rail="top"] {
+  flex-direction: column;
+}
+.cd-ms-root[data-rail="top"] .cd-ms-rail {
+  flex: none;
+  width: 100%;
+  flex-direction: row;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  min-width: 0;
+  gap: 4px;
+  border-right: 0;
+  border-bottom: 1px solid var(--cd-line, #d8e3dd);
+  padding: 3px 6px;
+}
+.cd-ms-root[data-rail="top"] .cd-ms-tabs {
+  flex-direction: row;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0;
+}
+.cd-ms-root[data-rail="top"] .cd-ms-tab {
+  width: auto;
+  min-height: 22px;
+  border-left-width: 1px;
+  padding: 2px 7px;
+}
+.cd-ms-root[data-rail="top"] .cd-ms-rail-foot {
+  flex-direction: row;
+  padding: 0;
+  border-top: 0;
+}
+.cd-ms-root[data-rail="top"] .cd-ms-rail-foot .cd-dc-ctrl {
+  width: auto;
 }
 .cd-ms-specs {
   flex: none;
@@ -356,22 +447,28 @@
   overflow: auto;
   display: flex;
   flex-direction: column;
-  padding: 4px 8px 6px;
+  padding: 4px 6px 5px;
   gap: 4px;
 }
 .cd-ms-cursor-line {
   flex: none;
-  font: 11px/1.35 var(--cd-font-mono, ui-monospace, monospace);
+  font: 11px/1.3 var(--cd-font-mono, ui-monospace, monospace);
   font-variant-numeric: tabular-nums;
   color: var(--cd-ink-muted, #656d76);
-  padding: 1px 2px;
+  padding: 0 2px;
 }
 .cd-ms-strips {
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
   min-height: 0;
+}
+.cd-ms-strips[data-layout="side-by-side"] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  align-items: stretch;
 }
 .cd-ms-strip {
   display: flex;
@@ -380,24 +477,34 @@
   border-radius: 4px;
   background: var(--cd-surface, #ffffff);
   overflow: hidden;
-  flex: 1 1 108px;
-  min-height: 98px;
+  flex: 1 1 96px;
+  min-height: 88px;
+  min-width: 0;
+}
+.cd-ms-strips[data-layout="side-by-side"] .cd-ms-strip {
+  height: 100%;
+  min-height: 0;
 }
 .cd-ms-strip-head {
   flex: none;
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 3px 8px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 8px;
+  padding: 2px 7px;
   background: var(--cd-surface-soft, #f6f8fa);
   border-bottom: 1px solid var(--cd-border-subtle, #e6ebf0);
 }
+.cd-ms-strip-head::-webkit-scrollbar { display: none; }
 .cd-ms-legend-item {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 11px;
+  gap: 4px;
+  font-size: 10.5px;
+  white-space: nowrap;
+  flex: none;
 }
 .cd-ms-swatch {
   width: 14px;
@@ -756,10 +863,11 @@
 .studio-panel-waveforms[data-density="compact"] .cd-ms-inspector {
   display: none !important;
 }
-.cd-ms-root[data-density="compact"] .cd-ms-bar {
-  padding: 3px 8px;
-}
 .cd-ms-root[data-density="compact"] .cd-ms-strip,
 .studio-panel-waveforms[data-density="compact"] .cd-ms-strip {
-  min-height: 74px;
+  min-height: 70px;
+}
+.cd-ms-root[data-density="compact"] .cd-ms-strips[data-layout="side-by-side"] .cd-ms-strip,
+.studio-panel-waveforms[data-density="compact"] .cd-ms-strips[data-layout="side-by-side"] .cd-ms-strip {
+  min-height: 0;
 }

@@ -76,7 +76,19 @@ export function normalizeSpiceOwlWaveformCatalog(runId, idx) {
   for (const ds of datasets) {
     const dsName = ds?.name || ds?.dataset || 'tran';
     const lower = String(dsName).toLowerCase();
-    const analysis = ds?.analysis || (lower.includes('tran') ? 'tran' : lower.includes('ac') ? 'ac' : 'dc');
+    const rawAnalysis = String(ds?.analysis || '').toLowerCase();
+    const analysis = rawAnalysis || (
+      lower.includes('tran') ? 'tran'
+        : lower.includes('noise') ? 'noise'
+        : lower.includes('stb') ? 'stb'
+        : lower.includes('ac') ? 'ac'
+        : /(?:dcop|dc_op|dcopinfo|^op$)/.test(lower) ? 'dc_op'
+        : lower.includes('dc') ? 'dc'
+        : lower.includes('xf') ? 'xf'
+        : lower.includes('sp') ? 'sp'
+        : lower.includes('pss') ? 'pss'
+        : 'tran'
+    );
     const domain = typeof ds?.x_min === 'number' && typeof ds?.x_max === 'number' ? [ds.x_min, ds.x_max] : null;
     for (const sig of Array.isArray(ds?.signals) ? ds.signals : []) {
       let name = '';
