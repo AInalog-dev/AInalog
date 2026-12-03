@@ -8,6 +8,9 @@ import {
   formatDurationMs,
   formatClockWithSeconds,
   renderMarkdownMessage,
+  readStoredThreads,
+  writeStoredThreads,
+  THREAD_STORE_PREFIX,
 } from '../../apps/web/remote/ai/helpers.js';
 import { mapSpiceOwlUiPatchToCoDesign } from '../../apps/web/remote/ai/protocol.js';
 import { mountWorkflowOverlay, computeOverlayGlassVars } from '../../apps/web/studio/workflow-overlay.js';
@@ -450,4 +453,152 @@ test('mountSpiceOwlAiPanel patches streaming replies in-place without flashing, 
 
   panel.destroy();
   sync.destroy();
+});
+
+test('writeStoredThreads retains up to 300 items, tracks truncatedBefore, and compacts on QuotaExceededError', () => {
+  const mem = new Map();
+  const storage = {
+    getItem(k) { return mem.has(k) ? mem.get(k) : null; },
+    setItem(k, v) { mem.set(k, String(v)); },
+  };
+  const items = Array.from({ length: 340 }, (_, i) => ({
+    id: `it-${i}`,
+    role: i % 10 === 0 ? 'user' : i % 10 === 5 ? 'assistant' : 'tool',
+    name: i % 10 === 0 || i % 10 === 5 ? '' : 'chipdock_workbench',
+    text: `payload-${i}-` + 'x'.repeat(200),
+    status: 'completed',
+  }));
+  writeStoredThreads(storage, 'k1', [{ id: 'th-1', title: 'OTA 设计', createdAt: 1000, updatedAt: 2000, items }], 'th-1');
+  const loaded = readStoredThreads(storage, 'k1');
+  assert.equal(loaded.threads.length, 1);
+  assert.equal(loaded.threads[0].items.length, 300);
+  assert.equal(loaded.threads[0].items[0].id, 'it-40');
+  assert.equal(loaded.threads[0].truncatedBefore, 40);
+
+  // Tight quota storage forces progressive compaction while preserving user/assistant dialogue
+  let tightVal = '';
+  const tightStorage = {
+    getItem() { return tightVal || null; },
+    setItem(_k, v) {
+      if (String(v).length > 35000) throw new Error('QuotaExceededError');
+      tightVal = String(v);
+    },
+  };
+  writeStoredThreads(tightStorage, 'k2', [{ id: 'th-q', title: 'Quota', createdAt: 1000, updatedAt: 2000, items }], 'th-q');
+  const compactLoaded = readStoredThreads(tightStorage, 'k2');
+  assert.equal(compactLoaded.threads.length, 1);
+  assert.ok(compactLoaded.threads[0].items.length > 0);
+  assert.ok(compactLoaded.threads[0].items.some(it => it.role === 'user'));
+  assert.ok(compactLoaded.threads[0].truncatedBefore > 0);
+});
+
+test('AI panel windows long transcripts, reveals local older items in-place, and paginates from /api/codex/history', async () => {
+  const { doc } = createFakeDom();
+  const container = doc.createElement('div');
+  doc.body.append(container);
+
+  // Full 130-item archive on Connector disk (0..129); browser localStorage only has tail 70 items (60..129)
+  const fullArchive = Array.from({ length: 130 }, (_, i) => ({
+    id: `m-${i}`,
+    role: i === 0 ? 'user' : i % 15 === 0 ? 'assistant' : 'tool',
+    name: i === 0 || i % 15 === 0 ? '' : 'chipdock_workbench · load_rnl',
+    text: i === 0 ? '请帮我从零设计一个五管 OTA' : `步骤内容 #${i}`,
+    status: 'completed',
+  }));
+  const memStore = new Map();
+  const storage = {
+    getItem(k) { return memStore.has(k) ? memStore.get(k) : null; },
+    setItem(k, v) { memStore.set(k, String(v)); },
+  };
+  const storeKey = `${THREAD_STORE_PREFIX}::http://127.0.0.1:8765::codex`;
+  writeStoredThreads(storage, storeKey, [{
+    id: 'th-long',
+    title: '请帮我从零设计一个五管 OTA',
+    createdAt: 1000,
+    updatedAt: 2000,
+    truncatedBefore: 60,
+    items: fullArchive.slice(60),
+  }], 'th-long');
+
+  const historyCalls = [];
+  const fakeClient = {
+    baseUrl: 'http://127.0.0.1:8765',
+    sseUrl: (p) => `http://127.0.0.1:8765${p}`,
+    async request(path) {
+      if (path === '/api/codex/status') return { connected: true, state: 'ready', thread_id: 'th-long', active_backend: 'codex', permission_mode: 'full_access' };
+      if (path === '/api/codex/backends') return { backends: [{ id: 'codex', label: 'Codex', installed: true }], active_backend: 'codex' };
+      if (path === '/api/mcp/status') return { enabled: true, tool_count: 10, clients: { codex: { configured: true } } };
+      if (path === '/api/codex/models') return { models: [], default_model: '' };
+      if (path === '/api/codex/auth') return { account: { login_status: 'signed_in' } };
+      if (path.startsWith('/api/codex/ui-patches')) return { revision: 0, patches: [] };
+      if (path.startsWith('/api/codex/threads')) {
+        return {
+          schema: 'spiceowl.codex-threads.v1',
+          threads: [{ id: 'th-long', title: '请帮我从零设计一个五管 OTA', backend: 'codex', total: 130, message_count: 9, created_at: 1000, updated_at: 2000 }],
+        };
+      }
+      if (path.startsWith('/api/codex/history?')) {
+        historyCalls.push(path);
+        const u = new URL(`http://127.0.0.1${path}`);
+        const beforeId = u.searchParams.get('before_id');
+        const limit = Number(u.searchParams.get('limit') || '60');
+        const endIndex = beforeId ? fullArchive.findIndex(it => it.id === beforeId) : fullArchive.length;
+        const clampedEnd = endIndex >= 0 ? endIndex : 0;
+        const startIndex = limit > 0 ? Math.max(0, clampedEnd - limit) : clampedEnd;
+        return {
+          schema: 'spiceowl.codex-history.v1',
+          thread_id: 'th-long',
+          title: '请帮我从零设计一个五管 OTA',
+          total: fullArchive.length,
+          message_count: 9,
+          start_index: startIndex,
+          end_index: clampedEnd,
+          has_more: startIndex > 0,
+          next_before: startIndex > 0 ? startIndex : 0,
+          anchor_found: endIndex >= 0,
+          items: limit > 0 ? fullArchive.slice(startIndex, clampedEnd) : [],
+        };
+      }
+      return {};
+    },
+  };
+
+  const panel = mountSpiceOwlAiPanel(container, {
+    connector: { getClient: () => fakeClient },
+    storage,
+  });
+  await new Promise(r => setTimeout(r, 25));
+
+  const transcript = container.queryAll(n => n.classList.contains('cg-so-ai-transcript'))[0];
+  assert.ok(transcript);
+  // Initially renders latest 40 items (m-90 .. m-129) + top history loader bar
+  const renderedItemNodes = () => transcript.children.filter(c => c.dataset?.itemId);
+  assert.equal(renderedItemNodes().length, 40);
+  assert.equal(renderedItemNodes()[0].dataset.itemId, 'm-90');
+  assert.equal(renderedItemNodes()[39].dataset.itemId, 'm-129');
+  const firstAnchorNode = renderedItemNodes()[0];
+
+  // Top bar accurately reports 30 local hidden + 60 remote older = 90 remaining items
+  const loadBtn1 = container.queryAll(n => n.dataset?.action === 'load-older-messages')[0];
+  assert.ok(loadBtn1);
+  assert.match(loadBtn1.textContent, /查看更早对话（还有 90 条）/);
+
+  // Click load-older: reveals remaining 30 local items AND fetches the 60 remote items from Connector
+  transcript.scrollTop = 10;
+  transcript.scrollHeight = 1000;
+  loadBtn1.click();
+  await new Promise(r => setTimeout(r, 25));
+
+  assert.equal(renderedItemNodes().length, 130);
+  assert.equal(renderedItemNodes()[0].dataset.itemId, 'm-0');
+  assert.equal(renderedItemNodes()[0].tagName, 'ARTICLE');
+  assert.match(renderedItemNodes()[0].queryAll(n => n.classList.contains('cg-so-ai-user-text'))[0].textContent, /五管 OTA/);
+  // Existing DOM node for m-90 was preserved in-place (zero rebuild!)
+  assert.strictEqual(renderedItemNodes()[90], firstAnchorNode);
+  // Once all 130 items are loaded (0 remaining, truncatedBefore decremented to 0), loader bar hides cleanly
+  assert.equal(container.queryAll(n => n.dataset?.action === 'load-older-messages').length, 0);
+  assert.ok(historyCalls.some(p => p.includes('before_id=m-60') && p.includes('limit=0')));
+  assert.ok(historyCalls.some(p => p.includes('before_id=m-60') && p.includes('limit=60')));
+
+  panel.destroy();
 });

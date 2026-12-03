@@ -248,13 +248,21 @@ export function mountSpiceOwlAiPanel(container, {
   let reconnectDelayMs = 2500;
   let modelsLoading = false;
 
-  /** @type {Array<{id: string, title: string, createdAt: number, updatedAt: number, items: Array<object>}>} */
+  const INITIAL_VISIBLE_ITEMS = 40;
+  const LOAD_MORE_BATCH = 50;
+  const REMOTE_PAGE_LIMIT = 60;
+  const LOAD_ALL_MAX_FETCH = 480;
+
+  /** @type {Array<{id: string, title: string, createdAt: number, updatedAt: number, truncatedBefore?: number, remoteTotal?: number, remoteMessageCount?: number, items: Array<object>}>} */
   let threads = [];
   let viewingThreadId = '';
   let hydratedKey = '';
   let liveSteps = [];
   let liveState = null;
   const approvals = new Map();
+  const threadPager = new Map();
+  let archivedThreadsSynced = false;
+  let archivedThreadsSyncing = false;
 
   const hasFloatingOverlay = Boolean(workflowOverlay && typeof workflowOverlay.toggle === 'function');
   let activeTurnStartedAt = 0;
@@ -262,6 +270,8 @@ export function mountSpiceOwlAiPanel(container, {
   let renderedThreadId = '';
   /** @type {Map<string, { el: HTMLElement, sig: string, role: string }>} */
   const itemNodeMap = new Map();
+  const historyBar = el('div', 'cg-so-ai-history-bar');
+  historyBar.dataset.role = 'history-loader';
   let transcriptRafId = 0;
   let transcriptPending = false;
   let saveThreadsTimer = null;
@@ -476,6 +486,9 @@ export function mountSpiceOwlAiPanel(container, {
           byId.set(st.id, st);
         } else if (!existing.items.length && st.items.length) {
           existing.items = st.items;
+          existing.truncatedBefore = Math.max(Number(existing.truncatedBefore) || 0, Number(st.truncatedBefore) || 0);
+          existing.remoteTotal = Math.max(Number(existing.remoteTotal) || 0, Number(st.remoteTotal) || 0);
+          existing.remoteMessageCount = Math.max(Number(existing.remoteMessageCount) || 0, Number(st.remoteMessageCount) || 0);
           if (/^新对话 #/.test(existing.title)) existing.title = st.title;
         }
       }
@@ -521,12 +534,56 @@ export function mountSpiceOwlAiPanel(container, {
     return out.length ? out : ['low', 'medium', 'high', 'xhigh'];
   }
 
+  function getPager(tid) {
+    const key = tid || 'default';
+    let p = threadPager.get(key);
+    if (!p) {
+      p = {
+        visibleCount: INITIAL_VISIBLE_ITEMS,
+        remoteProbed: false,
+        remoteProbing: false,
+        remoteLoading: false,
+        remoteHasMore: false,
+        remoteOlderCount: 0,
+        remoteTotal: 0,
+        remoteNextBefore: 0,
+        remoteError: '',
+        probeAnchorId: '',
+      };
+      threadPager.set(key, p);
+    }
+    return p;
+  }
+
+  function normalizeRemoteHistoryItem(it) {
+    if (!it || typeof it.id !== 'string' || !it.id || typeof it.role !== 'string') return null;
+    return {
+      id: it.id,
+      role: it.role,
+      text: typeof it.text === 'string' ? it.text : '',
+      name: typeof it.name === 'string' ? it.name : '',
+      status: typeof it.status === 'string' ? it.status : 'completed',
+      ...(Number.isFinite(Number(it.startedAt)) && Number(it.startedAt) > 0 ? { startedAt: Number(it.startedAt) } : {}),
+      ...(Number.isFinite(Number(it.completedAt)) && Number(it.completedAt) > 0 ? { completedAt: Number(it.completedAt) } : {}),
+      ...(Number.isFinite(Number(it.durationMs)) && Number(it.durationMs) >= 0 ? { durationMs: Number(it.durationMs) } : {}),
+    };
+  }
+
   function ensureThread(id, { selectIfEmpty = false } = {}) {
     if (!id) return null;
     let t = threads.find(row => row.id === id);
     if (!t) {
       const now = Date.now();
-      t = { id, title: `新对话 #${threads.length + 1}`, createdAt: now, updatedAt: now, items: [] };
+      t = {
+        id,
+        title: `新对话 #${threads.length + 1}`,
+        createdAt: now,
+        updatedAt: now,
+        truncatedBefore: 0,
+        remoteTotal: 0,
+        remoteMessageCount: 0,
+        items: [],
+      };
       threads.unshift(t);
     }
     if (selectIfEmpty && !viewingThreadId) viewingThreadId = id;
@@ -536,6 +593,228 @@ export function mountSpiceOwlAiPanel(container, {
   function activeThread() {
     const tid = viewingThreadId || status?.thread_id || threads[0]?.id || '';
     return threads.find(t => t.id === tid) || null;
+  }
+
+  async function syncArchivedThreadsList({ force = false } = {}) {
+    const c = client();
+    if (!c || destroyed || archivedThreadsSyncing || (!force && archivedThreadsSynced)) return;
+    archivedThreadsSyncing = true;
+    try {
+      const res = await c.request('/api/codex/threads?limit=30', { timeout: 8000 });
+      if (destroyed) return;
+      archivedThreadsSynced = true;
+      const rows = Array.isArray(res?.threads) ? res.threads : [];
+      if (!rows.length) return;
+      const curBackend = activeBackendId();
+      const byId = new Map(threads.map(t => [t.id, t]));
+      let changed = false;
+      for (const row of rows) {
+        if (!row || typeof row.id !== 'string' || !row.id) continue;
+        if (row.backend && curBackend && row.backend !== curBackend) continue;
+        const existing = byId.get(row.id);
+        const total = Math.max(0, Number(row.total) || 0);
+        const msgCount = Math.max(0, Number(row.message_count) || 0);
+        if (!existing) {
+          const added = {
+            id: row.id,
+            title: typeof row.title === 'string' && row.title.trim() ? row.title.trim() : `对话 #${threads.length + 1}`,
+            createdAt: Number(row.created_at) || Date.now(),
+            updatedAt: Number(row.updated_at) || Date.now(),
+            truncatedBefore: 0,
+            remoteTotal: total,
+            remoteMessageCount: msgCount,
+            items: [],
+          };
+          threads.push(added);
+          byId.set(row.id, added);
+          changed = true;
+        } else {
+          if (total > (existing.remoteTotal || 0)) {
+            existing.remoteTotal = total;
+            changed = true;
+          }
+          if (msgCount > (existing.remoteMessageCount || 0)) {
+            existing.remoteMessageCount = msgCount;
+            changed = true;
+          }
+          if (/^新对话 #/.test(existing.title) && typeof row.title === 'string' && row.title.trim()) {
+            existing.title = row.title.trim();
+            changed = true;
+          }
+        }
+      }
+      if (changed) {
+        threads.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+        const pickedFresh = !viewingThreadId && Boolean(threads[0]);
+        if (pickedFresh) viewingThreadId = threads[0].id;
+        if (densityMode === 'expanded') renderAside();
+        if (threadsOpen) renderThreadsDrawer();
+        if (pickedFresh) {
+          renderTranscript();
+          void probeRemoteHistory(activeThread());
+        }
+      }
+    } catch {
+      archivedThreadsSynced = true;
+    } finally {
+      archivedThreadsSyncing = false;
+    }
+  }
+
+  async function probeRemoteHistory(thread, { force = false } = {}) {
+    const c = client();
+    if (!c || destroyed || !thread?.id) return;
+    const pager = getPager(thread.id);
+    const oldestId = thread.items[0]?.id || '';
+    if (!force && (pager.remoteProbing || (pager.remoteProbed && pager.probeAnchorId === oldestId))) return;
+    pager.remoteProbing = true;
+    pager.remoteError = '';
+    pager.probeAnchorId = oldestId;
+    const isEmptyHydrate = thread.items.length === 0;
+    if (isEmptyHydrate && activeThread()?.id === thread.id) {
+      renderTranscript();
+    }
+    try {
+      const qs = isEmptyHydrate
+        ? `thread_id=${encodeURIComponent(thread.id)}&limit=${REMOTE_PAGE_LIMIT}`
+        : `thread_id=${encodeURIComponent(thread.id)}&before_id=${encodeURIComponent(oldestId)}&limit=0`;
+      const res = await c.request(`/api/codex/history?${qs}`, { timeout: 10000 });
+      if (destroyed || !res || typeof res !== 'object') return;
+      const remoteTotal = Math.max(0, Number(res.total) || 0);
+      const remoteMsgCount = Math.max(0, Number(res.message_count) || 0);
+      pager.remoteTotal = remoteTotal;
+      thread.remoteTotal = Math.max(Number(thread.remoteTotal) || 0, remoteTotal);
+      thread.remoteMessageCount = Math.max(Number(thread.remoteMessageCount) || 0, remoteMsgCount);
+      if (/^新对话 #/.test(thread.title) && typeof res.title === 'string' && res.title.trim()) {
+        thread.title = res.title.trim();
+      }
+      if (isEmptyHydrate && Array.isArray(res.items) && res.items.length) {
+        const seen = new Set(thread.items.map(it => it.id));
+        const normalized = [];
+        for (const raw of res.items) {
+          const item = normalizeRemoteHistoryItem(raw);
+          if (item && !seen.has(item.id)) {
+            seen.add(item.id);
+            normalized.push(item);
+          }
+        }
+        if (normalized.length) {
+          thread.items = [...normalized, ...thread.items];
+          pager.visibleCount = Math.max(INITIAL_VISIBLE_ITEMS, Math.min(thread.items.length, REMOTE_PAGE_LIMIT));
+          pager.probeAnchorId = thread.items[0]?.id || '';
+          saveThreads();
+        }
+        pager.remoteHasMore = Boolean(res.has_more);
+        pager.remoteOlderCount = Math.max(0, Number(res.start_index) || 0);
+        pager.remoteNextBefore = Math.max(0, Number(res.next_before) || 0);
+      } else if (!isEmptyHydrate) {
+        if (res.anchor_found) {
+          pager.remoteHasMore = Boolean(res.has_more);
+          pager.remoteOlderCount = Math.max(0, Number(res.start_index) || 0);
+          pager.remoteNextBefore = Math.max(0, Number(res.next_before) || 0);
+        } else {
+          pager.remoteHasMore = false;
+          pager.remoteOlderCount = 0;
+          pager.remoteNextBefore = 0;
+        }
+      }
+      pager.remoteProbed = true;
+    } catch {
+      pager.remoteProbed = true;
+      pager.remoteHasMore = false;
+      pager.remoteOlderCount = 0;
+    } finally {
+      pager.remoteProbing = false;
+      if (!destroyed && activeThread()?.id === thread.id) {
+        renderTranscript({ preserveScroll: !isEmptyHydrate });
+      }
+      if (!destroyed && densityMode === 'expanded') renderAside();
+    }
+  }
+
+  async function loadOlderMessages(thread, { loadAll = false } = {}) {
+    if (!thread?.id || destroyed) return;
+    const pager = getPager(thread.id);
+    if (pager.remoteLoading) return;
+
+    const hiddenLocal = Math.max(0, thread.items.length - pager.visibleCount);
+    if (!loadAll && hiddenLocal > 0 && (hiddenLocal >= LOAD_MORE_BATCH || !pager.remoteHasMore)) {
+      pager.visibleCount = Math.min(thread.items.length, pager.visibleCount + LOAD_MORE_BATCH);
+      renderTranscript({ preserveScroll: true });
+      return;
+    }
+    if (loadAll && !pager.remoteHasMore) {
+      pager.visibleCount = thread.items.length;
+      renderTranscript({ preserveScroll: true });
+      return;
+    }
+
+    // Reveal any remaining locally cached items before fetching older pages from Connector
+    if (hiddenLocal > 0) {
+      pager.visibleCount = Math.max(pager.visibleCount, thread.items.length);
+      renderTranscript({ preserveScroll: true });
+    }
+
+    const c = client();
+    if (!c || !pager.remoteHasMore) {
+      renderTranscript({ preserveScroll: true });
+      return;
+    }
+
+    pager.remoteLoading = true;
+    pager.remoteError = '';
+    renderTranscript({ preserveScroll: true });
+
+    const maxPages = loadAll ? Math.max(1, Math.ceil(LOAD_ALL_MAX_FETCH / REMOTE_PAGE_LIMIT)) : 1;
+    let fetchedTotal = 0;
+    try {
+      for (let pageIdx = 0; pageIdx < maxPages; pageIdx++) {
+        if (destroyed || !pager.remoteHasMore) break;
+        const oldestId = thread.items[0]?.id || '';
+        const anchorParam = oldestId
+          ? `before_id=${encodeURIComponent(oldestId)}`
+          : `before=${Math.max(0, Number(pager.remoteNextBefore) || 0)}`;
+        const res = await c.request(
+          `/api/codex/history?thread_id=${encodeURIComponent(thread.id)}&${anchorParam}&limit=${REMOTE_PAGE_LIMIT}`,
+          { timeout: 15000 },
+        );
+        if (destroyed || !res || typeof res !== 'object') break;
+        const seen = new Set(thread.items.map(it => it.id));
+        const incoming = [];
+        for (const raw of (Array.isArray(res.items) ? res.items : [])) {
+          const item = normalizeRemoteHistoryItem(raw);
+          if (item && !seen.has(item.id)) {
+            seen.add(item.id);
+            incoming.push(item);
+          }
+        }
+        if (incoming.length) {
+          thread.items.unshift(...incoming);
+          pager.visibleCount += incoming.length;
+          fetchedTotal += incoming.length;
+          if (Number(thread.truncatedBefore) > 0) {
+            thread.truncatedBefore = Math.max(0, Number(thread.truncatedBefore) - incoming.length);
+          }
+        }
+        pager.remoteTotal = Math.max(pager.remoteTotal, Number(res.total) || 0);
+        thread.remoteTotal = Math.max(Number(thread.remoteTotal) || 0, pager.remoteTotal);
+        thread.remoteMessageCount = Math.max(Number(thread.remoteMessageCount) || 0, Number(res.message_count) || 0);
+        pager.remoteHasMore = Boolean(res.has_more) && incoming.length > 0;
+        pager.remoteOlderCount = pager.remoteHasMore ? Math.max(0, Number(res.start_index) || 0) : 0;
+        pager.remoteNextBefore = pager.remoteHasMore ? Math.max(0, Number(res.next_before) || 0) : 0;
+        pager.probeAnchorId = thread.items[0]?.id || '';
+        if (!incoming.length || fetchedTotal >= LOAD_ALL_MAX_FETCH) break;
+      }
+      if (fetchedTotal > 0) saveThreads();
+    } catch (err) {
+      pager.remoteError = err?.message || '读取更早历史失败，请重试';
+    } finally {
+      pager.remoteLoading = false;
+      if (!destroyed && activeThread()?.id === thread.id) {
+        renderTranscript({ preserveScroll: true });
+      }
+      if (!destroyed && densityMode === 'expanded') renderAside();
+    }
   }
 
   async function trySelectBackendThread(threadId) {
@@ -563,6 +842,8 @@ export function mountSpiceOwlAiPanel(container, {
     if (closeDrawer) threadsOpen = false;
     saveThreads();
     renderAll();
+    const cur = activeThread();
+    if (cur) void probeRemoteHistory(cur);
     if (status?.connected && !isRunning() && status.thread_id !== threadId) {
       void trySelectBackendThread(threadId).then(ok => {
         if (ok && !destroyed) renderAll();
@@ -575,9 +856,13 @@ export function mountSpiceOwlAiPanel(container, {
     const idx = threads.findIndex(x => x.id === threadId);
     if (idx < 0) return;
     const wasSelected = activeThread()?.id === threadId;
+    threadPager.delete(threadId);
     if (threads.length === 1) {
       // Sole conversation: reset its messages cleanly rather than leaving an empty void
       threads[0].items = [];
+      threads[0].truncatedBefore = 0;
+      threads[0].remoteTotal = 0;
+      threads[0].remoteMessageCount = 0;
       threads[0].title = '新对话 #1';
       threads[0].updatedAt = Date.now();
       saveThreads();
@@ -673,12 +958,17 @@ export function mountSpiceOwlAiPanel(container, {
     const canDeleteAny = threads.length > 1;
     for (const t of threads) {
       const isSelected = t.id === curId;
-      const msgCount = t.items.filter(x => x.role !== 'tool').length;
+      const localMsgCount = t.items.filter(x => x.role !== 'tool').length;
+      const msgCount = Math.max(localMsgCount, Number(t.remoteMessageCount) || 0);
+      const totalItems = Math.max(t.items.length + (Number(t.truncatedBefore) || 0), Number(t.remoteTotal) || 0);
       const row = el('div', `cg-so-ai-thread-row${isSelected ? ' is-selected' : ''}`);
       const btn = el('button', 'cg-so-ai-thread-btn');
       btn.type = 'button';
       btn.dataset.action = 'select-thread';
       btn.dataset.threadId = t.id;
+      if (totalItems > msgCount) {
+        btn.title = `${t.title}（${msgCount} 条对话 · 共 ${totalItems} 条完整记录）`;
+      }
       const top = el('span', 'cg-so-ai-thread-top');
       top.append(
         el('span', `cg-so-ai-dot ${isSelected ? 'is-ok' : ''}`, ''),
@@ -1097,25 +1387,115 @@ export function mountSpiceOwlAiPanel(container, {
     }
   }
 
-  function renderTranscript({ forceRebuild = false } = {}) {
+  function renderHistoryBar(cur, pager, hiddenLocal) {
+    historyBar.replaceChildren();
+    const remoteMore = pager.remoteHasMore ? Math.max(0, Number(pager.remoteOlderCount) || 0) : 0;
+    const totalMore = hiddenLocal + remoteMore;
+    const hasMoreToLoad = hiddenLocal > 0 || pager.remoteHasMore;
+    const legacyTruncated = !hasMoreToLoad && (Number(cur?.truncatedBefore) || 0) > 0;
+
+    if (pager.remoteError) {
+      const errRow = el('div', 'cg-so-ai-history-row');
+      errRow.append(el('span', 'cg-so-ai-history-err', pager.remoteError));
+      const retryBtn = el('button', 'cg-so-ai-history-btn', '重试加载');
+      retryBtn.type = 'button';
+      retryBtn.dataset.action = 'load-older-messages';
+      retryBtn.onclick = () => { void loadOlderMessages(cur, { loadAll: false }); };
+      errRow.append(retryBtn);
+      historyBar.append(errRow);
+      return;
+    }
+
+    if (hasMoreToLoad || pager.remoteLoading) {
+      const row = el('div', 'cg-so-ai-history-row');
+      const loadBtn = el(
+        'button',
+        'cg-so-ai-history-btn is-primary',
+        pager.remoteLoading
+          ? '正在加载更早对话…'
+          : (totalMore > 0 ? `↑ 查看更早对话（还有 ${totalMore} 条）` : '↑ 查看更早对话'),
+      );
+      loadBtn.type = 'button';
+      loadBtn.dataset.action = 'load-older-messages';
+      loadBtn.disabled = pager.remoteLoading;
+      loadBtn.onclick = () => { void loadOlderMessages(cur, { loadAll: false }); };
+      row.append(loadBtn);
+
+      if (!pager.remoteLoading && (hiddenLocal > LOAD_MORE_BATCH || pager.remoteHasMore || totalMore > LOAD_MORE_BATCH)) {
+        const allLabel = (pager.remoteHasMore && totalMore > LOAD_ALL_MAX_FETCH)
+          ? `加载更早 ${LOAD_ALL_MAX_FETCH} 条`
+          : '展开全部';
+        const allBtn = el('button', 'cg-so-ai-history-btn', allLabel);
+        allBtn.type = 'button';
+        allBtn.dataset.action = 'load-all-messages';
+        allBtn.onclick = () => { void loadOlderMessages(cur, { loadAll: true }); };
+        row.append(allBtn);
+      }
+
+      const sourceHint = pager.remoteHasMore
+        ? '本机完整归档'
+        : (hiddenLocal > 0 ? '本地已缓存' : '');
+      if (sourceHint) {
+        row.append(el('span', 'cg-so-ai-history-hint', sourceHint));
+      }
+      historyBar.append(row);
+      return;
+    }
+
+    if (legacyTruncated) {
+      const row = el('div', 'cg-so-ai-history-row');
+      const tip = client()
+        ? `已显示全部已保存记录（更早 ${cur.truncatedBefore} 条在旧版浏览器缓存中未归档）`
+        : `本地仅保留最近记录（更早 ${cur.truncatedBefore} 条 · 连接本机 Connector 可查询完整归档）`;
+      row.append(el('span', 'cg-so-ai-history-hint', tip));
+      if (client() && !pager.remoteProbed) {
+        const probeBtn = el('button', 'cg-so-ai-history-btn', '检查本机归档');
+        probeBtn.type = 'button';
+        probeBtn.dataset.action = 'probe-older-messages';
+        probeBtn.onclick = () => { void probeRemoteHistory(cur, { force: true }); };
+        row.append(probeBtn);
+      }
+      historyBar.append(row);
+    }
+  }
+
+  function renderTranscript({ forceRebuild = false, preserveScroll = false } = {}) {
     const cur = activeThread();
     const curId = cur?.id || '';
     const items = cur?.items || [];
+    const pager = getPager(curId);
 
-    const scrollGap = (transcript.scrollHeight || 0) - (transcript.scrollTop || 0) - (transcript.clientHeight || 0);
-    const wasNearBottom = forceRebuild || renderedThreadId !== curId || scrollGap < 72 || !(transcript.children?.length);
+    const prevScrollHeight = transcript.scrollHeight || 0;
+    const prevScrollTop = transcript.scrollTop || 0;
+    const scrollGap = prevScrollHeight - prevScrollTop - (transcript.clientHeight || 0);
+    const wasNearBottom = !preserveScroll && (forceRebuild || renderedThreadId !== curId || scrollGap < 72 || !(transcript.children?.length));
 
     if (!items.length) {
       renderedThreadId = curId;
       itemNodeMap.clear();
       const empty = el('div', 'cg-so-ai-empty');
-      empty.append(
-        el('strong', '', `${activeAgentName()} 已就绪`),
-        el('p', '', '直接描述你的电路设计或仿真需求；AI 修改原理图、调整配置与跑完波形后，都会实时联动对应窗口。'),
-      );
+      if (pager.remoteProbing || pager.remoteLoading) {
+        empty.append(
+          el('strong', '', '正在恢复历史对话…'),
+          el('p', '', '正在从本机 SpiceOwl Connector 读取此对话的完整归档记录。'),
+        );
+      } else {
+        empty.append(
+          el('strong', '', `${activeAgentName()} 已就绪`),
+          el('p', '', '直接描述你的电路设计或仿真需求；AI 修改原理图、调整配置与跑完波形后，都会实时联动对应窗口。'),
+        );
+      }
       transcript.replaceChildren(empty);
       return;
     }
+
+    const visibleCount = Math.min(items.length, Math.max(INITIAL_VISIBLE_ITEMS, pager.visibleCount));
+    const startIdx = Math.max(0, items.length - visibleCount);
+    const visibleItems = items.slice(startIdx);
+    const hiddenLocal = startIdx;
+    const hasMoreToLoad = hiddenLocal > 0 || pager.remoteHasMore;
+    const legacyTruncated = !hasMoreToLoad && (Number(cur?.truncatedBefore) || 0) > 0;
+    const showHistoryBar = hasMoreToLoad || pager.remoteLoading || Boolean(pager.remoteError) || legacyTruncated;
 
     const needsReset = forceRebuild || renderedThreadId !== curId || !itemNodeMap.size;
     if (needsReset) {
@@ -1123,8 +1503,8 @@ export function mountSpiceOwlAiPanel(container, {
       itemNodeMap.clear();
       transcript.replaceChildren();
     } else {
-      // Prune nodes that are no longer in items (e.g. truncated old messages)
-      const activeIds = new Set(items.map(it => it.id));
+      // Prune nodes that are outside the active visible window
+      const activeIds = new Set(visibleItems.map(it => it.id));
       for (const [id, rec] of itemNodeMap.entries()) {
         if (!activeIds.has(id)) {
           rec.el.remove?.();
@@ -1133,8 +1513,24 @@ export function mountSpiceOwlAiPanel(container, {
       }
     }
 
-    for (let idx = 0; idx < items.length; idx++) {
-      const item = items[idx];
+    if (showHistoryBar) {
+      renderHistoryBar(cur, pager, hiddenLocal);
+      if (historyBar.parentNode !== transcript) {
+        const firstChild = transcript.children?.[0] || null;
+        if (firstChild && typeof transcript.insertBefore === 'function') {
+          transcript.insertBefore(historyBar, firstChild);
+        } else {
+          transcript.append(historyBar);
+        }
+      }
+    } else if (historyBar.parentNode === transcript) {
+      historyBar.remove?.();
+    }
+
+    const offset = historyBar.parentNode === transcript ? 1 : 0;
+
+    for (let idx = 0; idx < visibleItems.length; idx++) {
+      const item = visibleItems[idx];
       const sig = itemRenderSig(item);
       const existing = itemNodeMap.get(item.id);
       if (existing && existing.role === item.role) {
@@ -1146,7 +1542,7 @@ export function mountSpiceOwlAiPanel(container, {
         if (existing) existing.el.remove?.();
         const created = createTranscriptNode(item);
         itemNodeMap.set(item.id, { el: created.el, refs: created.refs, sig, role: item.role });
-        const refChild = transcript.children?.[idx] || null;
+        const refChild = transcript.children?.[offset + idx] || null;
         if (refChild && refChild !== created.el && typeof transcript.insertBefore === 'function') {
           transcript.insertBefore(created.el, refChild);
         } else {
@@ -1155,7 +1551,10 @@ export function mountSpiceOwlAiPanel(container, {
       }
     }
 
-    if (wasNearBottom) {
+    if (preserveScroll) {
+      const delta = (transcript.scrollHeight || 0) - prevScrollHeight;
+      if (delta > 0) transcript.scrollTop = prevScrollTop + delta;
+    } else if (wasNearBottom) {
       transcript.scrollTop = transcript.scrollHeight;
     }
   }
@@ -1169,7 +1568,7 @@ export function mountSpiceOwlAiPanel(container, {
     const active = getActiveCircuit?.();
     const timeline = buildTrainRouteTimeline(liveSteps, liveState?.activeStepSeq ?? null);
     const asideSig = JSON.stringify({
-      threads: threads.map(t => [t.id, t.title, t.items.length, t.updatedAt]),
+      threads: threads.map(t => [t.id, t.title, t.items.length, t.remoteMessageCount || 0, t.remoteTotal || 0, t.updatedAt]),
       cur: activeThread()?.id || '',
       busy,
       run: isRunning(),
@@ -1496,6 +1895,10 @@ export function mountSpiceOwlAiPanel(container, {
     if (!row) {
       row = { id, role, text: '', name: '', status: '' };
       th.items.push(row);
+      const pager = getPager(th.id);
+      if (activeThread()?.id === th.id || pager.visibleCount >= th.items.length - 1) {
+        pager.visibleCount = Math.max(pager.visibleCount + 1, INITIAL_VISIBLE_ITEMS);
+      }
     }
     // Never overwrite a real tool display name with a generic fallback like '工具调用' or 'dynamicToolCall'
     if (role === 'tool' && patch.name && row.name && !['工具调用', 'dynamicToolCall'].includes(row.name)) {
@@ -1891,6 +2294,9 @@ export function mountSpiceOwlAiPanel(container, {
       }
       renderAll();
       if (!uiPatchSeeded) void seedUiPatchCursor();
+      void syncArchivedThreadsList();
+      const curTh = activeThread();
+      if (curTh) void probeRemoteHistory(curTh);
       if (status?.connected && !modelsLoaded) {
         void loadModelsAndAuth();
       }
@@ -1996,6 +2402,8 @@ export function mountSpiceOwlAiPanel(container, {
     threads = [];
     viewingThreadId = '';
     hydratedKey = '';
+    threadPager.clear();
+    archivedThreadsSynced = false;
     hydrateThreadsIfNeeded();
     if (connectMode === 'mcp' || !status?.connected) {
       renderAll();

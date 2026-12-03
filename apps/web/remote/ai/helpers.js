@@ -212,6 +212,50 @@ export function makeUiIcon(doc, kind, size = 14) {
 }
 
 export const THREAD_STORE_PREFIX = 'chipdock.spiceowl-ai.threads.v1';
+export const MAX_STORED_THREADS = 30;
+export const MAX_STORED_ITEMS_PER_THREAD = 300;
+export const MAX_STORED_MSG_TEXT = 12000;
+export const MAX_STORED_TOOL_TEXT = 3000;
+
+function normalizeStoredItem(it, { maxMsgText = MAX_STORED_MSG_TEXT, maxToolText = MAX_STORED_TOOL_TEXT } = {}) {
+  const isTool = it.role === 'tool';
+  const limit = isTool ? maxToolText : maxMsgText;
+  return {
+    id: it.id,
+    role: it.role,
+    text: typeof it.text === 'string' ? it.text.slice(0, limit) : String(it.text || '').slice(0, limit),
+    name: typeof it.name === 'string' ? it.name : '',
+    status: typeof it.status === 'string' ? it.status : 'completed',
+    ...(Number.isFinite(Number(it.startedAt)) && Number(it.startedAt) > 0 ? { startedAt: Number(it.startedAt) } : {}),
+    ...(Number.isFinite(Number(it.completedAt)) && Number(it.completedAt) > 0 ? { completedAt: Number(it.completedAt) } : {}),
+    ...(Number.isFinite(Number(it.durationMs)) && Number(it.durationMs) >= 0 ? { durationMs: Number(it.durationMs) } : {}),
+  };
+}
+
+function compactThreadItems(rawItems, { maxItems, maxMsgText, maxToolText, preferMessages = false }) {
+  const valid = (Array.isArray(rawItems) ? rawItems : []).filter(it => it && typeof it.id === 'string' && typeof it.role === 'string');
+  let selected;
+  if (!preferMessages || valid.length <= maxItems) {
+    selected = valid.slice(-maxItems);
+  } else {
+    const keepIdx = new Set();
+    const msgIdx = [];
+    const toolIdx = [];
+    for (let i = 0; i < valid.length; i++) {
+      if (valid[i].role === 'tool') toolIdx.push(i);
+      else msgIdx.push(i);
+    }
+    for (const i of msgIdx.slice(-maxItems)) keepIdx.add(i);
+    const toolBudget = Math.max(0, maxItems - keepIdx.size);
+    for (const i of toolIdx.slice(-toolBudget)) keepIdx.add(i);
+    selected = [...keepIdx].sort((a, b) => a - b).map(i => valid[i]);
+  }
+  const dropped = Math.max(0, valid.length - selected.length);
+  return {
+    items: selected.map(it => normalizeStoredItem(it, { maxMsgText, maxToolText })),
+    dropped,
+  };
+}
 
 export function readStoredThreads(storage, key) {
   if (!storage || !key) return { threads: [], viewingThreadId: '' };
@@ -221,25 +265,22 @@ export function readStoredThreads(storage, key) {
     const parsed = JSON.parse(raw);
     if (!parsed || !Array.isArray(parsed.threads)) return { threads: [], viewingThreadId: '' };
     const clean = [];
-    for (const row of parsed.threads.slice(0, 30)) {
+    for (const row of parsed.threads.slice(0, MAX_STORED_THREADS)) {
       if (!row || typeof row.id !== 'string' || !row.id) continue;
-      const items = Array.isArray(row.items)
-        ? row.items.slice(-80).filter(it => it && typeof it.id === 'string' && typeof it.role === 'string').map(it => ({
-            id: it.id,
-            role: it.role,
-            text: typeof it.text === 'string' ? it.text.slice(0, 8000) : '',
-            name: typeof it.name === 'string' ? it.name : '',
-            status: typeof it.status === 'string' ? it.status : 'completed',
-            ...(Number.isFinite(Number(it.startedAt)) && Number(it.startedAt) > 0 ? { startedAt: Number(it.startedAt) } : {}),
-            ...(Number.isFinite(Number(it.completedAt)) && Number(it.completedAt) > 0 ? { completedAt: Number(it.completedAt) } : {}),
-            ...(Number.isFinite(Number(it.durationMs)) && Number(it.durationMs) >= 0 ? { durationMs: Number(it.durationMs) } : {}),
-          }))
-        : [];
+      const { items, dropped } = compactThreadItems(row.items, {
+        maxItems: MAX_STORED_ITEMS_PER_THREAD,
+        maxMsgText: MAX_STORED_MSG_TEXT,
+        maxToolText: MAX_STORED_TOOL_TEXT,
+      });
+      const prevTrunc = Math.max(0, Number(row.truncatedBefore) || 0);
       clean.push({
         id: row.id,
         title: typeof row.title === 'string' && row.title.trim() ? row.title.trim() : `对话 #${clean.length + 1}`,
         createdAt: Number(row.createdAt) || Date.now(),
         updatedAt: Number(row.updatedAt) || Date.now(),
+        truncatedBefore: prevTrunc + dropped,
+        remoteTotal: Math.max(0, Number(row.remoteTotal) || 0),
+        remoteMessageCount: Math.max(0, Number(row.remoteMessageCount) || 0),
         items,
       });
     }
@@ -254,29 +295,37 @@ export function readStoredThreads(storage, key) {
 
 export function writeStoredThreads(storage, key, threads, viewingThreadId) {
   if (!storage || !key) return;
-  try {
-    const payload = {
-      v: 1,
-      viewingThreadId: viewingThreadId || '',
-      threads: threads.slice(0, 30).map(t => ({
-        id: t.id,
-        title: t.title,
-        createdAt: t.createdAt,
-        updatedAt: t.updatedAt,
-        items: (t.items || []).slice(-80).map(it => ({
-          id: it.id,
-          role: it.role,
-          text: String(it.text || '').slice(0, 8000),
-          name: it.name || '',
-          status: it.status || 'completed',
-          ...(Number.isFinite(Number(it.startedAt)) && Number(it.startedAt) > 0 ? { startedAt: Number(it.startedAt) } : {}),
-          ...(Number.isFinite(Number(it.completedAt)) && Number(it.completedAt) > 0 ? { completedAt: Number(it.completedAt) } : {}),
-          ...(Number.isFinite(Number(it.durationMs)) && Number(it.durationMs) >= 0 ? { durationMs: Number(it.durationMs) } : {}),
-        })),
-      })),
-    };
-    storage.setItem(key, JSON.stringify(payload));
-  } catch {}
+  const tiers = [
+    { maxThreads: MAX_STORED_THREADS, maxItems: MAX_STORED_ITEMS_PER_THREAD, maxMsgText: MAX_STORED_MSG_TEXT, maxToolText: MAX_STORED_TOOL_TEXT, preferMessages: false },
+    { maxThreads: 24, maxItems: 160, maxMsgText: 8000, maxToolText: 500, preferMessages: false },
+    { maxThreads: 15, maxItems: 100, maxMsgText: 4000, maxToolText: 200, preferMessages: true },
+  ];
+  for (const tier of tiers) {
+    try {
+      const payload = {
+        v: 2,
+        viewingThreadId: viewingThreadId || '',
+        threads: (Array.isArray(threads) ? threads : []).slice(0, tier.maxThreads).map(t => {
+          const { items, dropped } = compactThreadItems(t.items, tier);
+          const baseTrunc = Math.max(0, Number(t.truncatedBefore) || 0);
+          return {
+            id: t.id,
+            title: t.title,
+            createdAt: t.createdAt,
+            updatedAt: t.updatedAt,
+            truncatedBefore: baseTrunc + dropped,
+            ...(Number.isFinite(Number(t.remoteTotal)) && Number(t.remoteTotal) > 0 ? { remoteTotal: Number(t.remoteTotal) } : {}),
+            ...(Number.isFinite(Number(t.remoteMessageCount)) && Number(t.remoteMessageCount) > 0 ? { remoteMessageCount: Number(t.remoteMessageCount) } : {}),
+            items,
+          };
+        }),
+      };
+      storage.setItem(key, JSON.stringify(payload));
+      return;
+    } catch {
+      // Retry with a tighter storage budget on QuotaExceededError
+    }
+  }
 }
 
 export function buildResumeRecapPrefix(thread) {
