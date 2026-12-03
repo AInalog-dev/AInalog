@@ -74,46 +74,74 @@ export function normalizeSpiceOwlWaveformCatalog(runId, idx) {
   const signals = [];
   const primary = datasets[0] || null;
   for (const ds of datasets) {
-    const dsName = ds?.name || ds?.dataset || 'tran';
+    const dsName = ds?.dataset || ds?.name || 'tran';
     const lower = String(dsName).toLowerCase();
+    const sweep = ds?.sweep && typeof ds.sweep === 'object' ? ds.sweep : null;
+    const sweepCount = Number.isFinite(Number(sweep?.count)) ? Number(sweep.count) : null;
     const rawAnalysis = String(ds?.analysis || '').toLowerCase();
-    const analysis = rawAnalysis || (
+    let analysis = rawAnalysis || (
       lower.includes('tran') ? 'tran'
         : lower.includes('noise') ? 'noise'
         : lower.includes('stb') ? 'stb'
         : lower.includes('ac') ? 'ac'
-        : /(?:dcop|dc_op|dcopinfo|^op$)/.test(lower) ? 'dc_op'
+        : /(?:dcop|dc_op|dcopinfo|^op$|\.info$)/.test(lower) ? 'dc_op'
         : lower.includes('dc') ? 'dc'
         : lower.includes('xf') ? 'xf'
         : lower.includes('sp') ? 'sp'
         : lower.includes('pss') ? 'pss'
         : 'tran'
     );
-    const domain = typeof ds?.x_min === 'number' && typeof ds?.x_max === 'number' ? [ds.x_min, ds.x_max] : null;
+    if (analysis === 'dc' && sweepCount !== null && sweepCount <= 1) {
+      analysis = 'dc_op';
+    }
+    const rawMin = typeof sweep?.min === 'number' ? sweep.min : (typeof ds?.x_min === 'number' ? ds.x_min : null);
+    const rawMax = typeof sweep?.max === 'number' ? sweep.max : (typeof ds?.x_max === 'number' ? ds.x_max : null);
+    const domain = (Number.isFinite(rawMin) && Number.isFinite(rawMax) && rawMax > rawMin) ? [rawMin, rawMax] : null;
+    const sweepName = String(sweep?.name || (analysis === 'ac' ? 'freq' : analysis === 'dc_op' ? 'dcOp' : 'time'));
+    const sweepUnit = String(sweep?.unit ?? (analysis === 'ac' ? 'Hz' : analysis === 'dc_op' ? '' : 's'));
     for (const sig of Array.isArray(ds?.signals) ? ds.signals : []) {
       let name = '';
       let unit = 'V';
       let quantity = 'voltage';
+      let valueKind = 'real';
       if (sig && typeof sig === 'object') {
         name = String(sig.name || '');
+        valueKind = String(sig.kind || 'real').toLowerCase();
+        const isDeviceParam = name.includes(':') && !/^I\(/i.test(name);
         const looksCurrent = /^I\(/i.test(name) || /:(?:i|ids?|d|s|g|b|p|n|1|2)$/i.test(name);
-        unit = String(sig.unit || (looksCurrent ? 'A' : 'V'));
-        quantity = unit.toUpperCase() === 'A' ? 'current' : 'voltage';
+        if (sig.unit !== undefined && sig.unit !== null && String(sig.unit) !== '') {
+          unit = String(sig.unit);
+        } else if (isDeviceParam) {
+          unit = looksCurrent ? 'A' : '';
+        } else {
+          unit = looksCurrent ? 'A' : 'V';
+        }
+        quantity = unit.toUpperCase() === 'A' ? 'current' : (isDeviceParam ? 'parameter' : 'voltage');
       } else {
         name = String(sig || '');
+        const isDeviceParam = name.includes(':') && !/^I\(/i.test(name);
         const looksCurrent = /^I\(/i.test(name) || /:(?:i|ids?|d|s|g|b|p|n|1|2)$/i.test(name);
-        unit = looksCurrent ? 'A' : 'V';
-        quantity = unit === 'A' ? 'current' : 'voltage';
+        unit = isDeviceParam ? (looksCurrent ? 'A' : '') : (looksCurrent ? 'A' : 'V');
+        quantity = unit === 'A' ? 'current' : (isDeviceParam ? 'parameter' : 'voltage');
       }
       if (!name) continue;
+      const isComplexAc = analysis === 'ac' && valueKind === 'complex';
+      const displayUnit = isComplexAc ? 'dB' : unit;
+      const label = name.includes(':') || name.startsWith('V(') || name.startsWith('I(')
+        ? name
+        : `${quantity === 'current' ? 'I' : 'V'}(${name})`;
       signals.push({
         id: `${dsName}::${name}`,
         dataset: dsName,
         psf_name: name,
-        label: name.startsWith('V(') || name.startsWith('I(') ? name : `${quantity === 'current' ? 'I' : 'V'}(${name})`,
-        unit,
+        label: isComplexAc ? `|${label}|` : label,
+        unit: displayUnit,
+        raw_unit: unit,
+        kind: valueKind,
         quantity,
         analysis,
+        sweep_name: sweepName,
+        sweep_unit: sweepUnit,
         status: 'available',
         domain,
       });
@@ -122,7 +150,7 @@ export function normalizeSpiceOwlWaveformCatalog(runId, idx) {
   return {
     schema: 'circuitgit.spiceowl-waveform-catalog.v1',
     run_id: runId,
-    primary_dataset: primary?.name || null,
+    primary_dataset: primary?.dataset || primary?.name || null,
     datasets,
     signals,
   };

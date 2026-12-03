@@ -1101,3 +1101,41 @@ test('manage_panels protocol mapping, live panel context prefix, and legacy stat
   assert.ok('panels' in bodies[0].body);
   assert.ok(!('panels' in bodies[1].body));
 });
+
+test('normalizeSpiceOwlWaveformCatalog reads sweep bounds, complex AC dB, and dcOpInfo params cleanly', () => {
+  const cat = normalizeSpiceOwlWaveformCatalog('ota5t_top-01', {
+    datasets: [
+      {
+        dataset: 'acSim.ac',
+        analysis: 'ac',
+        sweep: { name: 'freq', unit: 'Hz', count: 321, min: 10, max: 1e9 },
+        signals: [{ name: 'vout', kind: 'complex', unit: 'V' }],
+      },
+      {
+        dataset: 'dcOp.dc',
+        analysis: 'dc',
+        sweep: { name: 'dcOp', unit: '', count: 1, min: 0, max: 0 },
+        signals: [{ name: 'vout', kind: 'real', unit: 'V' }],
+      },
+      {
+        dataset: 'dcOpInfo.info',
+        analysis: 'dc_op',
+        sweep: { name: 'dcOpInfo', unit: '', count: 1, min: 0, max: 0 },
+        signals: [{ name: 'M1:gm', kind: 'real', unit: 'S' }, { name: 'M1:region', kind: 'integer', unit: null }],
+      },
+    ],
+  });
+  const acSig = cat.signals.find(s => s.dataset === 'acSim.ac');
+  assert.deepEqual(acSig.domain, [10, 1e9]);
+  assert.equal(acSig.unit, 'dB');
+  assert.equal(acSig.label, '|V(vout)|');
+  assert.equal(acSig.sweep_unit, 'Hz');
+
+  const dcSig = cat.signals.find(s => s.dataset === 'dcOp.dc');
+  assert.equal(dcSig.analysis, 'dc_op');
+  assert.equal(dcSig.domain, null);
+
+  const gmSig = cat.signals.find(s => s.psf_name === 'M1:gm');
+  assert.equal(gmSig.label, 'M1:gm');
+  assert.equal(gmSig.unit, 'S');
+});

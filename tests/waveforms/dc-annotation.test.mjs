@@ -166,3 +166,40 @@ test('extractSpiceOwlRunDcData parses Spectre dcOp and dcOpInfo signals from Spi
   assert.equal(dc.devices[0].region, 'SAT');
   assert.ok(dc.devices[0].gm_over_id > 15 && dc.devices[0].gm_over_id < 16);
 });
+
+test('extractSpiceOwlRunDcData unwraps {values:[...]} responses and chunks >16 signals', async () => {
+  const batchSizes = [];
+  const catalogSignals = [
+    { id: 'dc_vout', psf_name: 'vout', dataset: 'dcOp.dc', analysis: 'dc_op', quantity: 'voltage', unit: 'V' },
+  ];
+  for (let i = 1; i <= 4; i++) {
+    for (const [param, unit] of [['ids', 'A'], ['gm', 'S'], ['gds', 'S'], ['vgs', 'V'], ['vds', 'V'], ['vdsat', 'V'], ['region', '']]) {
+      catalogSignals.push({ id: `M${i}:${param}`, psf_name: `M${i}:${param}`, dataset: 'dcOpInfo.info', analysis: 'dc_op', unit });
+    }
+  }
+  const mockAdapter = {
+    async waveformWindow({ signals, maxPoints }) {
+      assert.ok(maxPoints >= 16);
+      assert.ok(signals.length <= 16);
+      batchSizes.push(signals.length);
+      const out = {};
+      for (const s of signals) {
+        if (s === 'vout') out[s] = { values: [1.176], min: 1.176, max: 1.176 };
+        else if (s.endsWith(':ids')) out[s] = { values: [49.5e-6] };
+        else if (s.endsWith(':gm')) out[s] = { values: [940e-6] };
+        else if (s.endsWith(':gds')) out[s] = { values: [1.9e-6] };
+        else if (s.endsWith(':vgs')) out[s] = { values: [0.555] };
+        else if (s.endsWith(':vds')) out[s] = { values: [0.832] };
+        else if (s.endsWith(':vdsat')) out[s] = { values: [0.105] };
+        else if (s.endsWith(':region')) out[s] = { values: [2] };
+      }
+      return { signals: out };
+    },
+  };
+  const dc = await extractSpiceOwlRunDcData(mockAdapter, 'run-spectre-chunk', catalogSignals);
+  assert.ok(dc);
+  assert.ok(batchSizes.length >= 2 && batchSizes.every(n => n <= 16));
+  assert.equal(dc.nodes.length, 1);
+  assert.equal(dc.devices.length, 4);
+  assert.equal(dc.devices[0].region, 'SAT');
+});

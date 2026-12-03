@@ -532,6 +532,9 @@ export function mountImportedLayoutActions({
     }else if(imp.autoLayoutError){
       badge.textContent='待绘图（可请 Agent 协助）';
       badge.dataset.kind='warn';
+    }else if(imp.clean||imp.autoLayoutStats?.instances===0){
+      badge.textContent='空白画布';
+      badge.dataset.kind='solved';
     }else{
       badge.textContent='已导入 RNL 坐标';
       badge.dataset.kind='solved';

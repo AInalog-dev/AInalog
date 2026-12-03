@@ -86,6 +86,52 @@ export async function mountDockview(ui){
     if(changed&&id==='schematic'&&shown)resize();
   }
 
+  let overlaySyncFrame=null;
+  function clearPendingOverlayUpdates(){
+    if(!api)return;
+    for(const p of api.panels){
+      try{p.group?.model?.renderContainer?.pendingUpdates?.delete?.(p.id);}catch{}
+    }
+  }
+  function syncOverlaysNow(){
+    if(!api)return;
+    const areaRect=area.getBoundingClientRect();
+    for(const id of Object.keys(TITLES)){
+      const panel=api.getPanel(id);
+      const visible=Boolean(panel?.api?.isVisible);
+      if(!visible)continue;
+      visibility(id,true);
+      const mountEl=panel?.view?.content?.element;
+      const overlay=mountEl?.parentElement;
+      const rc=panel?.group?.model?.renderContainer;
+      try{rc?.pendingUpdates?.delete?.(id);}catch{}
+      try{rc?.updateAllPositions?.();}catch{}
+      if(overlay?.classList?.contains('dv-render-overlay')){
+        const contentBox=panel?.group?.element?.querySelector?.('.dv-content-container');
+        const cr=contentBox?.getBoundingClientRect?.();
+        if(cr&&cr.width>0&&cr.height>0&&areaRect.width>0&&areaRect.height>0){
+          overlay.style.left=`${cr.left-areaRect.left}px`;
+          overlay.style.top=`${cr.top-areaRect.top}px`;
+          overlay.style.width=`${cr.width}px`;
+          overlay.style.height=`${cr.height}px`;
+          overlay.style.display='';
+        }
+      }
+    }
+  }
+  function scheduleOverlaySync(){
+    if(overlaySyncFrame!==null)cancelAnimationFrame(overlaySyncFrame);
+    overlaySyncFrame=requestAnimationFrame(()=>{
+      overlaySyncFrame=null;
+      syncOverlaysNow();
+      requestAnimationFrame(()=>{
+        syncOverlaysNow();
+        schematicSize='';
+        resize();
+      });
+    });
+  }
+
   let api=null;
   api=createDockview(area,{
     theme:themeLight,defaultRenderer:'always',singleTabMode:'default',floatingGroupBounds:'boundedWithinViewport',
@@ -94,7 +140,7 @@ export async function mountDockview(ui){
       const element=document.createElement('div');element.className='studio-panel-mount';mounts[id]=element;visibility(id,true);
       let subscription;
       return {element,init(params){subscription=params.api.onDidVisibilityChange(event=>visibility(id,event.isVisible));visibility(id,params.api.isVisible);},layout(){if(id==='schematic')resize();},
-        dispose(){subscription?.dispose();if(mounts[id]===element)delete mounts[id];visibility(id,false);}};
+        dispose(){subscription?.dispose();if(mounts[id]===element){delete mounts[id];visibility(id,false);}}};
     },
     createRightHeaderActionComponent(group){
       const element=document.createElement('div');element.className='studio-panel-actions';
@@ -138,7 +184,7 @@ export async function mountDockview(ui){
     const sameMembers=home?.ids?.length===memberIds.length&&home.ids.every(id=>memberIds.includes(id));
     if(sameMembers&&home.remaining===remainingLayout(current,memberIds)){
       // No unrelated layout edit: replay the exact grid, including split sizes and tab order.
-      restoring=true;try{api.fromJSON(home.before);}finally{restoring=false;}
+      restoring=true;try{clearPendingOverlayUpdates();api.fromJSON(home.before);}finally{restoring=false;}
     }else{
       const relation=home?.relations?.find(r=>api.getPanel(r.id)?.api.location.type==='grid');
       const primary=api.getPanel('schematic'),target=relation?api.getPanel(relation.id).group:(primary?.api.location.type==='grid'?primary.group:api.groups.find(g=>g.api.location.type==='grid'));
@@ -151,7 +197,7 @@ export async function mountDockview(ui){
       }
     }
     for(const id of memberIds)homes.delete(id);
-    syncSharedSidebar();resize();save();
+    syncSharedSidebar();scheduleOverlaySync();resize();save();
   }
   const gridPanelIds=()=>Object.keys(TITLES).filter(k=>{const p=api.getPanel(k);return p&&p.api.location.type==='grid';});
   const exitMaximized=()=>{for(const k of Object.keys(TITLES)){const p=api.getPanel(k);if(p?.api?.isMaximized?.())p.api.exitMaximized();}};
@@ -181,8 +227,10 @@ export async function mountDockview(ui){
   const closePanel=id=>{
     const p=api.getPanel(id);
     if(!p)return false;
+    try{p.group?.model?.renderContainer?.pendingUpdates?.delete?.(id);}catch{}
     if(p.api.isMaximized?.())p.api.exitMaximized();
     p.api.close();
+    scheduleOverlaySync();
     return true;
   };
   const open=id=>{
@@ -216,22 +264,24 @@ export async function mountDockview(ui){
     }else if(id==='veriloga'&&schematic&&panel.group!==schematic.group&&panel.api.location.type!=='floating'){
       panel.api.moveTo({group:schematic.group,position:'center'});
     }
-    panel.api.setActive();visibility(id,true);return panel;
+    panel.api.setActive();visibility(id,true);scheduleOverlaySync();return panel;
   };
   const setPanelMaximized=(id,flag=true)=>{
     if(!flag){
       if(id){const p=api.getPanel(id);if(p?.api?.isMaximized?.())p.api.exitMaximized();}
       else exitMaximized();
+      scheduleOverlaySync();
       return true;
     }
     const p=open(id);
     if(!p)return false;
     if(!p.api.isMaximized?.())p.api.maximize();
+    scheduleOverlaySync();
     return true;
   };
   const panelLayoutListeners=new Set();
   const emitPanelLayout=()=>{const st=getPanelState();for(const fn of panelLayoutListeners){try{fn(st);}catch{}}};
-  function resetLayout(){restoring=true;homes.clear();dragHomes.clear();try{api.clear();const s=open('schematic');api.addPanel({id:'simulation',component:'simulation',title:TITLES.simulation,renderer:'always',position:{referencePanel:s,direction:'right'},initialWidth:340,minimumWidth:260});const w=api.addPanel({id:'waveforms',component:'waveforms',title:TITLES.waveforms,renderer:'always',position:{referencePanel:s,direction:'below'},initialHeight:300});api.addPanel({id:'ai',component:'ai',title:TITLES.ai,renderer:'always',position:{referencePanel:'simulation',direction:'below'},initialHeight:300,minimumWidth:260});api.layout(area.clientWidth,area.clientHeight);api.getPanel('simulation').api.setSize({width:Math.min(360,area.clientWidth*.28)});api.getPanel('waveforms').api.setSize({height:Math.round(area.clientHeight*.40)});api.getPanel('ai').api.setSize({height:Math.round(area.clientHeight*.40)});s.api.setActive();}finally{restoring=false;}syncSharedSidebar();save();resize();emitPanelLayout();}
+  function resetLayout(){restoring=true;homes.clear();dragHomes.clear();try{clearPendingOverlayUpdates();api.clear();const s=open('schematic');api.addPanel({id:'simulation',component:'simulation',title:TITLES.simulation,renderer:'always',position:{referencePanel:s,direction:'right'},initialWidth:340,minimumWidth:260});const w=api.addPanel({id:'waveforms',component:'waveforms',title:TITLES.waveforms,renderer:'always',position:{referencePanel:s,direction:'below'},initialHeight:300});api.addPanel({id:'ai',component:'ai',title:TITLES.ai,renderer:'always',position:{referencePanel:'simulation',direction:'below'},initialHeight:300,minimumWidth:260});api.layout(area.clientWidth,area.clientHeight);api.getPanel('simulation').api.setSize({width:Math.min(360,area.clientWidth*.28)});api.getPanel('waveforms').api.setSize({height:Math.round(area.clientHeight*.40)});api.getPanel('ai').api.setSize({height:Math.round(area.clientHeight*.40)});s.api.setActive();}finally{restoring=false;}for(const id of Object.keys(roots))visibility(id,!!api.getPanel(id)?.api.isVisible);syncSharedSidebar();syncOverlaysNow();scheduleOverlaySync();save();resize();emitPanelLayout();}
   function storedLayout(){return {schema:KEY,layout:api.toJSON(),homes:Object.fromEntries(homes),floatPositions:Object.fromEntries(floatPositions)};}
   function save(){if(restoring||saveFailed)return;clearTimeout(saveTimer);saveTimer=setTimeout(()=>{try{localStorage.setItem(KEY,JSON.stringify(storedLayout()));}catch{saveFailed=true;ui.notify('布局无法保存；当前排列仍保留。',{kind:'warning'});}},180);}
   api.onDidLayoutChange(()=>{syncSharedSidebar();if(restoring)return;const layout=api.toJSON();for(const [id,home] of dragHomes){if(api.getPanel(id)?.api.location.type==='floating'){home.remaining=remainingLayout(layout,home.ids);for(const member of home.ids)homes.set(member,home);dragHomes.delete(id);}}save();emitPanelLayout();});

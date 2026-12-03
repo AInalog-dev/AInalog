@@ -453,13 +453,25 @@ body.ic-dockview main.drawing > .studio-provenance {
   min-height: 28px;
   min-width: 0;
   padding: 0 8px 0 10px;
-  gap: 6px;
+  gap: 5px;
   font-size: 11px;
   background: var(--cd-surface-subtle, #f5f9f7);
   border-bottom: 1px solid var(--cd-line-soft, #e6efea);
   border-left: 1px solid var(--cd-line-soft, #e6efea);
   color: var(--cd-muted, #60767e);
   box-sizing: border-box;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+body.ic-dockview main.drawing > .studio-provenance::-webkit-scrollbar { display: none; }
+body.ic-dockview main.drawing > .studio-provenance > #studio-native-note {
+  flex: 1 1 80px;
+  min-width: 48px;
+}
+body.ic-dockview main.drawing > .studio-provenance > button,
+body.ic-dockview main.drawing > .studio-provenance .cg-imp-actions {
+  flex-shrink: 0;
 }
 body.ic-dockview main.drawing > #canvas {
   grid-row: 3;

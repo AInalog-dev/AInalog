@@ -17,6 +17,47 @@ const activeByHost = new WeakMap();
 const DC_DATASET_RE = /(?:^|[./_-])(?:dcop|dc_op|dcopinfo|op|dc)(?:$|[./_-])/i;
 const DC_OP_PARAM_RE = /^([^:]+):(ids?|gm|gds|vgs|vds|vth|vtho|vdsat|region|cgs|cgd)$/i;
 
+function extractSeriesPayload(res, psfName) {
+  const seriesMap = res?.signals || res?.y || {};
+  const entry = seriesMap[psfName];
+  let xs = [];
+  let rawYs = [];
+  if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+    if (Array.isArray(entry.x)) xs = entry.x;
+    if (Array.isArray(entry.values)) rawYs = entry.values;
+    else if (Array.isArray(entry.y)) rawYs = entry.y;
+  } else if (Array.isArray(entry)) {
+    rawYs = entry;
+  } else if (Array.isArray(res?.series?.[0]?.y)) {
+    rawYs = res.series[0].y;
+  }
+  if (!xs.length) {
+    if (Array.isArray(res?.x)) xs = res.x;
+    else if (Array.isArray(res?.series?.[0]?.x)) xs = res.series[0].x;
+  }
+  return { xs, rawYs };
+}
+
+function toNumericSample(raw, { toDb = false } = {}) {
+  if (raw === null || raw === undefined) return NaN;
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw)) return NaN;
+    return toDb ? 20 * Math.log10(Math.max(Math.abs(raw), 1e-18)) : raw;
+  }
+  if (typeof raw === 'object') {
+    const mag = Number.isFinite(Number(raw.mag))
+      ? Number(raw.mag)
+      : (Number.isFinite(Number(raw.real)) && Number.isFinite(Number(raw.imag))
+        ? Math.hypot(Number(raw.real), Number(raw.imag))
+        : NaN);
+    if (!Number.isFinite(mag)) return NaN;
+    return toDb ? 20 * Math.log10(Math.max(mag, 1e-18)) : mag;
+  }
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return NaN;
+  return toDb ? 20 * Math.log10(Math.max(Math.abs(n), 1e-18)) : n;
+}
+
 export async function extractSpiceOwlRunDcData(adapter, runId, signals) {
   if (!adapter || !runId || !Array.isArray(signals) || !signals.length) return null;
   const dcSignals = signals.filter(s => {
@@ -26,13 +67,18 @@ export async function extractSpiceOwlRunDcData(adapter, runId, signals) {
   });
   if (!dcSignals.length) return null;
 
-  // Group by dataset and fetch up to 64 scalar DC signals per dataset (bounded read)
+  // Group by dataset, keeping voltage nodes + recognized MOSFET operating-point params first
+  // and chunking requests to <=16 signals (SpiceOwl MAX_SIGNALS_PER_QUERY = 16).
   const byDataset = new Map();
   for (const sig of dcSignals) {
+    const cleanName = String(sig.psf_name || sig.label || sig.id || '').trim();
+    const isOpParam = DC_OP_PARAM_RE.test(cleanName);
+    const isNodeVoltage = !cleanName.includes(':') && !/^i\(/i.test(cleanName);
+    if (!isOpParam && !isNodeVoltage) continue;
     const ds = String(sig.dataset || '');
     if (!byDataset.has(ds)) byDataset.set(ds, []);
     const arr = byDataset.get(ds);
-    if (arr.length < 64) arr.push(sig);
+    if (arr.length < 160) arr.push(sig);
   }
 
   const nodes = [];
@@ -40,56 +86,60 @@ export async function extractSpiceOwlRunDcData(adapter, runId, signals) {
   const devMap = new Map();
 
   for (const [dataset, group] of byDataset.entries()) {
-    try {
-      const res = await adapter.waveformWindow({
-        runId,
-        dataset,
-        signals: group.map(s => s.psf_name),
-        maxPoints: 4,
-      });
-      const seriesMap = res?.signals || res?.y || {};
-      for (const sig of group) {
-        const vals = seriesMap[sig.psf_name];
-        const rawVal = Array.isArray(vals) ? Number(vals[0]) : Number(vals);
-        if (!Number.isFinite(rawVal)) continue;
+    for (let offset = 0; offset < group.length; offset += 16) {
+      const chunk = group.slice(offset, offset + 16);
+      try {
+        const res = await adapter.waveformWindow({
+          runId,
+          dataset,
+          signals: chunk.map(s => s.psf_name),
+          maxPoints: 16,
+        });
+        for (const sig of chunk) {
+          const { rawYs } = extractSeriesPayload(res, sig.psf_name);
+          const rawVal = rawYs.length
+            ? toNumericSample(rawYs[0])
+            : toNumericSample(res?.signals?.[sig.psf_name]);
+          if (!Number.isFinite(rawVal)) continue;
 
-        const cleanName = String(sig.psf_name || sig.label || sig.id || '').trim();
-        const opMatch = cleanName.match(DC_OP_PARAM_RE);
-        if (opMatch) {
-          const instId = opMatch[1].replace(/^[^.]+\./, '');
-          const param = opMatch[2].toLowerCase();
-          if (!devMap.has(instId)) devMap.set(instId, { id: instId, name: instId });
-          const rec = devMap.get(instId);
-          if (param === 'id' || param === 'ids') rec.id_A = rawVal;
-          else if (param === 'gm') rec.gm_S = rawVal;
-          else if (param === 'gds') rec.gds_S = rawVal;
-          else if (param === 'vgs') rec.vgs_V = rawVal;
-          else if (param === 'vds') rec.vds_V = rawVal;
-          else if (param === 'vth' || param === 'vtho') rec.vth_V = rawVal;
-          else if (param === 'vdsat') rec.vdsat_V = rawVal;
-          else if (param === 'region') rec.region = rawVal;
-          else if (param === 'cgs') rec.cgs_F = rawVal;
-          else if (param === 'cgd') rec.cgd_F = rawVal;
-          continue;
-        }
+          const cleanName = String(sig.psf_name || sig.label || sig.id || '').trim();
+          const opMatch = cleanName.match(DC_OP_PARAM_RE);
+          if (opMatch) {
+            const instId = opMatch[1].replace(/^[^.]+\./, '');
+            const param = opMatch[2].toLowerCase();
+            if (!devMap.has(instId)) devMap.set(instId, { id: instId, name: instId });
+            const rec = devMap.get(instId);
+            if (param === 'id' || param === 'ids') rec.id_A = rawVal;
+            else if (param === 'gm') rec.gm_S = rawVal;
+            else if (param === 'gds') rec.gds_S = rawVal;
+            else if (param === 'vgs') rec.vgs_V = rawVal;
+            else if (param === 'vds') rec.vds_V = rawVal;
+            else if (param === 'vth' || param === 'vtho') rec.vth_V = rawVal;
+            else if (param === 'vdsat') rec.vdsat_V = rawVal;
+            else if (param === 'region') rec.region = rawVal;
+            else if (param === 'cgs') rec.cgs_F = rawVal;
+            else if (param === 'cgd') rec.cgd_F = rawVal;
+            continue;
+          }
 
-        const isVoltage = String(sig.quantity || '').toLowerCase() === 'voltage'
-          || String(sig.unit || '').toUpperCase() === 'V'
-          || (!cleanName.includes(':') && !/^i\(/i.test(cleanName));
-        if (isVoltage) {
-          const netName = cleanName.replace(/^v\((.+)\)$/i, '$1').trim();
-          if (netName && !seenNets.has(netName.toLowerCase())) {
-            seenNets.add(netName.toLowerCase());
-            nodes.push({
-              name: netName,
-              voltage: rawVal,
-              formatted: fmtVoltageCompact(rawVal),
-            });
+          const isVoltage = String(sig.quantity || '').toLowerCase() === 'voltage'
+            || String(sig.unit || '').toUpperCase() === 'V'
+            || (!cleanName.includes(':') && !/^i\(/i.test(cleanName));
+          if (isVoltage) {
+            const netName = cleanName.replace(/^v\((.+)\)$/i, '$1').trim();
+            if (netName && !seenNets.has(netName.toLowerCase())) {
+              seenNets.add(netName.toLowerCase());
+              nodes.push({
+                name: netName,
+                voltage: rawVal,
+                formatted: fmtVoltageCompact(rawVal),
+              });
+            }
           }
         }
+      } catch {
+        // Ignore optional DC extraction errors without breaking waveform viewing
       }
-    } catch {
-      // Ignore optional DC extraction errors without breaking waveform viewing
     }
   }
 
@@ -193,21 +243,19 @@ export async function openSpiceOwlRunWaveforms(host, adapter, runId, runMeta = n
         signals: [sig.psf_name],
         xMin: typeof params.start === 'number' ? params.start : undefined,
         xMax: typeof params.end === 'number' ? params.end : undefined,
-        maxPoints: Number.isInteger(params.limit) ? params.limit : 2000,
+        maxPoints: Number.isInteger(params.limit) ? Math.max(16, params.limit) : 2000,
       });
-      const xs = Array.isArray(res?.x) ? res.x : Array.isArray(res?.series?.[0]?.x) ? res.series[0].x : [];
-      const seriesMap = res?.signals || res?.y || {};
-      const ys = Array.isArray(seriesMap[sig.psf_name])
-        ? seriesMap[sig.psf_name]
-        : Array.isArray(res?.series?.[0]?.y) ? res.series[0].y : [];
+      const { xs, rawYs } = extractSeriesPayload(res, sig.psf_name);
+      const toDb = String(sig.unit || '') === 'dB' || (String(sig.analysis || '').toLowerCase() === 'ac' && String(sig.kind || '').toLowerCase() === 'complex');
       const points = [];
-      const count = Math.min(xs.length, ys.length);
+      const count = Math.min(xs.length, rawYs.length);
       for (let i = 0; i < count; i++) {
         const xv = Number(xs[i]);
-        const yv = Number(ys[i]);
+        const yv = toNumericSample(rawYs[i], { toDb });
         if (Number.isFinite(xv) && Number.isFinite(yv)) points.push([xv, yv]);
       }
-      const inputPoints = Number.isFinite(Number(res?.total_points)) ? Number(res.total_points) : Math.max(count, points.length);
+      const totalPts = Number(res?.sweep?.total_count ?? res?.total_points);
+      const inputPoints = Number.isFinite(totalPts) ? totalPts : Math.max(count, points.length);
       const cursors = {};
       if (typeof params.cursor_a === 'number' && Number.isFinite(params.cursor_a)) {
         const ya = sampleLinear(points, params.cursor_a);
@@ -233,7 +281,10 @@ export async function openSpiceOwlRunWaveforms(host, adapter, runId, runMeta = n
         points,
         display: { returned_points: points.length, input_points: inputPoints },
         measurement,
-        axis: { name: res?.x_name || 'time', unit: res?.x_unit || 's' },
+        axis: {
+          name: res?.sweep?.name || res?.x_name || sig.sweep_name || 'time',
+          unit: res?.sweep?.unit ?? res?.x_unit ?? sig.sweep_unit ?? 's',
+        },
       };
     },
   });

@@ -291,7 +291,13 @@ export async function mountStudio({ui:providedUI}={}) {
     const waveformHost={...host,prepareOnboardingWaveformSlot(){if(generation!==onboardingWaveEpoch)throw Error('波形打开请求已被新的选择取代。');host.prepareOnboardingWaveformSlot();}};
     const handle=await openSpiceOwlRunWaveforms(waveformHost,host.spiceowl,runId,runMeta);
     if(generation!==onboardingWaveEpoch){handle?.destroy?.();return null;}
-    waveformMount=handle;return handle;
+    waveformMount=handle;
+    const runEl=$('studio-run');
+    if(runEl&&runId){
+      const label=runMeta?.cell_name?`SpiceOwl · ${runMeta.cell_name} (${runId})`:`SpiceOwl · ${runId}`;
+      runEl.replaceChildren(new Option(label,runId));
+    }
+    return handle;
   };
   const simulationShell=document.createElement('section');simulationShell.className='ic-sim-panel';simulationShell.setAttribute('aria-label','SpiceOwl 仿真工作台');
   const spiceowlPage=document.createElement('div');
@@ -414,22 +420,27 @@ export async function mountStudio({ui:providedUI}={}) {
         supportFiles:importedProject.supportFiles||{},
         rnlSnapshot:importedProject.rnlSnapshot||null,
       });
-      await openSource(nextSrc,false,undefined,false,null,null,true);
+      await openSource(nextSrc,false,undefined,false,null,null,false);
       importedProject={...importedProject,text:currentText,rnlSnapshot:nextSrc.snapshot};
       saveImportedSnapshot(importedProject);
       const textHash=await sha256(currentText);
       context={...context,file:{...context.file,currentTextSha256:textHash,dirty:true}};emit();
+      fit();
+      requestAnimationFrame(()=>{try{fit();}catch{}});
     }else if(activeLibrary?.bundle?.source){
       const snap={...(activeLibrary.bundle.source.snapshot||{})};
       snap[activeLibrary.bundle.source.path]=currentText;
       const nextSrc={...activeLibrary.bundle.source,snapshot:snap};
-      await openSource(nextSrc,false,undefined,false,null,null,true);
+      await openSource(nextSrc,false,undefined,false,null,null,false);
       activeLibrary={...activeLibrary,bundle:{...activeLibrary.bundle,text:currentText,source:nextSrc}};
       const textHash=await sha256(currentText);
       context={...context,file:{...context.file,currentTextSha256:textHash,dirty:true}};emit();
+      fit();
+      requestAnimationFrame(()=>{try{fit();}catch{}});
     }
     schematicSidebar?.refresh();
-    ui.notify(`AI 已更新设计变量：${applied.join(', ')}（已保留原理图布局坐标）。`);
+    syncActiveCircuitToSpiceOwl();
+    ui.notify(`AI 已更新设计变量：${applied.join(', ')}（已保留原理图布局坐标并同步至仿真器）。`);
     void reportSchematicStatus({actionRevision:Number(opts?.actionRevision)||0});
     return true;
   }
@@ -1133,6 +1144,7 @@ export async function mountStudio({ui:providedUI}={}) {
         label:displayLabel,
         sshTarget:payload.sshTarget||null,
         remotePath:payload.remotePath||null,
+        clean:Boolean(payload.clean||opts?.clean),
         fromSchematic:Boolean(payload.fromSchematic),
         maestroApplied:Boolean(payload.maestroApplied),
         rnlApplied:Boolean(payload.rnlApplied),

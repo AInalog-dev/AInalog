@@ -161,8 +161,18 @@ export function mountWaveformPanel(root,{contextAdapter,api,maxTraces=16,followS
         if(activeDataset===ds.key)return;
         activeDataset=ds.key;
         activeAxis=defaultAxisForAnalysis(ds.analysis);
+        const isOp=['dc_op','dcop','op'].includes(ds.analysis);
+        if(!isOp){
+          for(const [tid,tr]of [...traces.entries()])if(datasetKeyFor(tr.signal)!==ds.key)traces.delete(tid);
+          colorIndex=traces.size;
+        }
         setWindow(...bounds(ds.key));
-        renderDatasets();renderList();paint();
+        renderDatasets();renderList();renderLegend();paint();
+        if(!isOp&&!traces.size&&manualSignals){
+          const pool=(catalog?.signals||[]).filter(s=>s.status==='available'&&datasetKeyFor(s)===ds.key);
+          const pick=pool.find(s=>/\b(?:vout|out|vo)\b/i.test(s.psf_name||s.label||''))||pool.find(s=>s.quantity==='voltage')||pool[0];
+          if(pick)void add(pick);
+        }
       };
       box.append(b);
     }
