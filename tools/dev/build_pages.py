@@ -60,10 +60,10 @@ def main():
     (OUTPUT / '.nojekyll').write_text('')
     (OUTPUT / 'index.html').write_text(f'''<!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="ChipDock: The Git-native, AI-ready IC schematic, waveform, and simulation workbench.">
-<title>ChipDock · Interactive IC Workbench</title><link rel="icon" href="branding/chipdock-small.svg">
+<meta name="description" content="AInalog: AI-native, agent-orchestrated analog IC schematic, waveform, and simulation workbench.">
+<title>AInalog · AI-Native Analog IC Workbench</title><link rel="icon" href="branding/ainalog-small.svg">
 <script src="pages-redirect.js?v={rev}" defer></script></head><body>
-<h1>ChipDock</h1><p>The Git-native, AI-ready IC schematic, waveform, and simulation workbench.</p>
+<h1>AInalog</h1><p>AI-native, agent-orchestrated analog IC schematic, waveform, and simulation workbench.</p>
 <a href="studio/index.html?layout=dockview&amp;demo=1&amp;native=1&amp;studio=1&amp;v={rev}">Open interactive demo</a>
 <a href="workflow/index.html">Explore the real-circuit workflow and capability boundaries</a>
 </body></html>''')

@@ -104,10 +104,10 @@ def check_cross_platform():
             for pattern, reason in POSIX_ONLY_PATTERNS:
                 if pattern.search(text):
                     raise ValueError(f'Cross-platform guard ({rel}): {reason}')
-    if not (ROOT / 'Start ChipDock.command').is_file():
-        raise ValueError('Cross-platform guard: missing macOS launcher Start ChipDock.command')
-    if not (ROOT / 'Start ChipDock.bat').is_file():
-        raise ValueError('Cross-platform guard: missing Windows launcher Start ChipDock.bat')
+    if not (ROOT / 'Start AInalog.command').is_file():
+        raise ValueError('Cross-platform guard: missing macOS launcher Start AInalog.command')
+    if not (ROOT / 'Start AInalog.bat').is_file():
+        raise ValueError('Cross-platform guard: missing Windows launcher Start AInalog.bat')
     return checked
 
 def imports(text):

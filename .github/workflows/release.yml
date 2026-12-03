@@ -62,8 +62,8 @@ jobs:
           prefix = f'ChipDock-{safe_label}'
 
           explicit_files = [
-              'Start ChipDock.bat',
-              'Start ChipDock.command',
+              'Start AInalog.bat',
+              'Start AInalog.command',
               'README.md',
               'README.zh-CN.md',
               'LICENSE',
@@ -98,7 +98,7 @@ jobs:
                   p = root / item
                   if p.is_file() and not p.is_symlink():
                       info = zipfile.ZipInfo.from_file(p, f'{prefix}/{item}')
-                      if item == 'Start ChipDock.command':
+                      if item == 'Start AInalog.command':
                           info.external_attr = 0o100755 << 16
                       info.compress_type = zipfile.ZIP_DEFLATED
                       zf.writestr(info, p.read_bytes())

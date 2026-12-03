@@ -64,7 +64,7 @@ def main(argv=None):
         )
     server = PreviewServer((args.host, args.port), make_handler(SITE_DIR))
     url = f'http://{args.host}:{server.server_port}/'
-    print(f'[ChipDock] Local preview -> {url} (Ctrl+C to stop)', flush=True)
+    print(f'[AInalog] Local preview -> {url} (Ctrl+C to stop)', flush=True)
     if not args.no_browser:
         threading.Timer(0.25, lambda: webbrowser.open(url)).start()
     try:

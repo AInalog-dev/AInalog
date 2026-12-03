@@ -57,7 +57,7 @@ export const STUDIO_MENUS = Object.freeze([
     items: Object.freeze([
       Object.freeze({ id: 'help.schematic_shortcuts', label: '原理图快捷键…' }),
       Object.freeze({ id: 'help.workflow', label: '工作原理导览 ↗' }),
-      Object.freeze({ id: 'window.help.demo', label: '关于 ChipDock' }),
+      Object.freeze({ id: 'window.help.demo', label: '关于 AInalog' }),
     ]),
   }),
 ]);

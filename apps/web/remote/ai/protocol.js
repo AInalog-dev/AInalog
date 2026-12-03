@@ -36,7 +36,7 @@ export function mapSpiceOwlEventToCoDesign(ev) {
       return {
         actor: 'ai',
         kind: 'step_note',
-        title: `AI 执行了 ChipDock 工作台操作 (${op})`,
+        title: `AI 执行了 AInalog 工作台操作 (${op})`,
       };
     }
     if (tool.includes('circuitgit')) {

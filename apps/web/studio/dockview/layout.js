@@ -9,7 +9,7 @@ const KEY='ic-studio.dockview.v1';
 /** The application owns component lifetime; Dockview owns only their placement. */
 export async function mountDockview(ui){
   await stylesheet('./dockview/style.css');
-  document.body.classList.add('ic-dockview');document.title='ChipDock';
+  document.body.classList.add('ic-dockview');document.title='AInalog';
   const app=document.getElementById('app');
   const parking=document.createElement('div');parking.hidden=true;parking.id='studio-parked';document.body.append(parking);
   const area=document.createElement('div');area.id='studio-dockview';area.setAttribute('aria-label','可排列工作台');app.before(area);

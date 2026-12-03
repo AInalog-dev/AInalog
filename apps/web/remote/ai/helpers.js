@@ -50,7 +50,7 @@ export function normalizeEffortValue(v) {
 
 export function stripContextPrefix(text) {
   let s = String(text || '');
-  s = s.replace(/^\[ChipDock 当前原理图：[^\]]*\]\s*/i, '');
+  s = s.replace(/^\[(?:AInalog|ChipDock) 当前原理图：[^\]]*\]\s*/i, '');
   s = s.replace(/^\[续接历史对话[^\]]*\]\n(?:- (?:用户|助手): [^\n]*\n)+\s*/i, '');
   return s.trim();
 }

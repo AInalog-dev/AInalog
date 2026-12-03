@@ -34,7 +34,12 @@ body.ic-dockview > .studio-brand::after {
 body.ic-dockview > .studio-brand img {
   width: 20px;
   height: 20px;
-  border-radius: 4px;
+  border-radius: 5px;
+}
+body.ic-dockview > .studio-brand .brand-ai {
+  font-style: normal;
+  color: var(--cd-accent, #179B78);
+  font-weight: 700;
 }
 body.ic-dockview #menubar {
   grid-row: 1;

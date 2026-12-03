@@ -1,27 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="title">
-  <title id="title">ChipDock</title>
-  <g fill="#179B78">
-    <rect x="79" y="10" width="18" height="38" rx="6"/>
-    <rect x="119" y="10" width="18" height="38" rx="6"/>
-    <rect x="159" y="10" width="18" height="38" rx="6"/>
-    <rect x="79" y="208" width="18" height="38" rx="6"/>
-    <rect x="119" y="208" width="18" height="38" rx="6"/>
-    <rect x="159" y="208" width="18" height="38" rx="6"/>
-    <rect x="10" y="79" width="38" height="18" rx="6"/>
-    <rect x="10" y="119" width="38" height="18" rx="6"/>
-    <rect x="10" y="159" width="38" height="18" rx="6"/>
-    <rect x="208" y="79" width="38" height="18" rx="6"/>
-    <rect x="208" y="119" width="38" height="18" rx="6"/>
-    <rect x="208" y="159" width="38" height="18" rx="6"/>
-  </g>
-  <rect x="46" y="46" width="164" height="164" rx="26" fill="#F8FBF9" stroke="#182A36" stroke-width="13"/>
-  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M122 118H166V82" stroke="#179B78" stroke-width="13"/>
-    <path d="M166 112V107Q166 96 155 96H119Q108 96 108 85V82" stroke="#179B78" stroke-width="13"/>
-    <path d="M122 162H166V174" stroke="#182A36" stroke-width="13"/>
-    <path d="M104 122V162M82 142H104M122 114V170" stroke="#182A36" stroke-width="13"/>
-    <circle cx="108" cy="82" r="12" fill="#179B78"/>
-    <circle cx="166" cy="82" r="12" fill="#179B78"/>
-    <circle cx="166" cy="174" r="11" fill="#182A36"/>
-  </g>
+  <title id="title">AInalog</title>
+  <rect x="12" y="12" width="232" height="232" rx="58" fill="#179B78"/>
+  <path d="M62 198L124 56L194 198" fill="none" stroke="#FFFFFF" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M46 144C72 144 80 110 102 110C124 110 134 168 156 168C178 168 186 138 210 138" fill="none" stroke="#BDFCE9" stroke-width="19" stroke-linecap="round"/>
+  <circle cx="128" cy="54" r="16" fill="#FDE68A"/>
 </svg>

@@ -55,7 +55,7 @@ export function mountSpiceOwlAiPanel(container, {
 
   const root = el('section', 'cg-so-ai');
   root.dataset.density = 'compact';
-  root.setAttribute('aria-label', 'ChipDock AI（复用 SpiceOwl Connector）');
+  root.setAttribute('aria-label', 'AInalog AI（复用 SpiceOwl Connector）');
 
   // --- 1. Sleek Adaptive Top Header (crisp centered SVG icons) ---
   const head = el('header', 'cg-so-ai-head');

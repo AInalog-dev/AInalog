@@ -664,7 +664,7 @@ export function mountLibraryManager({
       const card=el('div',undefined,'cg-library-remote-connect');
       card.append(
         el('strong','连接本机 SpiceOwl Connector 以浏览远端 Virtuoso / SSH 电路库'),
-        el('p','连接后可像 Cadence Library Manager 一样直接浏览远端 EDA 服务器上的 cds.lib、Virtuoso Library / Cell / Schematic / Maestro 视图与 Spectre/SPICE 网表，并一键保留原图 RNL 坐标打开到 ChipDock 画布。'),
+        el('p','连接后可像 Cadence Library Manager 一样直接浏览远端 EDA 服务器上的 cds.lib、Virtuoso Library / Cell / Schematic / Maestro 视图与 Spectre/SPICE 网表，并一键保留原图 RNL 坐标打开到 AInalog 画布。'),
       );
       const act=el('div',undefined,'cg-library-remote-connect-actions');
       const connBtn=button('连接本机 SpiceOwl Connector',()=>void remoteLibrary.onConnect?.());
@@ -868,7 +868,7 @@ export function mountLibraryManager({
       inspector.append(
         el('h3',selectedItem.name),
         el('p',`远端网表文件${Number.isFinite(selectedItem.size)?`（${formatBytes(selectedItem.size)}）`:''} · ${selectedItem.path}`,'cg-library-remote-meta'),
-        el('p','导入时自动附带同目录下的相对 include 依赖文件；若为纯 Spectre/SPICE 网表，ChipDock 将自动用 RNL Solver 布局并绘制原理图。','cg-library-remote-meta'),
+        el('p','导入时自动附带同目录下的相对 include 依赖文件；若为纯 Spectre/SPICE 网表，AInalog 将自动用 RNL Solver 布局并绘制原理图。','cg-library-remote-meta'),
       );
       const acts=el('div',undefined,'cg-library-remote-actions');
       const openBtn=button(remoteState.busy?'正在导入…':'导入选中网表到画布',()=>void openRemoteNetlist(selectedItem.path));
@@ -920,7 +920,7 @@ export function mountLibraryManager({
       inspector.append(
         el('h3','远端 Virtuoso / SSH 电路库'),
         el('p','1. 选择上方已连接的 EDA 服务器并浏览目录（若目录含 cds.lib，顶部会自动列出全部 Virtuoso 库，点击直达）；','cg-library-remote-meta'),
-        el('p','2. 单击左侧任意 Virtuoso 单元（⚡ 标记）或网表文件（📄 标记）即可在此查看视图与选项，一键导出并渲染到 ChipDock 画布。','cg-library-remote-meta'),
+        el('p','2. 单击左侧任意 Virtuoso 单元（⚡ 标记）或网表文件（📄 标记）即可在此查看视图与选项，一键导出并渲染到 AInalog 画布。','cg-library-remote-meta'),
       );
     }
 

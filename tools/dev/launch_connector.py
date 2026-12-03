@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Start the local SpiceOwl Connector and open ChipDock in the default browser."""
+"""Start the local SpiceOwl Connector and open AInalog in the default browser."""
 import argparse
 import shutil
 import subprocess
@@ -26,20 +26,20 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     if _connector_healthy(args.port):
-        print(f'[ChipDock] SpiceOwl Connector is already running on 127.0.0.1:{args.port}.')
+        print(f'[AInalog] SpiceOwl Connector is already running on 127.0.0.1:{args.port}.')
     else:
         exe = shutil.which('spiceowl')
         if exe:
-            print(f'[ChipDock] Starting SpiceOwl Connector on 127.0.0.1:{args.port}...')
+            print(f'[AInalog] Starting SpiceOwl Connector on 127.0.0.1:{args.port}...')
             rc = subprocess.run(
                 [exe, 'connector', 'start', '--port', str(args.port)],
                 stdin=subprocess.DEVNULL,
             ).returncode
             if rc != 0:
-                print('[ChipDock] Failed to start SpiceOwl Connector. See output above.', file=sys.stderr)
+                print('[AInalog] Failed to start SpiceOwl Connector. See output above.', file=sys.stderr)
                 return rc
         else:
-            print('[ChipDock] SpiceOwl Connector is not installed yet.')
+            print('[AInalog] SpiceOwl Connector is not installed yet.')
             print('  Install guide:', CONNECTOR_GUIDE_URL)
             print('  macOS/Linux:  curl -fsSL https://raw.githubusercontent.com/spiceowl-dev/spiceowl/main/scripts/install-cli.sh | sh')
             print('  Windows PS:   irm https://raw.githubusercontent.com/spiceowl-dev/spiceowl/main/scripts/install-cli.ps1 | iex')
@@ -49,7 +49,7 @@ def main(argv=None):
 
     if not args.no_browser:
         webbrowser.open(PUBLIC_URL)
-    print(f'[ChipDock] Ready -> {PUBLIC_URL}')
+    print(f'[AInalog] Ready -> {PUBLIC_URL}')
     return 0
 
 

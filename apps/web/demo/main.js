@@ -73,7 +73,7 @@ function ensureStylesheetLink(url){
 /** Static 5T-OTA workbench demo. A local SpiceOwl Connector session starts only after explicit user authorization. */
 export async function mountStudio({ui:providedUI}={}) {
   ensureStylesheetLink(new URL('./style.css',import.meta.url));
-  const ui=providedUI||await createLayout();document.body.classList.add('circuitgit-demo');document.title='ChipDock';
+  const ui=providedUI||await createLayout();document.body.classList.add('circuitgit-demo');document.title='AInalog';
   // If booted via vendored RNL index.html?studio=1, replace the vendor menubar with the streamlined host menubar.
   const existingBar=document.getElementById('menubar');
   if(existingBar&&!existingBar.dataset.studioMenubar){
@@ -98,13 +98,13 @@ export async function mountStudio({ui:providedUI}={}) {
   // within their panel roots, including while restoring a saved layout.
   const $=id=>document.getElementById(id)||Object.values(ui.slots).map(slot=>slot.element?.querySelector('#'+id)).find(Boolean);
   const brand=document.querySelector('.studio-brand');
-  brand.replaceChildren();const image=document.createElement('img');image.src=new URL('../branding/chipdock.svg',import.meta.url);image.alt='';const brandLabel=document.createElement('span');brandLabel.textContent='ChipDock';brand.append(image,brandLabel);
+  brand.replaceChildren();const image=document.createElement('img');image.src=new URL('../branding/ainalog.svg',import.meta.url);image.alt='';const brandLabel=document.createElement('span');brandLabel.innerHTML='<em class="brand-ai">AI</em>nalog';brand.append(image,brandLabel);
   $('studio-project').replaceChildren(new Option('5T-OTA · 五管跨导运放','five-t-ota'));$('studio-project').disabled=true;
   $('studio-entry').replaceChildren(new Option('RNL 原理图 (0.18µm BSIM3)','five-t-ota'));$('studio-entry').disabled=true;
   $('studio-run').replaceChildren(new Option('ngspice-47 · v2 优化版','ota-5t-ngspice-v2'));$('studio-run').disabled=true;
   $('studio-identity').textContent='网页模式';$('studio-identity').className='demo-badge';
-  const repository=document.createElement('a');repository.href=REPO;repository.target='_blank';repository.rel='noopener';repository.className='demo-link';repository.title='打开 ChipDock GitHub 仓库';repository.setAttribute('aria-label','GitHub');repository.innerHTML='<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>';$('studio-toolbar').append(repository);
-  if(!document.querySelector('link[rel="icon"]')){const fav=document.createElement('link');fav.rel='icon';fav.type='image/svg+xml';fav.href=new URL('../branding/chipdock-small.svg',import.meta.url);document.head.append(fav);}
+  const repository=document.createElement('a');repository.href=REPO;repository.target='_blank';repository.rel='noopener';repository.className='demo-link';repository.title='打开 AInalog GitHub 仓库';repository.setAttribute('aria-label','GitHub');repository.innerHTML='<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>';$('studio-toolbar').append(repository);
+  if(!document.querySelector('link[rel="icon"]')){const fav=document.createElement('link');fav.rel='icon';fav.type='image/svg+xml';fav.href=new URL('../branding/ainalog-small.svg',import.meta.url);document.head.append(fav);}
   ensureStylesheetLink(new URL('../../../modules/waveforms/style.css',import.meta.url));
   const [baseText,otaResults]=await Promise.all([
     fetch(new URL('./five-t-ota.scs',import.meta.url)).then(r=>{if(!r.ok)throw Error('5T-OTA example unavailable');return r.text();}),
@@ -770,7 +770,7 @@ export async function mountStudio({ui:providedUI}={}) {
   register({id:'plot.exit',menu:'plot',label:'退出探针',enabled:()=>mode!=='none',run:()=>setMode('none')});
   register({id:'window.reset',menu:'window',label:'恢复默认布局',run:()=>ui.resetLayout()});
   register({id:'project.source',menu:'project',label:'查看 / 编辑网表源码…',run:()=>showSource()});
-  register({id:'window.help.demo',menu:'help',label:'关于 ChipDock',run:()=>showGuide()});
+  register({id:'window.help.demo',menu:'help',label:'关于 AInalog',run:()=>showGuide()});
   attachSchematicProbeControls({
     canvasHost:document.getElementById('canvas'),
     getDoc:()=>doc,
@@ -790,7 +790,7 @@ export async function mountStudio({ui:providedUI}={}) {
     if(schematicEditor){schematicEditor.openSourceEditor();return;}
     const area=document.createElement('textarea');area.readOnly=true;area.value=activeLibrary?activeLibrary.bundle.text:importedProject?importedProject.text:source;dialog(activeLibrary?activeLibrary.cell.name+' · '+formatViewLabel(activeLibrary.view):importedProject?importedProject.label:'当前网表源码',area);
   }
-  function showGuide(){const e=document.createElement('div');e.className='demo-section';e.innerHTML=`<p><strong>ChipDock 网页工作台</strong>提供完整的原理图（RNL）、电路库、波形探针、远端 SSH 仿真（SpiceOwl）与 AI 助手（Codex / Claude / Gemini / ACP / MCP）协作体验。</p><p><strong>免安装功能</strong>：直接浏览电路库、查看与编辑原理图、点选参考波形并体验游标测量。</p><p><strong>复用本机 SpiceOwl Connector</strong>：ChipDock 直接复用 <strong>SpiceOwl Connector</strong>（<code>127.0.0.1:8765</code> / <code>spiceowl://start</code>），无需额外下载第二套连接器。装过 SpiceOwl 连接器的电脑点顶栏「连接本机」即可直接授权秒连。</p><p><a href="https://spiceowl-dev.github.io/spiceowl/workflow.html" target="_blank" rel="noopener">SpiceOwl Connector 安装与使用说明 ↗</a></p>`;dialog('ChipDock 使用说明',e);}
+  function showGuide(){const e=document.createElement('div');e.className='demo-section';e.innerHTML=`<p><strong>AInalog 网页工作台</strong>提供完整的原理图（RNL）、电路库、波形探针、远端 SSH 仿真（SpiceOwl）与 AI 助手（Codex / Claude / Gemini / ACP / MCP）动态多窗协作体验。</p><p><strong>免安装功能</strong>：直接浏览电路库、查看与编辑原理图、点选参考波形并体验游标测量。</p><p><strong>复用本机 SpiceOwl Connector</strong>：AInalog 直接复用 <strong>SpiceOwl Connector</strong>（<code>127.0.0.1:8765</code> / <code>spiceowl://start</code>），无需额外下载第二套连接器。装过 SpiceOwl 连接器的电脑点顶栏「连接本机」即可直接授权秒连。</p><p><a href="https://spiceowl-dev.github.io/spiceowl/workflow.html" target="_blank" rel="noopener">SpiceOwl Connector 安装与使用说明 ↗</a></p>`;dialog('AInalog 使用说明',e);}
   $('studio-source-button').disabled=false;
   $('studio-source-button').onclick=showSource;
   verilogaPanel=mountVerilogAPanel({

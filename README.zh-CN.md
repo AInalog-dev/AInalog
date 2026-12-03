@@ -1,11 +1,11 @@
-<p align="center"><img src="docs/assets/chipdock.svg" width="128" alt="ChipDock 图标：嵌有 MOS 晶体管与版本分支的芯片稳稳停靠在 U 型工作台坞座中"></p>
+<p align="center"><img src="docs/assets/ainalog.svg" width="128" alt="AInalog 图标：模拟正弦波形穿越字母 A 与金色 AI 节点的翡翠绿徽标"></p>
 
-<h1 align="center">ChipDock</h1>
-<p align="center"><strong>原理图、波形、Git 版本、AI 与 SpiceOwl 一站停靠的开源芯片设计工作台。</strong></p>
+<h1 align="center">AInalog</h1>
+<p align="center"><strong>AI 原生模拟芯片设计平台：由 Agent 自由调用并组合原理图、波形、仿真与版本窗口。</strong></p>
 
 <p align="center"><a href="https://chipdock-dev.github.io/ChipDock/workflow/index.html"><strong>查看产品展示</strong></a> · <a href="https://chipdock-dev.github.io/ChipDock/">打开网页工作台</a> · <a href="docs/open-source-simulation.md">本地开源仿真</a> · <a href="docs/cross-platform-testing.md">Windows / macOS 兼容与测试</a> · <a href="docs/remote-node.md">连接本机 AI / MCP 节点</a> · <a href="README.md">English</a></p>
 
-ChipDock（原名 CircuitGit）是面向模拟/混合信号芯片设计与 Git 电路版本管理的 AI-native 工作台，原生支持 **macOS、Windows 10/11 与 Linux**。Agent 直接读写本地 checkout 中的电路源，RNL 呈现原理图，本地 `ngspice`/`Xyce`（含开源 PDK）或远端商业 Spectre（由 [SpiceOwl](https://spiceowl-dev.github.io/spiceowl/workflow.html) 驱动）执行仿真，Git 保存可审阅的设计变化。日常源编辑、看图与本地开源仿真不依赖在线 Virtuoso 会话或商业许可；需要远端商业仿真时，由 SpiceOwl 工具协助准备环境、监督运行和分析结果。
+AInalog（原名 ChipDock / CircuitGit）是面向模拟与混合信号芯片设计的 AI 原生工作台，原生支持 **macOS、Windows 10/11 与 Linux**。Agent 可按设计阶段自由调度与组合原理图、波形、远端仿真（[SpiceOwl](https://spiceowl-dev.github.io/spiceowl/workflow.html)）与代码/版本窗口：RNL 呈现教科书级对称原理图，本地 `ngspice`/`Xyce`（含开源 PDK）或远端商业 Spectre 执行仿真，Git 保存可审阅的设计变化。日常源编辑、看图与本地开源仿真不依赖在线 Virtuoso 会话或商业许可；需要远端商业仿真时，由 SpiceOwl 驱动环境准备、运行值守与结果分析。
 
 ## 核心新特性
 
@@ -21,15 +21,15 @@ ChipDock（原名 CircuitGit）是面向模拟/混合信号芯片设计与 Git �
 
 ## 产品展示
 
-**[打开 ChipDock 展示页：本地 AI 设计与 Git 电路管理](https://chipdock-dev.github.io/ChipDock/workflow/index.html)**
+**[打开 AInalog 展示页：本地 AI 设计与 Git 电路管理](https://chipdock-dev.github.io/ChipDock/workflow/index.html)**
 
 - 用架构图看清电路库、RNL、Agent、Git、测试平台 CI 和 SpiceOwl 六个部分如何协作。
 - 查看真实的“反相器增加一级成为缓冲器”拓扑修改、原生 RNL 渲染，以及保存、提交和恢复记录。
-- 对比 Virtuoso Bridge 与本地设计流程，了解 Agent 配置，以及如何通过网页开发者模式开发 ChipDock 自身。
+- 对比 Virtuoso Bridge 与本地设计流程，了解 Agent 配置，以及如何通过网页开发者模式开发 AInalog 自身。
 
 展示页结合框图、电路与已有仿真结果，说明工作台的优势和底层工程投入。Bridge 对比展示工作流程，没有声称测量过两者耗时。
 
-**相关项目：** [SpiceOwl · 面向工程师与 Agent 的独立仿真管理工具](https://spiceowl-dev.github.io/spiceowl/workflow.html)。通过自己的控制台、CLI 和 SDK 管理服务器资源、PDK、任务监督与结果诊断，也可将其工具集成到 ChipDock。
+**相关项目：** [SpiceOwl · 面向工程师与 Agent 的独立仿真管理工具](https://spiceowl-dev.github.io/spiceowl/workflow.html)。通过自己的控制台、CLI 和 SDK 管理服务器资源、PDK、任务监督与结果诊断，也可将其工具集成到 AInalog。
 
 ## 仿真集成
 
@@ -45,7 +45,7 @@ ChipDock（原名 CircuitGit）是面向模拟/混合信号芯片设计与 Git �
 - **交互波形**：已保存的电压与端口电流、节点探针、游标，以及缩放/平移时的抽样绘制。
 - **AI 工具接口**：通过 MCP 提供项目读取、受控修改、仿真和结果访问；在线网页也能授权连接自己的 Codex 运行节点。
 
-![ChipDock workbench](docs/assets/workbench.png)
+![AInalog workbench](docs/assets/workbench.png)
 
 ## 网页演示能做什么
 
@@ -59,7 +59,7 @@ ChipDock（原名 CircuitGit）是面向模拟/混合信号芯片设计与 Git �
 
 AI 面板默认只需点击 **连接本机 Codex**，在本机窗口确认授权后，自动检查 Codex 登录状态；不需要输入地址或访问码。若 Codex 尚未登录，可继续打开由 Codex 返回的官方登录页面。授权后选择实际工程，即可使用模型选择、思考强度、图片和多会话功能。
 
-首次需启动本机连接助手：Windows 用户在下载的项目包中双击 **Start ChipDock.bat**，macOS 用户双击 **Start ChipDock.command**，保持助手运行即可（需要 Python 3.11+、Git，以及可选的 `ngspice` 或 Codex；日常操作全部在网页内点击完成，无需使用命令行）。首次启动会在项目虚拟环境中安装固定 commit 的 SpiceOwl 及 `adctools` 依赖（NumPy、SciPy、ADCToolbox 0.9.3），不修改全局 Python。网页不会扫描其他端口或读取认证文件。自托管服务器的地址/访问码入口已收进「高级」设置。[连接说明](docs/remote-node.md) · [跨平台兼容与测试指南](docs/cross-platform-testing.md)
+首次需启动本机连接助手：Windows 用户在下载的项目包中双击 **Start AInalog.bat**，macOS 用户双击 **Start AInalog.command**，保持助手运行即可（需要 Python 3.11+、Git，以及可选的 `ngspice` 或 Codex；日常操作全部在网页内点击完成，无需使用命令行）。首次启动会在项目虚拟环境中安装固定 commit 的 SpiceOwl 及 `adctools` 依赖（NumPy、SciPy、ADCToolbox 0.9.3），不修改全局 Python。网页不会扫描其他端口或读取认证文件。自托管服务器的地址/访问码入口已收进「高级」设置。[连接说明](docs/remote-node.md) · [跨平台兼容与测试指南](docs/cross-platform-testing.md)
 
 AI 的连接、账户、工程、模型和思考强度统一放在聊天输入框旁的 **齿轮设置** 中。选择「当前网表」可把导入源码和仿真接入会话交给 AI，返回结果只更新对应的仿真面板。其他节点工程与公开电路库浏览状态分别显示。它使用节点已有的 Codex 登录与模型权限，尚不提供面向所有访客的订阅 OAuth，也不会导入桌面窗口。现有电路修改和手动仿真请求保留人工审批；可选独立仿真服务需要另行安装明确的连接权限配置。
 
@@ -77,7 +77,7 @@ python3 -B tools/workbench/launch.py
 
 ## 开发环境与跨平台测试（macOS / Windows / Linux）
 
-ChipDock 已通过统一跨平台兼容层（`platform_compat.py`）原生支持 **macOS、Windows 10/11 与 Linux**，并由 `tools/dev/check_structure.py` 静态门禁和 [跨平台自动测试工作流](.github/workflows/cross-platform-ci.yml) 持续保障后续功能不引入平台回归。
+AInalog 已通过统一跨平台兼容层（`platform_compat.py`）原生支持 **macOS、Windows 10/11 与 Linux**，并由 `tools/dev/check_structure.py` 静态门禁和 [跨平台自动测试工作流](.github/workflows/cross-platform-ci.yml) 持续保障后续功能不引入平台回归。
 
 macOS / Linux 下用一个命令准备项目 Python 环境、构建网页与插件及 Pages，并执行离线健康检查：
 

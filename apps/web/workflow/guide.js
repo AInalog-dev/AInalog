@@ -9,7 +9,7 @@ const modules={
  agent:['Agent：直接处理设计资料，而不是遥控远端 GUI','当前电路的 library、cell、文件和源哈希进入会话；Agent 经已配置的库工具读写本地源、写 TB、检查差异。普通设计模式与开发工作台应用的原生开发模式分开。'],
  git:['Git：单元级设计历史就在工作台里','文件、历史、提交–PR 和 Testbench CI 跟随所选 cell。先保存本地 checkpoint，再提交明确文件；恢复产生新工作改动。显式 PR 发布需要本机 GitHub 登录，不自动合并。'],
  ci:['Testbench CI：把已经定义的实验变成回归','Agent 编写测试平台与后处理，用户确认目标。选择注册 TB 绑定到 cell；源检查不需要 PDK，实际 Spectre 回归需要配置过的许可、模型、执行环境。'],
- simulation:['SpiceOwl：越过仿真边界时使用的管理工具','在同一 Agent 对话里检查服务器与 PDK、组织测试平台、观察运行和分析结果。ChipDock 的现有 Runner 执行冻结的实验，SpiceOwl 不再创建平行会话或第二套执行记录。']
+ simulation:['SpiceOwl：越过仿真边界时使用的管理工具','在同一 Agent 对话里检查服务器与 PDK、组织测试平台、观察运行和分析结果。AInalog 的现有 Runner 执行冻结的实验，SpiceOwl 不再创建平行会话或第二套执行记录。']
 };
 const agentSteps=[
  ['先有本机执行环境，再连接网页。','网页负责交互，本机助手负责访问 checkout、Git 和 Codex。纯 GitHub Pages 是公开浏览入口；没有助手时，不会拥有本机电路和模型权限。','从 Git checkout 启动本机助手，再在网页选择“连接本机 Codex”。'],

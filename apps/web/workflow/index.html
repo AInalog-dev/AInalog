@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="在本地让 Agent 直接设计电路，以 RNL 查看原理图，以 Git 管理电路版本；按需调用 SpiceOwl 提交独立 Spectre 仿真。">
   <title>ChipDock · AI-native 芯片设计与 Git 版本工作台</title>
-  <link rel="icon" href="../branding/chipdock-small.svg" type="image/svg+xml">
+  <link rel="icon" href="../branding/ainalog-small.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./main.js"></script>
   <link rel="stylesheet" href="./showcase.css">
@@ -15,7 +15,7 @@
 <body>
   <a class="skip-link" href="#product-guide">跳到主要内容</a>
   <header class="site-header">
-    <a class="brand" href="../" aria-label="ChipDock 工作台"><img src="../branding/chipdock-small.svg" width="28" height="28" alt=""><strong>ChipDock</strong><span>WORKFLOW FIELD GUIDE</span></a>
+    <a class="brand" href="../" aria-label="AInalog 工作台"><img src="../branding/ainalog-small.svg" width="28" height="28" alt=""><strong>AInalog</strong><span>WORKFLOW FIELD GUIDE</span></a>
     <a class="back-link" href="../">打开工作台 <span aria-hidden="true">↗</span></a>
   </header>
   <div class="guide circuit" id="product-guide" data-product="circuitgit">
@@ -30,7 +30,7 @@ M10 (CLKN CLK VDD VDD) pch_ulvt_mac
 
 本地工具 save / commit / restore 均已完成。</pre><p id="design-note" class="g-small">操作记录来自隔离 Git 副本，页面按钮只展示记录。</p></div></div><div class="g-receipts"><div><b>4 个 MOS</b><span>变更后的两级结构</span></div><div><b>save / commit 完成</b><span>实际库工具回执</span></div><div><b>原内容恢复</b><span>SHA-256 与基线一致</span></div><div><b>0 次远端 EDA 操作</b><span>这次本地设计演练</span></div></div><div class="g-git"><h3>Git 管理的是电路单元的整个迭代过程。</h3><div class="g-map-grid"><article><h4>文件与 diff</h4><p class="g-small">读当前字节和哈希。源码与 RNL 可成组保存；检查点保留修改前后内容。</p></article><article><h4>历史与恢复</h4><p class="g-small">按 cell 看提交。恢复历史文件产生新工作改动，不重置分支、不抹掉后续提交。</p></article><article><h4>提交、PR 与 CI</h4><p class="g-small">提交所选单元文件；显式发布 PR。选择 Agent 写好的 TB 作回归，源检查与真实仿真结果分开。</p></article></div><div class="g-proof-links"><a href="./design-demo.json" download>下载实际设计操作证据</a><a href="#sc-reference" data-reference>查看完整公开电路源码与技术参考</a></div></div></section>
 <section class="g-section" id="cg-agent"><div class="g-section-head"><div><p class="g-kicker">CONNECT YOUR AGENT</p><h2>从“连接 Agent”到“让它设计当前电路”。</h2></div><p>网页聊天复用本机 Codex 登录和 app-server。MCP 是外部 Agent 调用同一套工具的另一种入口；两者不用混在一起配置。</p></div><div class="g-walkthrough"><div class="g-step-list" role="group" aria-label="Agent 配置步骤"><button data-agent-step="0" aria-pressed="true"><b>01</b><span><strong>启动本机助手</strong><small>从 Git checkout 启动 ChipDock；本机助手提供读写与模型连接。</small></span></button><button data-agent-step="1" aria-pressed="false"><b>02</b><span><strong>连接本机 Codex</strong><small>Help → AI / MCP 连接，检查账号，选择空闲会话并连接。</small></span></button><button data-agent-step="2" aria-pressed="false"><b>03</b><span><strong>模型、思考强度、操作权限</strong><small>在输入框齿轮设置中配置；选项来自当前模型目录。</small></span></button><button data-agent-step="3" aria-pressed="false"><b>04</b><span><strong>绑定当前电路</strong><small>选择“使用当前电路”，把 library / cell / 源版本交给同一会话。</small></span></button></div><div class="g-ui"><span class="g-tag">配置教学示意 · 不发起连接</span><h3 id="agent-step-title">先有本机执行环境，再连接网页。</h3><p id="agent-step-copy">网页负责交互，本机助手负责访问 checkout、Git 和 Codex。纯 GitHub Pages 只是公开浏览入口；没有助手时，不会凭空拥有本机电路与模型权限。</p><label>模型 / 思考强度</label><div class="value">从当前可用目录选择 · 可沿用会话</div><label>电路工作权限</label><div class="value">只读 / 人工批准；库直写还需操作员配置</div><label>当前设计</label><div class="value">library → cell → file → source commit</div><div class="g-output" id="agent-step-output">先确认本机助手可用。账号凭据保留在本机运行时。</div></div></div><div class="g-prompt">“读取当前反相器，增加一级输出缓冲；同时更新网表和 RNL，给我看 diff，先不要提交仿真。”</div><details><summary>外部 Agent / MCP，以及权限的具体分工</summary><p>本地 stdio MCP 入口供支持 MCP 的客户端调用共用 Service；网页自己的对话仍走 app-server。配置生成不代表该客户端已连接或支持图形窗口。库写工具需要本机配置 <code>library_workspace</code> 和 <code>library_access: direct</code>；会话只读模式仍会拒绝写入。仿真权限单独配置。第三方网页 Agent 聊天层的任意替换仍是后续集成方向。</p></details></section>
-<section class="g-section" id="cg-developer"><div class="g-section-head"><div><p class="g-kicker">THE WORKBENCH CAN DEVELOP ITSELF</p><h2>同一个网页，也可以用来开发 ChipDock。</h2></div><p>电路设计模式操作工程；开发者模式操作工作台应用源码。两种目标、权限和运行状态分开。</p></div><div class="g-two"><article class="g-card"><h3>先由本机配置开放开发工作区</h3><pre>{
+<section class="g-section" id="cg-developer"><div class="g-section-head"><div><p class="g-kicker">THE WORKBENCH CAN DEVELOP ITSELF</p><h2>同一个网页，也可以用来开发 AInalog。</h2></div><p>电路设计模式操作工程；开发者模式操作工作台应用源码。两种目标、权限和运行状态分开。</p></div><div class="g-two"><article class="g-card"><h3>先由本机配置开放开发工作区</h3><pre>{
   "development_workspace": "/absolute/ChipDock",
   "development_access": "manual"
 }</pre><p>本机 AI 配置指定应用 checkout。网页通过开发状态接口检查是否可用；浏览器和模型不能替换配置目录或权限。</p><div class="g-tabs" role="group" aria-label="开发权限说明"><button data-dev-mode="manual" aria-pressed="true">manual</button><button data-dev-mode="full" aria-pressed="false">full</button></div><p id="dev-mode-copy">manual：原生 Codex 从只读沙箱开始，需写入或越界的具体操作由用户在网页批准。</p></article><article class="g-card"><h3>网页内提出需求，Agent 修改应用</h3><div class="g-path"><div><strong>选择开发者模式</strong><span>读取并显示 development_workspace；切换到独立的开发线程。</span></div><div><strong>开发前端 / 后端 / 测试</strong><span>Agent 使用原生命令和文件工具，对应用源码完成修改与验证。</span></div><div><strong>构建并查看成果</strong><span>前端构建到 web/ 后验证页面；后端重启前需保留活动回合与待处理请求。</span></div><div><strong>回到电路设计</strong><span>模式切换建立新线程并保留有限历史，不重放旧任务或旧批准。</span></div></div></article></div><p class="g-note">这是已配置的本机开发能力。远程单用户节点入口不开放开发者模式。full 由用户明确启用后使用完全访问，权限不限于起始目录；它不改变普通电路操作的执行规则。</p></section>
@@ -39,6 +39,6 @@ M10 (CLKN CLK VDD VDD) pch_ulvt_mac
 </div>
 <details class="sc-legacy" id="sc-reference"><summary>深入查看：十阶段操作、工具契约和完整电路源码</summary><p>下面保留的是先前发布的向导快照与接口说明。其“等待审核 / 尚无结果”指该历史向导记录，不是上方单独补跑的实验。展开后可核对所有源文件与步骤。</p><main id="app" aria-busy="true"><p class="loading" role="status">正在读取公开流程证据…</p></main></details>
   <noscript><p class="loading">此展示页需要 JavaScript。页面只读取公开静态资料，不连接模型或提交任务。</p></noscript>
-  <footer class="site-footer"><span>ChipDock / 可复核的芯片设计工作台</span><span>静态演示 · 无模型调用 · 无仿真提交</span></footer>
+  <footer class="site-footer"><span>AInalog / AI 原生模拟芯片设计工作台</span><span>静态演示 · 无模型调用 · 无仿真提交</span></footer>
 </body>
 </html>

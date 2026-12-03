@@ -24,7 +24,7 @@ FRONTEND_RE = re.compile(
 
 ARCH_RE = re.compile(
     r'^(?:tools/dev/(?:build|check_structure|check_links|launch_connector|platform_compat|upstream_sources|route_ci|run_tests)\.py$|'
-    r'Start ChipDock\.(?:bat|command)$|Preview Local\.bat$|'
+    r'Start AInalog\.(?:bat|command)$|Preview Local\.bat$|'
     r'tests/architecture/[^/]+\.py$|tests/workflow/test_evidence\.py$|'
     r'contracts/modules\.v1\.json$)'
 )

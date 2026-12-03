@@ -56,7 +56,7 @@ export function mountAiSlot(host) {
 
   const desc = doc.createElement('p');
   desc.className = 'cg-ai-offline-desc';
-  desc.textContent = '复用同一个本机 SpiceOwl Connector（127.0.0.1:8765），即可在 ChipDock 内直接调用 Codex / Claude / Gemini / OpenCode 与 MCP 工具协同编辑原理图、运行仿真并回放波形。';
+  desc.textContent = '复用同一个本机 SpiceOwl Connector（127.0.0.1:8765），即可在 AInalog 内直接调用 Codex / Claude / Gemini / OpenCode 与 MCP 工具协同编辑原理图、运行仿真并回放波形。';
 
   const actions = doc.createElement('div');
   actions.className = 'cg-ai-offline-actions';

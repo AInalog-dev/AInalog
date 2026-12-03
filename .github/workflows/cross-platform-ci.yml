@@ -157,11 +157,11 @@ jobs:
         shell: bash
         run: |
           if [ "${{ runner.os }}" = "Windows" ]; then
-            test -f "Start ChipDock.bat"
+            test -f "Start AInalog.bat"
             test -f "Preview Local.bat"
           else
-            test -x "Start ChipDock.command"
-            bash -n "Start ChipDock.command"
+            test -x "Start AInalog.command"
+            bash -n "Start AInalog.command"
           fi
           python -B tools/dev/launch_connector.py --help
           python -B tools/dev/check_structure.py

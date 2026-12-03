@@ -314,7 +314,7 @@ export function mountImportedLayoutActions({
     saveLibBtn.type='button';
     saveLibBtn.className='cg-import-act-btn is-primary';
     saveLibBtn.textContent='📚 存入电路库';
-    saveLibBtn.title='将带坐标的 RNL 原理图永久保存到本机 ChipDock 电路库（Git 管理，无需 Agent）';
+    saveLibBtn.title='将带坐标的 RNL 原理图永久保存到本机 AInalog 电路库（Git 管理，无需 Agent）';
     saveLibBtn.onclick=()=>openSaveToLibraryDialog();
 
     wrap.append(badge,layoutSelect,relayoutBtn,agentBtn,downloadBtn,saveLibBtn);
