@@ -602,3 +602,116 @@ test('AI panel windows long transcripts, reveals local older items in-place, and
 
   panel.destroy();
 });
+
+test('workflow overlay pins conflict resolution above scroll area and keeps overlay open when clicking conflict ticker', () => {
+  const { doc, win } = createFakeDom();
+  let humanEditing = true;
+  const appliedEvents = [];
+  const sync = createLiveCoDesignSync({
+    initialSteps: [
+      { seq: 1, kind: 'schematic_edit', title: '初始拓扑 (v1)', milestone: { version: 'v1', title: '初始拓扑' } },
+    ],
+    isHumanEditing: () => humanEditing,
+  });
+  sync.onSchematicStep(ev => appliedEvents.push(ev));
+
+  const overlay = mountWorkflowOverlay({ doc, win, liveSync: sync });
+  // Push a schematic edit while humanEditing is true -> triggers pendingConflict
+  sync.pushStep({ seq: 2, kind: 'schematic_edit', title: 'AI 调整 W5 尺寸', changes: [{ summary: 'W5=768u' }] });
+  assert.ok(sync.getState().pendingConflict);
+  assert.equal(appliedEvents.length, 0);
+
+  const ticker = doc.body.queryAll(n => n.id === 'studio-ai-ticker')[0];
+  const tickerMajor = ticker.queryAll(n => n.classList.contains('studio-ai-ticker-major'))[0];
+  assert.match(tickerMajor.textContent, /待处理修改冲突/);
+
+  // First click opens overlay and reveals pinned conflict slot outside scrollable body
+  ticker.click();
+  assert.equal(overlay.isOpen(), true);
+  const conflictSlot = doc.body.queryAll(n => n.classList.contains('cd-wf-conflict-slot'))[0];
+  const overlayBody = doc.body.queryAll(n => n.classList.contains('cd-wf-overlay-body'))[0];
+  assert.equal(conflictSlot.hidden, false);
+  assert.equal(overlayBody.queryAll(n => n.classList.contains('cd-wf-conflict')).length, 0, 'conflict banner should be pinned outside scrollable body');
+
+  // Second click on orange ticker while conflict is pending must NOT close the overlay
+  ticker.click();
+  assert.equal(overlay.isOpen(), true);
+  assert.ok(conflictSlot.classList.contains('is-pulse'));
+
+  // Clicking "应用 AI 修改" resolves conflict, applies schematic step, and hides conflict slot
+  const applyBtn = conflictSlot.queryAll(n => n.dataset?.action === 'apply-workflow-conflict')[0];
+  assert.ok(applyBtn);
+  humanEditing = false;
+  applyBtn.click();
+  assert.equal(sync.getState().pendingConflict, null);
+  assert.equal(appliedEvents.length, 1);
+  assert.equal(conflictSlot.hidden, true);
+
+  overlay.destroy();
+  sync.destroy();
+});
+
+test('workflow overlay auto-follows latest progress at bottom, pauses on scroll-up, and re-engages at bottom or jump button', () => {
+  const { doc, win } = createFakeDom();
+  const sync = createLiveCoDesignSync({
+    initialSteps: [
+      { seq: 1, kind: 'schematic_edit', title: '建立初版 (R1)', milestone: { version: 'R1', title: '建立初版', status: 'done' } },
+      { seq: 2, kind: 'schematic_edit', title: '增大输入对 (R2)', milestone: { version: 'R2', title: '增大输入对', status: 'iterating' } },
+    ],
+  });
+  const overlay = mountWorkflowOverlay({ doc, win, liveSync: sync });
+  const overlayBody = doc.body.queryAll(n => n.classList.contains('cd-wf-overlay-body'))[0];
+  const jumpBtn = doc.body.queryAll(n => n.dataset?.action === 'jump-workflow-latest')[0];
+  overlayBody.clientHeight = 300;
+  overlayBody.scrollHeight = 800;
+
+  // Opening overlay snaps directly to bottom and enables follow-bottom
+  overlay.open();
+  assert.equal(overlay.isFollowingBottom(), true);
+  assert.equal(overlayBody.scrollTop, 800);
+  assert.equal(jumpBtn.hidden, true);
+
+  // New station arrives while at bottom -> auto-scrolls to new bottom height without manual scrolling
+  overlayBody.scrollHeight = 1150;
+  sync.pushStep({ seq: 3, kind: 'schematic_edit', title: '优化余量 (R3)', milestone: { version: 'R3', title: '优化余量', status: 'in_progress' } });
+  assert.equal(overlay.isFollowingBottom(), true);
+  assert.equal(overlayBody.scrollTop, 1150);
+  assert.equal(jumpBtn.hidden, true);
+
+  // User scrolls UP to inspect R1 -> pauses auto-follow and shows jump-to-latest pill
+  overlayBody.scrollTop = 40;
+  overlayBody.dispatchEvent({ type: 'scroll' });
+  assert.equal(overlay.isFollowingBottom(), false);
+  assert.equal(jumpBtn.hidden, false);
+
+  // Another step arrives while user is scrolled up -> preserves reading scrollTop=40 and highlights jump pill
+  overlayBody.scrollHeight = 1480;
+  sync.pushStep({ seq: 4, kind: 'sim_run_done', title: 'R3 仿真完成', sim: { run_id: 'r3-run', status: 'complete' } });
+  assert.equal(overlay.isFollowingBottom(), false);
+  assert.equal(overlayBody.scrollTop, 40);
+  assert.equal(jumpBtn.hidden, false);
+  assert.ok(jumpBtn.classList.contains('has-new'));
+
+  // Clicking jump button re-engages auto-follow and snaps to latest bottom
+  jumpBtn.click();
+  assert.equal(overlay.isFollowingBottom(), true);
+  assert.equal(overlayBody.scrollTop, 1480);
+  assert.equal(jumpBtn.hidden, true);
+
+  // Subsequent new progress auto-follows again
+  overlayBody.scrollHeight = 1820;
+  sync.pushStep({ seq: 5, kind: 'schematic_edit', title: '终版复验 (R4)', milestone: { version: 'R4', title: '终版复验', status: 'pass' } });
+  assert.equal(overlayBody.scrollTop, 1820);
+
+  // Scrolling down to bottom manually also re-engages auto-follow
+  overlayBody.scrollTop = 100;
+  overlayBody.dispatchEvent({ type: 'scroll' });
+  assert.equal(overlay.isFollowingBottom(), false);
+  overlayBody.scrollTop = 1520; // gap = 1820 - 1520 - 300 = 0 <= 40
+  overlayBody.dispatchEvent({ type: 'scroll' });
+  assert.equal(overlay.isFollowingBottom(), true);
+  assert.equal(jumpBtn.hidden, true);
+
+  overlay.destroy();
+  sync.destroy();
+});

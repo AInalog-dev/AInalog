@@ -16,6 +16,7 @@ const TRANSPARENCY_STORAGE_KEY = 'ainalog.workflow-overlay.transparency.v1';
 const DEFAULT_TRANSPARENCY = 84;
 const MIN_TRANSPARENCY = 0;
 const MAX_TRANSPARENCY = 95;
+const BOTTOM_FOLLOW_THRESHOLD_PX = 40;
 
 export function computeOverlayGlassVars(transparencyPercent = DEFAULT_TRANSPARENCY) {
   const raw = Number(transparencyPercent);
@@ -66,13 +67,45 @@ function formatShortClock(ts) {
   }
 }
 
+function createConflictCard(doc, { pendingConflict, liveSync, notify } = {}) {
+  const el = (tag, cls, text) => {
+    const n = doc.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = text;
+    return n;
+  };
+  const conflict = el('div', 'cd-wf-conflict');
+  const titleHint = pendingConflict?.title ? `（${pendingConflict.title}）` : '';
+  conflict.append(el('span', 'cd-wf-conflict-msg', `检测到未保存的手动原理图修改，是否应用 AI 最新更改${titleHint}？`));
+  const acts = el('div', 'cd-wf-conflict-acts');
+  const applyBtn = el('button', 'cd-wf-btn is-primary', '应用 AI 修改');
+  applyBtn.type = 'button';
+  applyBtn.dataset.action = 'apply-workflow-conflict';
+  applyBtn.onclick = () => {
+    const applied = liveSync.applyPendingConflict();
+    if (applied) notify?.(`已应用 AI 修改：${applied.title || '原理图更新'}`);
+  };
+  const skipBtn = el('button', 'cd-wf-btn', '保留手动修改');
+  skipBtn.type = 'button';
+  skipBtn.dataset.action = 'dismiss-workflow-conflict';
+  skipBtn.onclick = () => {
+    liveSync.dismissPendingConflict();
+    notify?.('已保留你的未保存修改。');
+  };
+  acts.append(applyBtn, skipBtn);
+  conflict.append(acts);
+  return { conflict, applyBtn };
+}
+
 export function renderTrainRouteBody(container, {
   doc,
   timeline,
   liveSync = null,
   pendingConflict = null,
+  skipConflictBanner = false,
   notify = null,
   onSelectStep = null,
+  onSelectStation = null,
 } = {}) {
   const el = (tag, cls, text) => {
     const n = doc.createElement(tag);
@@ -85,24 +118,8 @@ export function renderTrainRouteBody(container, {
 
   container.replaceChildren();
 
-  if (pendingConflict && liveSync) {
-    const conflict = el('div', 'cd-wf-conflict');
-    conflict.append(el('span', 'cd-wf-conflict-msg', '检测到未保存的手动原理图修改，是否应用 AI 最新更改？'));
-    const acts = el('div', 'cd-wf-conflict-acts');
-    const applyBtn = el('button', 'cd-wf-btn is-primary', '应用 AI 修改');
-    applyBtn.type = 'button';
-    applyBtn.onclick = () => {
-      const applied = liveSync.applyPendingConflict();
-      if (applied) notify?.(`已应用 AI 修改：${applied.title || '原理图更新'}`);
-    };
-    const skipBtn = el('button', 'cd-wf-btn', '保留手动修改');
-    skipBtn.type = 'button';
-    skipBtn.onclick = () => {
-      liveSync.dismissPendingConflict();
-      notify?.('已保留你的未保存修改。');
-    };
-    acts.append(applyBtn, skipBtn);
-    conflict.append(acts);
+  if (pendingConflict && liveSync && !skipConflictBanner) {
+    const { conflict } = createConflictCard(doc, { pendingConflict, liveSync, notify });
     container.append(conflict);
   }
 
@@ -136,6 +153,7 @@ export function renderTrainRouteBody(container, {
     const lbl = el('span', 'cd-wf-route-lbl', st.version);
     stopBtn.append(dot, lbl);
     stopBtn.onclick = () => {
+      onSelectStation?.(st, idx, stations.length);
       const targetCard = cardRefs.get(st.id);
       if (targetCard && typeof targetCard.scrollIntoView === 'function') {
         targetCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -318,8 +336,19 @@ export function mountWorkflowOverlay({
   headRight.append(alphaCtrl, closeBtn);
   head.append(headLeft, headRight);
 
+  // Pinned non-scrolling conflict banner slot right below the header (never scrolled out of sight)
+  const conflictSlot = el('div', 'cd-wf-conflict-slot');
+  conflictSlot.hidden = true;
+
   const body = el('div', 'cd-wf-overlay-body');
-  overlay.append(head, body);
+
+  // Floating jump-to-latest pill shown only when the user scrolls up away from the bottom
+  const jumpLatestBtn = el('button', 'cd-wf-jump-latest', '↓ 回到最新进度');
+  jumpLatestBtn.type = 'button';
+  jumpLatestBtn.dataset.action = 'jump-workflow-latest';
+  jumpLatestBtn.hidden = true;
+
+  overlay.append(head, conflictSlot, body, jumpLatestBtn);
   doc.body?.append(overlay);
 
   let transparency = DEFAULT_TRANSPARENCY;
@@ -401,12 +430,105 @@ export function mountWorkflowOverlay({
   let aiStatus = { running: false, agentName: 'AI', label: '' };
   let liveSnap = liveSync?.getState?.() || { steps: [], activeStepSeq: null, pendingConflict: null };
   let lastBodySig = '';
+  let lastConflictKey = '';
+  let conflictApplyBtn = null;
+  let followBottom = true;
+  let hasUnseenUpdate = false;
+  let programmaticScroll = false;
+  let scrollRafId = 0;
+  let pulseTimer = null;
   const openListeners = new Set();
 
   function emitOpenChange() {
     for (const fn of openListeners) {
       try { fn(open); } catch {}
     }
+  }
+
+  function isNearBottom() {
+    const sh = Number(body.scrollHeight) || 0;
+    const ch = Number(body.clientHeight) || 0;
+    const st = Number(body.scrollTop) || 0;
+    if (sh <= ch + 2) return true;
+    return (sh - st - ch) <= BOTTOM_FOLLOW_THRESHOLD_PX;
+  }
+
+  function updateJumpButton() {
+    const sh = Number(body.scrollHeight) || 0;
+    const ch = Number(body.clientHeight) || 0;
+    const canScroll = sh > ch + BOTTOM_FOLLOW_THRESHOLD_PX;
+    const show = open && !followBottom && (canScroll || hasUnseenUpdate);
+    jumpLatestBtn.hidden = !show;
+    jumpLatestBtn.classList.toggle('has-new', hasUnseenUpdate);
+    jumpLatestBtn.textContent = hasUnseenUpdate ? '↓ 有新进度 · 回到底部' : '↓ 回到最新进度';
+  }
+
+  function snapToBottom() {
+    if (!open || !followBottom) return;
+    programmaticScroll = true;
+    body.scrollTop = Number(body.scrollHeight) || 0;
+    const strip = body.children?.find?.(c => c?.classList?.contains?.('cd-wf-route-strip')) || null;
+    if (strip && typeof strip.scrollWidth === 'number') {
+      strip.scrollLeft = strip.scrollWidth;
+    }
+    programmaticScroll = false;
+  }
+
+  function scheduleSnapToBottom() {
+    snapToBottom();
+    if (typeof win?.requestAnimationFrame === 'function') {
+      if (scrollRafId && typeof win.cancelAnimationFrame === 'function') {
+        win.cancelAnimationFrame(scrollRafId);
+      }
+      scrollRafId = win.requestAnimationFrame(() => {
+        scrollRafId = 0;
+        snapToBottom();
+        updateJumpButton();
+      });
+    }
+  }
+
+  body.addEventListener('scroll', () => {
+    if (programmaticScroll) return;
+    const near = isNearBottom();
+    followBottom = near;
+    if (near) hasUnseenUpdate = false;
+    updateJumpButton();
+  });
+
+  jumpLatestBtn.onclick = () => {
+    followBottom = true;
+    hasUnseenUpdate = false;
+    scheduleSnapToBottom();
+    updateJumpButton();
+  };
+
+  function pulseConflictSlot() {
+    conflictSlot.classList.remove('is-pulse');
+    clearTimeout(pulseTimer);
+    conflictSlot.classList.add('is-pulse');
+    pulseTimer = setTimeout(() => {
+      pulseTimer = null;
+      conflictSlot.classList.remove('is-pulse');
+    }, 900);
+    conflictApplyBtn?.focus?.();
+  }
+
+  function renderConflictSlot() {
+    const conflict = liveSnap?.pendingConflict || null;
+    const key = conflict ? `${conflict.seq ?? ''}|${conflict.title || ''}` : '';
+    if (key === lastConflictKey && conflictSlot.hidden === !conflict) return;
+    lastConflictKey = key;
+    conflictSlot.replaceChildren();
+    conflictApplyBtn = null;
+    if (!conflict || !liveSync) {
+      conflictSlot.hidden = true;
+      return;
+    }
+    const built = createConflictCard(doc, { pendingConflict: conflict, liveSync, notify });
+    conflictApplyBtn = built.applyBtn;
+    conflictSlot.append(built.conflict);
+    conflictSlot.hidden = false;
   }
 
   function render() {
@@ -427,7 +549,7 @@ export function mountWorkflowOverlay({
     if (hasConflict) {
       tickerMajor.textContent = '待处理修改冲突';
       tickerSep.hidden = false;
-      tickerMinor.textContent = '点击决定是否应用 AI 修改';
+      tickerMinor.textContent = '点击打开顶部确认条决定是否应用 AI 修改';
     } else if (activeSt) {
       tickerMajor.textContent = `${activeSt.version} · ${activeSt.title}`;
       const subText = aiStatus.running && aiStatus.label
@@ -459,9 +581,9 @@ export function mountWorkflowOverlay({
       ? `AI 协同工作流轨迹（${timeline.totalStations} 大站 · ${timeline.totalMinorSteps} 步）`
       : 'AI 协同工作流轨迹';
     headDot.classList.toggle('is-running', isRunning);
+    renderConflictSlot();
 
     const bodySig = JSON.stringify({
-      conflict: Boolean(liveSnap?.pendingConflict),
       activeSeq: liveSnap?.activeStepSeq ?? null,
       stations: timeline.stations.map(s => [
         s.id, s.version, s.title, s.status, s.reasonUnmet, s.circuitChanges,
@@ -469,34 +591,72 @@ export function mountWorkflowOverlay({
         s.minorSteps.length, s.minorSteps[s.minorSteps.length - 1]?.title || '',
       ]),
     });
-    if (bodySig === lastBodySig) return;
+    if (bodySig === lastBodySig) {
+      updateJumpButton();
+      return;
+    }
+    const hadContent = Boolean(body.children?.length);
+    const prevScrollTop = Number(body.scrollTop) || 0;
+    const shouldFollow = !hadContent || followBottom || isNearBottom();
     lastBodySig = bodySig;
 
     renderTrainRouteBody(body, {
       doc,
       timeline,
       liveSync,
-      pendingConflict: liveSnap?.pendingConflict || null,
+      pendingConflict: null,
+      skipConflictBanner: true,
       notify,
+      onSelectStation: (_st, idx, total) => {
+        followBottom = idx >= total - 1;
+        if (followBottom) hasUnseenUpdate = false;
+        updateJumpButton();
+      },
     });
+
+    if (shouldFollow) {
+      followBottom = true;
+      hasUnseenUpdate = false;
+      scheduleSnapToBottom();
+    } else {
+      programmaticScroll = true;
+      body.scrollTop = prevScrollTop;
+      programmaticScroll = false;
+      hasUnseenUpdate = true;
+    }
+    updateJumpButton();
   }
 
   function setOpen(next) {
     const target = Boolean(next);
     if (open === target) return open;
     open = target;
-    if (open && !hasCustomPos) {
-      overlay.style.left = '50%';
-      overlay.style.top = '46px';
-      overlay.style.transform = 'translateX(-50%)';
+    if (open) {
+      followBottom = true;
+      hasUnseenUpdate = false;
+      if (!hasCustomPos) {
+        overlay.style.left = '50%';
+        overlay.style.top = '46px';
+        overlay.style.transform = 'translateX(-50%)';
+      }
     }
     lastBodySig = '';
+    lastConflictKey = '';
     render();
     emitOpenChange();
     return open;
   }
 
-  ticker.onclick = () => setOpen(!open);
+  ticker.onclick = () => {
+    if (liveSnap?.pendingConflict) {
+      if (!open) {
+        setOpen(true);
+      }
+      pulseConflictSlot();
+      return;
+    }
+    setOpen(!open);
+  };
   closeBtn.onclick = () => setOpen(false);
 
   const offLive = liveSync?.subscribe?.((snap) => {
@@ -511,6 +671,7 @@ export function mountWorkflowOverlay({
     open: () => setOpen(true),
     close: () => setOpen(false),
     isOpen: () => open,
+    isFollowingBottom: () => followBottom,
     getTransparency: () => transparency,
     setTransparency: (pct) => applyTransparency(pct, { persist: true }),
     setAiActivity(next = {}) {
@@ -531,6 +692,10 @@ export function mountWorkflowOverlay({
     },
     destroy() {
       offLive?.();
+      clearTimeout(pulseTimer);
+      if (scrollRafId && typeof win?.cancelAnimationFrame === 'function') {
+        win.cancelAnimationFrame(scrollRafId);
+      }
       win?.removeEventListener?.('pointermove', onPointerMove);
       win?.removeEventListener?.('pointerup', onPointerUp);
       openListeners.clear();

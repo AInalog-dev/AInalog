@@ -339,7 +339,7 @@ export async function mountStudio({ui:providedUI}={}) {
   function showEnvironment(){showSpiceOwl({page:'hosts'});}
   renderSimulationPage();
   let libraryManager=null,verilogaPanel=null,verilogaJump=null,schematicSidebar=null,schematicEditor=null,importedLayoutActions=null,aiLoader=null,versionLoader=null;
-  let liveSync=null,workflowOverlay=null,schematicOverlay=null,panelReportTimer=null,lastPanelReportSig='';
+  let liveSync=null,workflowOverlay=null,schematicOverlay=null,panelReportTimer=null,lastPanelReportSig='',agentSchematicApplying=0;
   const offPanelLayout=ui.onPanelLayoutChange?.(panelState=>{
     const sig=JSON.stringify(panelState||null);
     if(sig===lastPanelReportSig)return;
@@ -358,7 +358,7 @@ export async function mountStudio({ui:providedUI}={}) {
   host.getSchematicDcState=()=>schematicOverlay.getDcState();
   liveSync=createLiveCoDesignSync({
     initialSteps:otaResults?.codesign_steps||[],
-    isHumanEditing:()=>Boolean(dirtyPaths().length||unappliedPaths().length||schematicEditor?.isDirty?.()),
+    isHumanEditing:()=>!agentSchematicApplying&&Boolean(dirtyPaths().length||unappliedPaths().length||schematicEditor?.isDirty?.()),
   });
   host.liveSync=liveSync;
   workflowOverlay=mountWorkflowOverlay({doc:document,win:window,liveSync,notify:ui.notify});
@@ -369,26 +369,32 @@ export async function mountStudio({ui:providedUI}={}) {
     if(!text.trim())return false;
     const targetFile=String(patch.file_name||'').trim();
     const targetCell=String(patch.cell_name||'').trim();
-    if(referenceActive()&&(!targetFile||targetFile==='five-t-ota.scs'||targetCell==='five_t_ota')){
-      source=text;
-      hash=await sha256(source);
-      await openSource(referenceSource(source),false,undefined,false,null,null,true);
-      context={...context,file:{...context.file,currentTextSha256:hash,dirty:true}};emit();
-      schematicSidebar?.refresh();
-      ui.notify('AI 已实时更新当前 5T-OTA 原理图源码。');
-      void reportSchematicStatus({layoutMode:'reference',text:source,sourceSha256:hash});
-      return true;
+    agentSchematicApplying+=1;
+    try{
+      if(referenceActive()&&(!targetFile||targetFile==='five-t-ota.scs'||targetCell==='five_t_ota')){
+        source=text;
+        hash=await sha256(source);
+        await openSource(referenceSource(source),false,undefined,false,null,null,true);
+        schematicEditor?.resetBaselines();
+        context={...context,file:{...context.file,currentTextSha256:hash,dirty:false}};emit();
+        schematicSidebar?.refresh();
+        ui.notify('AI 已实时更新当前 5T-OTA 原理图源码。');
+        void reportSchematicStatus({layoutMode:'reference',text:source,sourceSha256:hash});
+        return true;
+      }
+      return await handleSpiceOwlImportRnl({
+        text,
+        file_name:targetFile||importedProject?.fileName||(targetCell?`${targetCell}.scs`:'agent_circuit.scs'),
+        project_name:String(patch.project_name||importedProject?.name||targetCell||'Agent Circuit'),
+        cell_name:targetCell||importedProject?.cellName||'',
+        support_files:importedProject?.supportFiles||{},
+        ssh_target:importedProject?.sshTarget||null,
+        remote_path:importedProject?.remotePath||null,
+        from_schematic:true,
+      },{fromAgent:true});
+    }finally{
+      agentSchematicApplying=Math.max(0,agentSchematicApplying-1);
     }
-    return handleSpiceOwlImportRnl({
-      text,
-      file_name:targetFile||importedProject?.fileName||(targetCell?`${targetCell}.scs`:'agent_circuit.scs'),
-      project_name:String(patch.project_name||importedProject?.name||targetCell||'Agent Circuit'),
-      cell_name:targetCell||importedProject?.cellName||'',
-      support_files:importedProject?.supportFiles||{},
-      ssh_target:importedProject?.sshTarget||null,
-      remote_path:importedProject?.remotePath||null,
-      from_schematic:true,
-    },{fromAgent:true});
   }
   async function handleEditDesignVarsFromAgent(edits,opts={}){
     const list=Array.isArray(edits)?edits:[];
@@ -413,52 +419,70 @@ export async function mountStudio({ui:providedUI}={}) {
       ui.notify('未在当前原理图中匹配到指定设计变量。',{kind:'warning'});
       return false;
     }
-    if(referenceActive()){
-      source=currentText;
-      hash=await sha256(source);
-      await openSource(referenceSource(source),false,undefined,false,null,null,true);
-      context={...context,file:{...context.file,currentTextSha256:hash,dirty:true}};emit();
-    }else if(importedProject){
-      const nextSrc=buildImportedRnlSource({
-        entryPath:importedProject.fileName,
-        fileName:importedProject.fileName,
-        text:currentText,
-        supportFiles:importedProject.supportFiles||{},
-        rnlSnapshot:importedProject.rnlSnapshot||null,
-      });
-      await openSource(nextSrc,false,undefined,false,null,null,false);
-      importedProject={...importedProject,text:currentText,rnlSnapshot:nextSrc.snapshot};
-      saveImportedSnapshot(importedProject);
-      const textHash=await sha256(currentText);
-      context={...context,file:{...context.file,currentTextSha256:textHash,dirty:true}};emit();
-      fit();
-      requestAnimationFrame(()=>{try{fit();}catch{}});
-    }else if(activeLibrary?.bundle?.source){
-      const snap={...(activeLibrary.bundle.source.snapshot||{})};
-      snap[activeLibrary.bundle.source.path]=currentText;
-      const nextSrc={...activeLibrary.bundle.source,snapshot:snap};
-      await openSource(nextSrc,false,undefined,false,null,null,false);
-      activeLibrary={...activeLibrary,bundle:{...activeLibrary.bundle,text:currentText,source:nextSrc}};
-      const textHash=await sha256(currentText);
-      context={...context,file:{...context.file,currentTextSha256:textHash,dirty:true}};emit();
-      fit();
-      requestAnimationFrame(()=>{try{fit();}catch{}});
+    agentSchematicApplying+=1;
+    try{
+      if(referenceActive()){
+        source=currentText;
+        hash=await sha256(source);
+        await openSource(referenceSource(source),false,undefined,false,null,null,true);
+        schematicEditor?.resetBaselines();
+        context={...context,file:{...context.file,currentTextSha256:hash,dirty:false}};emit();
+      }else if(importedProject){
+        const nextSrc=buildImportedRnlSource({
+          entryPath:importedProject.fileName,
+          fileName:importedProject.fileName,
+          text:currentText,
+          supportFiles:importedProject.supportFiles||{},
+          rnlSnapshot:importedProject.rnlSnapshot||null,
+        });
+        await openSource(nextSrc,false,undefined,false,null,null,true);
+        importedProject={...importedProject,text:currentText,rnlSnapshot:nextSrc.snapshot};
+        saveImportedSnapshot(importedProject);
+        schematicEditor?.resetBaselines();
+        const textHash=await sha256(currentText);
+        context={...context,file:{...context.file,currentTextSha256:textHash,dirty:false}};emit();
+        fit();
+        requestAnimationFrame(()=>{try{fit();}catch{}});
+      }else if(activeLibrary?.bundle?.source){
+        const snap={...(activeLibrary.bundle.source.snapshot||{})};
+        snap[activeLibrary.bundle.source.path]=currentText;
+        const nextSrc={...activeLibrary.bundle.source,snapshot:snap};
+        await openSource(nextSrc,false,undefined,false,null,null,true);
+        activeLibrary={...activeLibrary,bundle:{...activeLibrary.bundle,text:currentText,source:nextSrc}};
+        schematicEditor?.resetBaselines();
+        const textHash=await sha256(currentText);
+        context={...context,file:{...context.file,currentTextSha256:textHash,dirty:false}};emit();
+        fit();
+        requestAnimationFrame(()=>{try{fit();}catch{}});
+      }
+      schematicSidebar?.refresh();
+      syncActiveCircuitToSpiceOwl();
+      ui.notify(`AI 已更新设计变量：${applied.join(', ')}（已保留原理图布局坐标并同步至仿真器）。`);
+      void reportSchematicStatus({actionRevision:Number(opts?.actionRevision)||0});
+      return true;
+    }finally{
+      agentSchematicApplying=Math.max(0,agentSchematicApplying-1);
     }
-    schematicSidebar?.refresh();
-    syncActiveCircuitToSpiceOwl();
-    ui.notify(`AI 已更新设计变量：${applied.join(', ')}（已保留原理图布局坐标并同步至仿真器）。`);
-    void reportSchematicStatus({actionRevision:Number(opts?.actionRevision)||0});
-    return true;
   }
   async function handleChipDockAction(action){
     if(!action||typeof action!=='object')return false;
     const op=String(action.operation||'');
     const actionRevision=Number.isInteger(Number(action.revision))&&Number(action.revision)>0?Number(action.revision):0;
     if(op==='new_project'){
-      return handleSpiceOwlImportRnl({...(action.payload||action),clean:true},{fromAgent:true,clean:true,actionRevision});
+      agentSchematicApplying+=1;
+      try{
+        return await handleSpiceOwlImportRnl({...(action.payload||action),clean:true},{fromAgent:true,clean:true,actionRevision});
+      }finally{
+        agentSchematicApplying=Math.max(0,agentSchematicApplying-1);
+      }
     }
     if(op==='load_rnl'){
-      return handleSpiceOwlImportRnl(action.payload||action,{fromAgent:true,actionRevision});
+      agentSchematicApplying+=1;
+      try{
+        return await handleSpiceOwlImportRnl(action.payload||action,{fromAgent:true,actionRevision});
+      }finally{
+        agentSchematicApplying=Math.max(0,agentSchematicApplying-1);
+      }
     }
     if(op==='switch_project'){
       if(action.import_rnl?.text){
