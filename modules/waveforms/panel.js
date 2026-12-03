@@ -365,8 +365,8 @@ export function mountWaveformPanel(root,{contextAdapter,api,maxTraces=16,followS
         const [a,b]=windowRange,domain=t.signal.domain||[a,b],lo=Math.max(a,domain[0]),hi=Math.min(b,domain[1]);
         const covers=data=>data?.points?.length&&data.points[0][0]<=lo&&data.points.at(-1)[0]>=hi;
         const data=!covers(t.data)&&covers(t.overview)?t.overview:t.data;
-        const key=JSON.stringify([windowRange,width]);let cached=drawCache.get(data);
-        if(cached?.key!==key){cached={key,points:displayEnvelope(data.points,...windowRange,Math.max(1,Math.min(1800,Math.round(right-left))))};drawCache.set(data,cached);}
+        const key=JSON.stringify([windowRange,width,useLogX]);let cached=drawCache.get(data);
+        if(cached?.key!==key){cached={key,points:displayEnvelope(data.points,...windowRange,Math.max(1,Math.min(1800,Math.round(right-left))),{logX:useLogX})};drawCache.set(data,cached);}
         vectors.set(t,cached.points);
         for(const p of cached.points){low=Math.min(low,p[1]*t.scale);high=Math.max(high,p[1]*t.scale);}
       }

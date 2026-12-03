@@ -274,6 +274,7 @@ export async function mountStudio({ui:providedUI}={}) {
       supportFiles:msg.support_files&&typeof msg.support_files==='object'?msg.support_files:{},
       sshTarget:msg.ssh_target||null,
       remotePath:msg.remote_path||null,
+      clean,
       fromSchematic:clean?inferredRnl:Boolean(msg.from_schematic??inferredRnl),
       maestroApplied:clean?false:Boolean(msg.maestro_applied),
       maestroConfig:clean?null:(msg.maestro_config||null),

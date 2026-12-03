@@ -20,3 +20,9 @@ test('multiple frame requests draw once; disposing cancels pending work',()=>{
  const callbacks=[...pending.values()];pending.clear();callbacks.forEach(fn=>fn());assert.equal(draws,1);
  scheduler.schedule();scheduler.dispose();assert.equal(pending.size,0);scheduler.schedule();assert.equal(pending.size,0);
 });
+test('log-frequency displayEnvelope preserves decade curve points without collapsing low decades into bucket 0',()=>{
+ const pts=Array.from({length:321},(_,i)=>{const f=10*10**(i/40);const db=20*Math.log10(600/Math.hypot(1,f/3e5));return [f,db];});
+ const shown=displayEnvelope(pts,10,1e9,600,{logX:true});
+ const below1MHz=shown.filter(p=>p[0]<1e6);
+ assert(below1MHz.length>=150,`expected >=150 low-decade points preserved, got ${below1MHz.length}`);
+});
