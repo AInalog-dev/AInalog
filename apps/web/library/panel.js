@@ -960,7 +960,14 @@ export function mountLibraryManager({
     open.textContent=busy?'正在打开…':exact.view?.id==='veriloga'?'打开 Verilog-A 代码':exact.view?.id==='symbol'?'打开符号视图':exact.view?.kind==='rnl'?'打开原理图':'查看文件';open.disabled=busy||loading||crudBusy||!exact.view;
     refresh.disabled=reference.disabled=search.disabled=archiveToggle.disabled=busy||loading||crudBusy;close.disabled=busy||crudBusy;
     const hiddenArchiveNote=archivedMeta.total>0&&!archiveToggle.checked&&!search.value.trim()?`（已隐藏 ${archivedMeta.total} 项历史归档）`:'';
-    if(!busy&&!loading&&loaded)status.textContent=`${filtered.length} 个本地项目 · ${filtered.reduce((n,l)=>n+l.cells.length,0)} 个单元${hiddenArchiveNote}${usingLiveCatalog?' · 本机实时目录':''}`+(errors.length?` · ${errors.length} 个库读取失败：${errors.map(x=>x.name+'：'+x.message).join('；')}`:'');
+    status.title=usingLiveCatalog?(liveCapabilities?.workspace_dir||''):'';
+    if(!busy&&!loading&&loaded){
+      if(usingLiveCatalog&&!data.length&&!search.value.trim()&&!errors.length){
+        status.textContent='当前本机电路库工作区为空，可点击「+ 新建电路库」创建，或点击「打开 5T-OTA」查看内置示例。';
+      }else{
+        status.textContent=`${filtered.length} 个本地项目 · ${filtered.reduce((n,l)=>n+l.cells.length,0)} 个单元${hiddenArchiveNote}${usingLiveCatalog?' · 本机实时目录':''}`+(errors.length?` · ${errors.length} 个库读取失败：${errors.map(x=>x.name+'：'+x.message).join('；')}`:'');
+      }
+    }
     if(activeScope==='remote')renderRemotePane();
   }
   async function load({force=false}={}){
