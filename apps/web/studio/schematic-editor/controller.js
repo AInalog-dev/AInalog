@@ -74,7 +74,7 @@ export function mountSchematicEditor({
   notify=()=>{},
 }={}){
   const canvas=document.getElementById('canvas');
-  if(!canvas)return {refresh(){},resetBaselines(){},openSourceEditor(){},openSavePr(){},openInstancePicker(){},showShortcutsHelp(){},isDirty:()=>false,destroy(){}};
+  if(!canvas)return {refresh(){},resetBaselines(){},openSourceEditor(){},openSavePr(){},openInstancePicker(){},showShortcutsHelp(){},undo(){},redo(){},canUndo:()=>false,canRedo:()=>false,isDirty:()=>false,destroy(){}};
 
   const css=document.createElement('link');
   css.rel='stylesheet';
@@ -1207,6 +1207,10 @@ export function mountSchematicEditor({
     openSavePr,
     openInstancePicker,
     showShortcutsHelp,
+    undo:()=>handleUndo(),
+    redo:()=>handleRedo(),
+    canUndo:()=>{const info=activeFileInfo();return Boolean(info&&undoStacks.get(info.canonicalPath)?.length);},
+    canRedo:()=>{const info=activeFileInfo();return Boolean(info&&redoStacks.get(info.canonicalPath)?.length);},
     isDirty:anyDirty,
     destroy(){
       disposed=true;

@@ -7,10 +7,12 @@ import {startPool} from '../vendor/rnl-viewer/pool.js';
 import {startUsages} from '../vendor/rnl-viewer/usages.js';
 import {startNetlistColors} from '../vendor/rnl-viewer/netlist-colors.js';
 import {setBackground} from '../vendor/rnl-viewer/background.js';
-import {command,isChecked,setCheck,startCommands} from '../vendor/rnl-viewer/commands.js';
+import {command,isChecked,isEnabled,setCheck,startCommands} from '../vendor/rnl-viewer/commands.js';
+import {modal} from '../vendor/rnl-viewer/dialog.js';
 import {gridState,setGrid} from '../vendor/rnl-viewer/grid.js';
 import {setHoverNames} from '../vendor/rnl-viewer/hover.js';
-import {showMenuBar} from '../vendor/rnl-viewer/menubar.js';
+import {opens} from '../vendor/rnl-viewer/subcircuits.js';
+import {mountStudioMenuBar} from './menubar.js';
 import {setIndexHeight,setPane,setProblems,setProblemsHeight,setShowFailed,setSidebar,setSidebarWidth,phone,lowPhone} from '../vendor/rnl-viewer/panels.js';
 import {setSemanticsOnly,setRnlOnly} from '../vendor/rnl-viewer/text.js';
 import {renderUnplaced} from '../vendor/rnl-viewer/unplaced.js';
@@ -32,7 +34,15 @@ async function start(){
   // Pool/core preparation and command metadata have independent inputs.
   // Suppress upstream external public-package catalog errors in offline/self-contained CircuitGit builds.
   window.addEventListener('public-package-status',event=>{if(/unavailable|catalog/i.test(String(event.detail||'')))event.stopImmediatePropagation();},true);
-  await Promise.all([startCommands(),startPool()]);showMenuBar(true);
+  await Promise.all([startCommands(),startPool()]);
+  const menuBar=mountStudioMenuBar({
+    bar:document.getElementById('menubar'),
+    runCommand:command,
+    isChecked,
+    isEnabled:id=>id==='descend'?opens(selected)!==null:id==='ascend'?path.length>0:isEnabled(id),
+    isModalOpen:modal,
+  });
+  menuBar.show(true);
   document.getElementById('sidebar').addEventListener('contextmenu',event=>{if(!event.target.closest('input,textarea,select,[contenteditable]'))event.preventDefault();});
-  window.viewer={get doc(){return doc;},get level(){return current;},get path(){return path.map(step=>({...step}));},get selected(){return selected;},command,checked:isChecked,get grid(){return gridState();},menuBar:showMenuBar,get edits(){return {unsaved:dirtyPaths(),unapplied:unappliedPaths()};}};
+  window.viewer={get doc(){return doc;},get level(){return current;},get path(){return path.map(step=>({...step}));},get selected(){return selected;},command,checked:isChecked,get grid(){return gridState();},menuBar:menuBar.show,get edits(){return {unsaved:dirtyPaths(),unapplied:unappliedPaths()};}};
 }

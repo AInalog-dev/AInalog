@@ -14,8 +14,9 @@ import {detectNetlistDialect} from '../studio/rnl-autolayout/prepare.js';
 import {whenVisible} from '../studio/lazy-slot.js';
 import {importWithRetry} from '../studio/import-retry.js';
 import {mountWorkflowLink} from '../studio/workflow-link.js';
+import {mountStudioMenuBar} from '../studio/menubar.js';
 import {openSource,showBuilt,adoptSource,isLoading} from '../vendor/rnl-viewer/open.js';
-import {doc,current,selected} from '../vendor/rnl-viewer/state.js';
+import {doc,current,path,selected} from '../vendor/rnl-viewer/state.js';
 import {dirtyPaths,unappliedPaths,resetBuffers,hasBuffer,fileText} from '../vendor/rnl-viewer/edits.js';
 import {shell} from '../vendor/rnl-viewer/shell.js';
 import {sourceOpened} from '../vendor/rnl-viewer/pool.js';
@@ -24,7 +25,8 @@ import {fit,view} from '../vendor/rnl-viewer/drawing.js';
 import {hitsAt} from '../vendor/rnl-viewer/hits.js';
 import {select as selectRnlObject} from '../vendor/rnl-viewer/selection.js';
 import {setPane,setSidebar} from '../vendor/rnl-viewer/panels.js';
-import {registerStudioCommand} from '../vendor/rnl-viewer/commands.js';
+import {command,isChecked,isEnabled,registerStudioCommand} from '../vendor/rnl-viewer/commands.js';
+import {modal} from '../vendor/rnl-viewer/dialog.js';
 import {setBackground} from '../vendor/rnl-viewer/background.js';
 import {sha256} from '../core.js';
 import {reference,referenceWindow} from './reference.js';
@@ -44,7 +46,7 @@ import {applyDesignVariableEdit,createLiveCoDesignSync,parseDesignVariables} fro
 import {mountSchematicLiveOverlay} from '../studio/schematic-editor/live-diff.js';
 import {mountLiveActivityStrip} from '../studio/live-activity.js';
 import {confirmLeave} from '../vendor/rnl-viewer/editor.js';
-import {enterRoot} from '../vendor/rnl-viewer/subcircuits.js';
+import {enterRoot,opens} from '../vendor/rnl-viewer/subcircuits.js';
 
 const REPO='https://github.com/ChipDock-dev/ChipDock';
 const RUN='ota-5t-ngspice-v2';
@@ -74,6 +76,26 @@ function ensureStylesheetLink(url){
 export async function mountStudio({ui:providedUI}={}) {
   ensureStylesheetLink(new URL('./style.css',import.meta.url));
   const ui=providedUI||await createLayout();document.body.classList.add('circuitgit-demo');document.title='ChipDock';
+  // If booted via vendored RNL index.html?studio=1, replace the vendor menubar with the streamlined host menubar.
+  const existingBar=document.getElementById('menubar');
+  if(existingBar&&!existingBar.dataset.studioMenubar){
+    window.viewer?.menuBar?.(false);
+    const replacementBar=document.createElement('nav');
+    replacementBar.id='menubar';
+    replacementBar.className='menubar';
+    replacementBar.setAttribute('role','menubar');
+    replacementBar.setAttribute('aria-label','Menu bar');
+    existingBar.replaceWith(replacementBar);
+    const hostMenuBar=mountStudioMenuBar({
+      bar:replacementBar,
+      runCommand:command,
+      isChecked,
+      isEnabled:id=>id==='descend'?opens(selected)!==null:id==='ascend'?path.length>0:isEnabled(id),
+      isModalOpen:modal,
+    });
+    hostMenuBar.show(true);
+    if(window.viewer)window.viewer.menuBar=hostMenuBar.show;
+  }
   // Dockview can temporarily detach inactive tab containers. Resolve owned controls
   // within their panel roots, including while restoring a saved layout.
   const $=id=>document.getElementById(id)||Object.values(ui.slots).map(slot=>slot.element?.querySelector('#'+id)).find(Boolean);
@@ -299,7 +321,6 @@ export async function mountStudio({ui:providedUI}={}) {
     if(opts.expand)void spiceowlPanel.expand(opts);
   }
   function showEnvironment(){showSpiceOwl({page:'hosts'});}
-  function showRuns(){showSpiceOwl({page:'overview'});}
   renderSimulationPage();
   let libraryManager=null,verilogaPanel=null,verilogaJump=null,schematicSidebar=null,schematicEditor=null,importedLayoutActions=null,aiLoader=null,versionLoader=null;
   let liveActivityStrip=null,liveSync=null,schematicOverlay=null;
@@ -631,15 +652,10 @@ export async function mountStudio({ui:providedUI}={}) {
     setMode(value);
     ui.notify(value==='voltage'?'电压探针已开启：点击节点（如 vinp / vout / tail）在 TRAN 中高亮查看，或随时右键节点直接绘图；Esc 退出。':'电流探针已开启：点击晶体管（M1–M5 / Mb）查看电流与工作点；Esc 退出。');
   },checked:()=>mode===value});
-  register({id:'plot.exit',menu:'plot',label:'退出探针 (Esc)',run:()=>setMode('none')});
+  register({id:'plot.exit',menu:'plot',label:'退出探针',enabled:()=>mode!=='none',run:()=>setMode('none')});
   register({id:'window.reset',menu:'window',label:'恢复默认布局',run:()=>ui.resetLayout()});
-  register({id:'project.versions',menu:'project',label:'电路版本历史',run:async()=>{ui.slots.versions.setVisible(true);const versions=await versionLoader.ensure();await versions.activate();}});
-  register({id:'project.source',menu:'project',label:'查看 / 下载当前网表',run:()=>showSource()});
-  register({id:'simulation.spiceowl',menu:'simulation',label:'展开完整 SpiceOwl 仿真窗口',run:()=>showSpiceOwl({expand:true,page:'hosts'})});
-  register({id:'simulation.local',menu:'simulation',label:'如何连接本地仿真',run:()=>showGuide()});
-  register({id:'simulation.environment',menu:'simulation',label:'连接服务器与匹配 PDK',run:showEnvironment});
-  register({id:'simulation.runs',menu:'simulation',label:'运行记录与波形',run:showRuns});
-  register({id:'window.help.demo',menu:'help',label:'ChipDock 演示与本地使用',run:()=>showGuide()});
+  register({id:'project.source',menu:'project',label:'查看 / 编辑网表源码…',run:()=>showSource()});
+  register({id:'window.help.demo',menu:'help',label:'关于 ChipDock',run:()=>showGuide()});
   attachSchematicProbeControls({
     canvasHost:document.getElementById('canvas'),
     getDoc:()=>doc,
@@ -823,9 +839,11 @@ export async function mountStudio({ui:providedUI}={}) {
     },
     notify:ui.notify,
   });
-  register({id:'project.save_pr',menu:'project',label:'提交 Pull Request (Ctrl+S)…',run:()=>schematicEditor?.openSavePr()});
-  register({id:'help.schematic_shortcuts',menu:'help',label:'原理图编辑快捷键…',run:()=>schematicEditor?.showShortcutsHelp()});
-  register({id:'window.veriloga',menu:'window',label:'Verilog-A 行为模型代码',run:()=>{ui.slots.veriloga.setVisible(true);void libraryManager.ensureLoaded().then(syncAvailableVerilogA).catch(()=>{});syncAvailableVerilogA();}});
+  register({id:'edit.undo',menu:'edit',label:'撤销',enabled:()=>Boolean(schematicEditor?.canUndo?.()),run:()=>schematicEditor?.undo()});
+  register({id:'edit.redo',menu:'edit',label:'重做',enabled:()=>Boolean(schematicEditor?.canRedo?.()),run:()=>schematicEditor?.redo()});
+  register({id:'edit.insert_instance',menu:'edit',label:'插入器件…',enabled:()=>Boolean(doc),run:()=>schematicEditor?.openInstancePicker()});
+  register({id:'project.save_pr',menu:'project',label:'提交 Pull Request…',run:()=>schematicEditor?.openSavePr()});
+  register({id:'help.schematic_shortcuts',menu:'help',label:'原理图快捷键…',run:()=>schematicEditor?.showShortcutsHelp()});
   let nextOpenSkipConfirm=false;
   host.openLibraryManager=()=>libraryManager.show();
   host.openProjectCanvas=async({libraryId,cellId,skipConfirm=false}={})=>{
@@ -845,12 +863,8 @@ export async function mountStudio({ui:providedUI}={}) {
       nextOpenSkipConfirm=prev;
     }
   };
-  for(const id of ['studio-project','studio-entry']){const label=$(id)?.closest('label');if(label){label.classList.add('demo-library-trigger');label.title='点击浏览并切换公开电路库';label.addEventListener('click',()=>libraryManager.show());}}
-  register({id:'project.import.local',menu:'project',label:'导入本地网表 / 文件夹…',run:()=>projectImporter?.openLocal()});
-  register({id:'project.import.ssh',menu:'project',label:'从 SSH 服务器导入网表…',run:()=>projectImporter?.openSsh()});
-  register({id:'project.library',menu:'project',label:'Library Manager（本地电路库）…',run:()=>libraryManager.openLocal()});
-  register({id:'project.library.remote',menu:'project',label:'Library Manager（远端 Virtuoso / SSH 服务器库）…',run:()=>libraryManager.openRemote()});
-  register({id:'project.reference',menu:'project',label:'返回 5T-OTA 示例',run:openReference});
+  for(const id of ['studio-project','studio-entry']){const label=$(id)?.closest('label');if(label){label.classList.add('demo-library-trigger');label.title='点击打开电路库';label.addEventListener('click',()=>libraryManager.show());}}
+  register({id:'project.library',menu:'project',label:'电路库…',run:()=>libraryManager.show()});
   function stopReference(){
     onboardingWaves=false;
     setMode('none');referenceObserver?.disconnect();referenceObserver=null;multiStripMount=null;waveformMount?.destroy();waveformMount=null;plotController=null;schematicOverlay.setAnnotations(null);schematicOverlay.setDcAnnotation(null);
