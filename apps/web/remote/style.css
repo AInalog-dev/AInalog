@@ -527,6 +527,35 @@
   color: var(--cd-muted, #60767e);
 }
 .cg-so-ai-note.is-error { background: var(--cd-err-soft, #fef2f0); color: var(--cd-err-ink, #8f281c); }
+.cg-so-ai-recovery {
+  flex: none;
+  display: grid;
+  gap: 6px;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--cd-warn-line, #ebd2a2);
+  background: var(--cd-warn-soft, #fef7e8);
+  color: var(--cd-warn-ink, #7c4d10);
+  font-size: 11.5px;
+}
+.cg-so-ai-recovery-head strong {
+  font-size: 12px;
+  font-weight: 650;
+}
+.cg-so-ai-recovery-desc {
+  margin: 0;
+  line-height: 1.45;
+}
+.cg-so-ai-recovery-meta {
+  font: 10.5px/1.4 var(--cd-font-mono, ui-monospace, monospace);
+  opacity: 0.9;
+}
+.cg-so-ai-recovery-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  cursor: pointer;
+}
 .cg-so-ai-approvals {
   flex: none;
   display: grid;

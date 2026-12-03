@@ -145,6 +145,10 @@ export function mountSpiceOwlAiPanel(container, {
   const note = el('p', 'cg-so-ai-note');
   note.hidden = true;
 
+  const recoveryBox = el('div', 'cg-so-ai-recovery');
+  recoveryBox.setAttribute('role', 'alert');
+  recoveryBox.hidden = true;
+
   const approvalsBox = el('div', 'cg-so-ai-approvals');
   approvalsBox.hidden = true;
 
@@ -187,7 +191,7 @@ export function mountSpiceOwlAiPanel(container, {
   aside.hidden = true;
 
   bodyWrap.append(chatCol, aside);
-  root.append(head, threadsDrawer, historyDrawer, settingsDrawer, note, approvalsBox, bodyWrap);
+  root.append(head, threadsDrawer, historyDrawer, settingsDrawer, note, recoveryBox, approvalsBox, bodyWrap);
   container.replaceChildren(root);
 
   // --- State ---
@@ -199,6 +203,9 @@ export function mountSpiceOwlAiPanel(container, {
   let threadsOpen = false;
   let historyOpen = false;
   let fullAccessConfirm = false;
+  let recoverySnapshot = null;
+  let recoveryLoading = false;
+  let recoveryConfirmed = false;
 
   let backends = [];
   let selectedBackend = '';
@@ -935,24 +942,28 @@ export function mountSpiceOwlAiPanel(container, {
     mcpModeBtn.setAttribute('aria-pressed', String(isMcp));
 
     const connected = Boolean(status?.connected);
+    const needsRecovery = Boolean(status?.recovery_required);
     if (isMcp) {
       const mcpReady = Boolean(currentMcpClient()?.configured);
       statusPill.textContent = `${activeAgentName()} · ${mcpReady ? 'MCP 已接入' : 'MCP 待连'}`;
       statusPill.dataset.state = mcpReady ? 'ok' : 'idle';
     } else {
-      const stateText = status?.state === 'awaiting_approval'
-        ? '待批准'
-        : isRunning()
-          ? '思考中…'
-          : connected
-            ? '已就绪'
-            : '待启动';
+      const stateText = needsRecovery
+        ? '待恢复'
+        : status?.state === 'awaiting_approval'
+          ? '待批准'
+          : isRunning()
+            ? '思考中…'
+            : connected
+              ? '已就绪'
+              : '待启动';
       statusPill.textContent = `${activeAgentName()} · ${stateText}`;
-      statusPill.dataset.state = status?.state === 'awaiting_approval' ? 'warn' : connected ? 'ok' : 'idle';
+      statusPill.dataset.state = (needsRecovery || status?.state === 'awaiting_approval') ? 'warn' : connected ? 'ok' : 'idle';
     }
 
+    newChatBtn.disabled = busy || isRunning() || needsRecovery;
     stopBtn.hidden = isMcp || !isRunning();
-    sendBtn.disabled = busy || isRunning();
+    sendBtn.disabled = busy || isRunning() || (!isMcp && needsRecovery);
     input.disabled = false;
     input.placeholder = '向本机 AI 提问或协作调试当前电路（Enter 发送，Shift+Enter 换行）…';
 
@@ -966,6 +977,7 @@ export function mountSpiceOwlAiPanel(container, {
   function renderAll() {
     if (destroyed) return;
     renderHeaderAndComposer();
+    renderRecoveryBanner();
     renderThreadsDrawer();
     renderHistoryDrawer();
     renderSettingsDrawer();
@@ -973,6 +985,123 @@ export function mountSpiceOwlAiPanel(container, {
     renderTranscript();
     renderAside();
     syncMcpPoller();
+  }
+
+  async function loadRecoverySnapshot({ force = false } = {}) {
+    const c = client();
+    if (!c || destroyed || recoveryLoading || (!force && recoverySnapshot)) return;
+    recoveryLoading = true;
+    renderRecoveryBanner();
+    try {
+      const snap = await c.request('/api/codex/recovery', { timeout: 10000 }).catch(() => null);
+      if (destroyed) return;
+      if (snap && typeof snap === 'object') {
+        recoverySnapshot = snap;
+      }
+    } finally {
+      recoveryLoading = false;
+      renderRecoveryBanner();
+    }
+  }
+
+  async function reconcileRecovery() {
+    const c = client();
+    if (!c || busy || destroyed) return;
+    busy = true;
+    setNote('');
+    renderAll();
+    try {
+      const needSideEffectConfirm = recoverySnapshot ? Boolean(recoverySnapshot.has_possible_side_effects) : true;
+      if (needSideEffectConfirm && !recoveryConfirmed) {
+        setNote('请先勾选确认远端无重复任务，再归档恢复。', true);
+        return;
+      }
+      await c.request('/api/codex/recover', {
+        method: 'POST',
+        body: {
+          resolution: 'abort_and_reset_thread',
+          note: 'Reconciled interrupted turn from ChipDock AI panel.',
+          confirmed_side_effects_checked: Boolean(recoveryConfirmed),
+        },
+        timeout: 20000,
+      });
+      recoverySnapshot = null;
+      recoveryConfirmed = false;
+      approvals.clear();
+      renderApprovals();
+      status = { ...status, recovery_required: false, state: 'disconnected', thread_id: null, turn_id: null };
+      const chosen = activeBackendId();
+      const payload = {};
+      if (chosen) payload.backend = chosen;
+      if (selectedModel) payload.model = selectedModel;
+      await c.request('/api/codex/connect', { method: 'POST', body: payload, timeout: 30000 }).catch(() => null);
+      modelsLoaded = false;
+      await refreshStatus();
+      openStream();
+      notify?.('已归档上次中断会话并恢复连接，可直接发送消息。');
+    } catch (err) {
+      setNote(err?.message || '归档恢复失败，请重试', true);
+      void loadRecoverySnapshot({ force: true });
+    } finally {
+      busy = false;
+      renderAll();
+    }
+  }
+
+  function renderRecoveryBanner() {
+    recoveryBox.replaceChildren();
+    const needsRecovery = connectMode !== 'mcp' && Boolean(status?.recovery_required);
+    recoveryBox.hidden = !needsRecovery;
+    if (!needsRecovery) return;
+
+    const headRow = el('div', 'cg-so-ai-recovery-head');
+    headRow.append(el('strong', '', '上次会话异常中断，需先确认归档'));
+    const desc = el(
+      'p',
+      'cg-so-ai-recovery-desc',
+      '上一次 SpiceOwl Connector 重启或断连时仍有未结束的请求；为防止自动重放远端仿真/写操作，已暂停新对话。',
+    );
+    recoveryBox.append(headRow, desc);
+
+    const reqCount = Array.isArray(recoverySnapshot?.interrupted_requests) ? recoverySnapshot.interrupted_requests.length : 0;
+    const callTools = Array.isArray(recoverySnapshot?.unresolved_calls)
+      ? recoverySnapshot.unresolved_calls.map(x => x?.tool || x?.call_id).filter(Boolean)
+      : [];
+    const appCount = Array.isArray(recoverySnapshot?.unresolved_approvals) ? recoverySnapshot.unresolved_approvals.length : 0;
+    if (recoveryLoading && !recoverySnapshot) {
+      recoveryBox.append(el('div', 'cg-so-ai-recovery-meta', '正在读取中断记录详情…'));
+    } else if (recoverySnapshot) {
+      const parts = [];
+      if (reqCount) parts.push(`受影响请求 ${reqCount} 条`);
+      if (callTools.length) parts.push(`未完成工具：${callTools.slice(0, 4).join(', ')}`);
+      if (appCount) parts.push(`未完成审批 ${appCount} 项`);
+      const detail = parts.length ? parts.join(' · ') : '未检测到进行中的副作用工具调用，可直接归档解锁。';
+      recoveryBox.append(el('div', 'cg-so-ai-recovery-meta', `${detail}（不会自动重放）`));
+    }
+
+    const needsConfirm = recoverySnapshot ? Boolean(recoverySnapshot.has_possible_side_effects) : true;
+    if (needsConfirm) {
+      const checkWrap = el('label', 'cg-so-ai-recovery-check');
+      const chk = doc.createElement('input');
+      chk.type = 'checkbox';
+      chk.checked = recoveryConfirmed;
+      chk.dataset.action = 'confirm-recovery';
+      chk.onchange = () => {
+        recoveryConfirmed = Boolean(chk.checked);
+        renderRecoveryBanner();
+      };
+      checkWrap.append(chk, el('span', '', '我已核对远端无重复仿真/操作，确认归档旧会话'));
+      recoveryBox.append(checkWrap);
+    }
+
+    const actions = el('div', 'cg-so-ai-row');
+    const recoverBtn = el('button', 'cg-so-ai-send cg-so-ai-xs', busy ? '正在恢复…' : '归档并恢复对话');
+    recoverBtn.type = 'button';
+    recoverBtn.dataset.action = 'reconcile-recovery';
+    recoverBtn.disabled = busy || recoveryLoading || (needsConfirm && !recoveryConfirmed);
+    recoverBtn.onclick = () => void reconcileRecovery();
+    actions.append(recoverBtn);
+    recoveryBox.append(actions);
   }
 
   function renderApprovals() {
@@ -1171,6 +1300,11 @@ export function mountSpiceOwlAiPanel(container, {
         if (!viewingThreadId) viewingThreadId = nextTid;
       }
       renderAll();
+      } else if (ev.method === 'bridge/recovery_resolved') {
+      recoverySnapshot = null;
+      recoveryConfirmed = false;
+      status = { ...status, recovery_required: false };
+      void refreshStatus();
     } else if (ev.method === 'turn/completed' || ev.method === 'bridge/interrupted' || ev.method === 'bridge/disconnected') {
       void refreshStatus();
     }
@@ -1268,6 +1402,12 @@ export function mountSpiceOwlAiPanel(container, {
           }
           renderApprovals();
         }
+        if (st.recovery_required) {
+          void loadRecoverySnapshot();
+        } else if (recoverySnapshot || recoveryConfirmed) {
+          recoverySnapshot = null;
+          recoveryConfirmed = false;
+        }
       } else {
         hydrateThreadsIfNeeded();
       }
@@ -1354,7 +1494,14 @@ export function mountSpiceOwlAiPanel(container, {
       setNote('');
       notify(`已连接 ${activeAgentName()}。`);
     } catch (err) {
-      setNote(err?.message || '启动 Agent 失败', true);
+      const msg = String(err?.message || '启动 Agent 失败');
+      if (/outcome is unknown|reconcile it|codex_recovery_required|未确认/i.test(msg)) {
+        status = { ...status, recovery_required: true, state: 'unknown' };
+        setNote('');
+        void loadRecoverySnapshot({ force: true });
+      } else {
+        setNote(msg, true);
+      }
     } finally {
       busy = false;
       renderAll();
@@ -1613,7 +1760,14 @@ export function mountSpiceOwlAiPanel(container, {
       openStream();
     } catch (err) {
       input.value = raw;
-      setNote(err?.message || '发送失败', true);
+      const msg = String(err?.message || '发送失败');
+      if (/outcome is unknown|reconcile it|codex_recovery_required|未确认/i.test(msg)) {
+        status = { ...status, recovery_required: true, state: 'unknown' };
+        setNote('');
+        void loadRecoverySnapshot({ force: true });
+      } else {
+        setNote(msg, true);
+      }
     } finally {
       busy = false;
       renderAll();

@@ -767,3 +767,125 @@ test('new_project chipdock_action preserves revision, formats schematicStatus in
   assert.equal(sent[0].opts.body.revision, 7);
   adapter.destroy();
 });
+
+test('mountSpiceOwlAiPanel renders recovery banner when recovery_required is true, enforces side-effect checkbox, and unlocks via /api/codex/recover', async () => {
+  function makeNode(tag, ownerDocument) {
+    const classes = new Set();
+    const attrs = new Map();
+    const n = {
+      tagName: String(tag).toUpperCase(),
+      ownerDocument,
+      children: [],
+      dataset: {},
+      style: {},
+      hidden: false,
+      disabled: false,
+      checked: false,
+      value: '',
+      textContent: '',
+      classList: {
+        add(...x) { x.forEach(c => classes.add(c)); },
+        remove(...x) { x.forEach(c => classes.delete(c)); },
+        toggle(c, f) { if (f === undefined ? !classes.has(c) : f) classes.add(c); else classes.delete(c); },
+        contains(c) { return classes.has(c); },
+      },
+      get className() { return [...classes].join(' '); },
+      set className(v) { classes.clear(); String(v || '').split(/\s+/).filter(Boolean).forEach(c => classes.add(c)); },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k) ?? null; },
+      append(...items) { items.forEach(it => { if (it && typeof it === 'object') n.children.push(it); }); },
+      replaceChildren(...items) { n.children = []; n.append(...items); },
+      remove() {},
+      addEventListener() {},
+      removeEventListener() {},
+      queryAll(pred, out = []) {
+        if (pred(n)) out.push(n);
+        for (const c of n.children) if (typeof c.queryAll === 'function') c.queryAll(pred, out);
+        return out;
+      },
+    };
+    return n;
+  }
+  const win = { location: { origin: 'https://chipdock-dev.github.io' } };
+  const doc = { defaultView: win, createElement(tag) { return makeNode(tag, doc); } };
+  const container = doc.createElement('div');
+  const calls = [];
+  let recoveryRequired = true;
+  let connected = false;
+  const fakeClient = {
+    baseUrl: 'http://127.0.0.1:8765',
+    sseUrl: p => 'http://127.0.0.1:8765' + p,
+    async request(path, opts = {}) {
+      calls.push({ path, method: opts.method || 'GET', body: opts.body });
+      if (path === '/api/codex/status') {
+        return {
+          connected,
+          state: recoveryRequired ? 'unknown' : (connected ? 'ready' : 'disconnected'),
+          recovery_required: recoveryRequired,
+          active_backend: 'codex',
+          permission_mode: 'full_access',
+          thread_id: connected ? 'th-new' : null,
+          pending_approvals: [],
+        };
+      }
+      if (path === '/api/codex/backends') {
+        return { active_backend: 'codex', backends: [{ id: 'codex', label: 'Codex', installed: true }] };
+      }
+      if (path === '/api/mcp/status') return { clients: {} };
+      if (path.startsWith('/api/codex/ui-patches')) return { revision: 0, patches: [] };
+      if (path === '/api/codex/recovery') {
+        return {
+          recovery_required: true,
+          has_possible_side_effects: true,
+          interrupted_requests: [{ request_key: 'rk-1' }],
+          unresolved_calls: [{ tool: 'spiceowl_direct_control', call_id: 'c1' }],
+          unresolved_approvals: [],
+        };
+      }
+      if (path === '/api/codex/recover') {
+        assert.equal(opts.body?.confirmed_side_effects_checked, true);
+        recoveryRequired = false;
+        return { status: { connected: false, recovery_required: false } };
+      }
+      if (path === '/api/codex/connect') {
+        connected = true;
+        return { connected: true };
+      }
+      if (path === '/api/codex/models') return { models: [], default_model: '' };
+      if (path === '/api/codex/auth') return { account: null };
+      return {};
+    },
+  };
+  const connector = { getClient: () => fakeClient, subscribe: () => () => {} };
+  const notices = [];
+  const panel = mountSpiceOwlAiPanel(container, {
+    connector,
+    notify: m => notices.push(m),
+    win: { document: doc },
+  });
+  await new Promise(r => setTimeout(r, 30));
+
+  const recBox = container.queryAll(n => String(n.className || '').includes('cg-so-ai-recovery'))[0];
+  assert.ok(recBox);
+  assert.equal(recBox.hidden, false);
+  const recoverBtn = container.queryAll(n => n.dataset?.action === 'reconcile-recovery')[0];
+  const chk = container.queryAll(n => n.dataset?.action === 'confirm-recovery')[0];
+  assert.ok(recoverBtn);
+  assert.ok(chk);
+  // Button stays disabled until human checks side-effect confirmation
+  assert.equal(recoverBtn.disabled, true);
+
+  chk.checked = true;
+  chk.onchange();
+  const recoverBtnEnabled = container.queryAll(n => n.dataset?.action === 'reconcile-recovery')[0];
+  assert.equal(recoverBtnEnabled.disabled, false);
+
+  recoverBtnEnabled.onclick();
+  await new Promise(r => setTimeout(r, 30));
+
+  assert.ok(calls.some(c => c.path === '/api/codex/recover' && c.body?.confirmed_side_effects_checked === true));
+  assert.ok(calls.some(c => c.path === '/api/codex/connect'));
+  assert.equal(recBox.hidden, true);
+  assert.ok(notices.some(m => m.includes('已归档上次中断会话并恢复连接')));
+  panel.destroy();
+});
