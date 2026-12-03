@@ -10,7 +10,7 @@ import {
   saveImportedSnapshot,
 } from '../studio/import-actions.js';
 import {autoLayoutNetlist} from '../studio/rnl-autolayout/client.js';
-import {detectNetlistDialect} from '../studio/rnl-autolayout/prepare.js';
+import {detectNetlistDialect,hasAuthoredRnlGeometry,summarizeSolvedDocument} from '../studio/rnl-autolayout/prepare.js';
 import {whenVisible} from '../studio/lazy-slot.js';
 import {importWithRetry} from '../studio/import-retry.js';
 import {mountWorkflowLink} from '../studio/workflow-link.js';
@@ -258,10 +258,14 @@ export async function mountStudio({ui:providedUI}={}) {
   };
   const handleSpiceOwlImportRnl=async(msg,opts={})=>{
     if(!msg||typeof msg.text!=='string'||!msg.text.trim())throw Error('SpiceOwl 未返回有效的 RNL/Spectre 网表文本。');
-    const inferredRnl=typeof msg.rnl_applied==='boolean'?msg.rnl_applied:/@RNL\s*\(/.test(msg.text);
+    const clean=Boolean(msg.clean||opts?.clean);
+    const authoredGeom=hasAuthoredRnlGeometry(msg.text);
+    const inferredRnl=clean
+      ? Boolean(msg.rnl_applied===true&&authoredGeom)
+      : (typeof msg.rnl_applied==='boolean'?msg.rnl_applied:authoredGeom);
     return importNetlistProject({
       origin:msg.ssh_target?'ssh':'local',
-      projectName:msg.project_name||msg.lib_name||msg.cell_name||msg.file_name||'Virtuoso Export',
+      projectName:msg.project_name||msg.lib_name||msg.cell_name||msg.file_name||'Agent Circuit',
       libName:msg.lib_name||'',
       cellName:msg.cell_name||'',
       viewName:msg.view_name||'schematic',
@@ -270,13 +274,17 @@ export async function mountStudio({ui:providedUI}={}) {
       supportFiles:msg.support_files&&typeof msg.support_files==='object'?msg.support_files:{},
       sshTarget:msg.ssh_target||null,
       remotePath:msg.remote_path||null,
-      fromSchematic:Boolean(msg.from_schematic??true),
-      maestroApplied:Boolean(msg.maestro_applied),
-      maestroConfig:msg.maestro_config||null,
+      fromSchematic:clean?inferredRnl:Boolean(msg.from_schematic??inferredRnl),
+      maestroApplied:clean?false:Boolean(msg.maestro_applied),
+      maestroConfig:clean?null:(msg.maestro_config||null),
       rnlApplied:inferredRnl,
-      rnlStats:msg.rnl_stats||null,
+      rnlStats:inferredRnl?(msg.rnl_stats||null):null,
       warnings:Array.isArray(msg.warnings)?msg.warnings:[],
-    },{skipConfirm:Boolean(opts?.fromAgent||opts?.skipConfirm),fromAgent:Boolean(opts?.fromAgent)});
+    },{
+      skipConfirm:Boolean(opts?.fromAgent||opts?.skipConfirm),
+      fromAgent:Boolean(opts?.fromAgent),
+      actionRevision:Number(opts?.actionRevision)||0,
+    });
   };
   const handleSpiceOwlOpenWaveforms=async(runId,runMeta)=>{
     const generation=++onboardingWaveEpoch;
@@ -346,6 +354,7 @@ export async function mountStudio({ui:providedUI}={}) {
       context={...context,file:{...context.file,currentTextSha256:hash,dirty:true}};emit();
       schematicSidebar?.refresh();
       ui.notify('AI 已实时更新当前 5T-OTA 原理图源码。');
+      void reportSchematicStatus({layoutMode:'reference',text:source,sourceSha256:hash});
       return true;
     }
     return handleSpiceOwlImportRnl({
@@ -359,7 +368,7 @@ export async function mountStudio({ui:providedUI}={}) {
       from_schematic:true,
     },{fromAgent:true});
   }
-  async function handleEditDesignVarsFromAgent(edits){
+  async function handleEditDesignVarsFromAgent(edits,opts={}){
     const list=Array.isArray(edits)?edits:[];
     if(!list.length)return false;
     let currentText=referenceActive()?source:(importedProject?.text||activeLibrary?.bundle?.text||'');
@@ -411,24 +420,29 @@ export async function mountStudio({ui:providedUI}={}) {
     }
     schematicSidebar?.refresh();
     ui.notify(`AI 已更新设计变量：${applied.join(', ')}（已保留原理图布局坐标）。`);
+    void reportSchematicStatus({actionRevision:Number(opts?.actionRevision)||0});
     return true;
   }
   async function handleChipDockAction(action){
     if(!action||typeof action!=='object')return false;
     const op=String(action.operation||'');
+    const actionRevision=Number.isInteger(Number(action.revision))&&Number(action.revision)>0?Number(action.revision):0;
+    if(op==='new_project'){
+      return handleSpiceOwlImportRnl({...(action.payload||action),clean:true},{fromAgent:true,clean:true,actionRevision});
+    }
     if(op==='load_rnl'){
-      return handleSpiceOwlImportRnl(action.payload||action,{fromAgent:true});
+      return handleSpiceOwlImportRnl(action.payload||action,{fromAgent:true,actionRevision});
     }
     if(op==='switch_project'){
       if(action.import_rnl?.text){
-        return handleSpiceOwlImportRnl(action.import_rnl,{fromAgent:true});
+        return handleSpiceOwlImportRnl(action.import_rnl,{fromAgent:true,actionRevision});
       }
       const rawProj=String(action.project||'').trim();
       const rawLib=String(action.library_id||'').trim();
       const rawCell=String(action.cell_id||'').trim();
       const key=(rawProj||rawCell||rawLib).toLowerCase();
       if(['5t-ota','five-t-ota','five_t_ota','ota','reference'].includes(key)||(rawLib==='basics'&&rawCell==='five-t-ota')){
-        return openReference({skipConfirm:true});
+        return openReference({skipConfirm:true,actionRevision});
       }
       if(['1g-adc','adc','pipetisar','pipetisar-real','tb_pipe_rs9_n06'].includes(key)){
         return host.openProjectCanvas({libraryId:'pipetisar-real',cellId:'TB_PIPE_RS9_N06',skipConfirm:true});
@@ -455,7 +469,7 @@ export async function mountStudio({ui:providedUI}={}) {
       return false;
     }
     if(op==='edit_design_vars'){
-      return handleEditDesignVarsFromAgent(action.edits);
+      return handleEditDesignVarsFromAgent(action.edits,{actionRevision});
     }
     if(op==='sync_to_sim'){
       const activeCircuit=buildSpiceOwlCircuit();
@@ -872,6 +886,75 @@ export async function mountStudio({ui:providedUI}={}) {
   function libraryInformation(){
     renderSimulationPage();
   }
+  let latestSchematicStatus=null;
+  async function reportSchematicStatus({
+    status=null,
+    layoutMode=null,
+    autoLayoutApplied=false,
+    autoLayoutStats=null,
+    autoLayoutError='',
+    durationMs=0,
+    actionRevision=0,
+    failedError='',
+    text=null,
+    fileName='',
+    projectName='',
+    cellName='',
+    origin='',
+    sourceSha256=null,
+  }={}){
+    const activeCircuit=buildSpiceOwlCircuit();
+    const curText=typeof text==='string'?text:(referenceActive()?source:(importedProject?.text||activeLibrary?.bundle?.text||''));
+    const rawDiags=Array.isArray(doc?.diagnostics)?doc.diagnostics:[];
+    const diagnostics=rawDiags.slice(0,24).map(d=>({
+      severity:d?.severity==='warning'?'warning':(d?.severity==='hint'||d?.severity==='info'?'info':'error'),
+      message:String(d?.message||'').slice(0,500),
+      ...(Number.isInteger(d?.line)&&d.line>=0?{line:d.line}:{}),
+      ...(d?.file?{file:String(d.file).slice(0,180)}:{}),
+    })).filter(d=>d.message);
+    if(failedError&&!diagnostics.some(d=>d.severity==='error')){
+      diagnostics.unshift({severity:'error',message:String(failedError).slice(0,500)});
+    }
+    const errorCount=diagnostics.filter(d=>d.severity==='error').length;
+    const warningCount=diagnostics.filter(d=>d.severity==='warning').length;
+    const rawStats=autoLayoutStats||(doc&&!doc.failed?summarizeSolvedDocument(doc):null);
+    const stats={
+      levels:Number(rawStats?.levels)||0,
+      instances:Number(rawStats?.instances)||0,
+      placed_instances:Number(rawStats?.placedInstances??rawStats?.placed_instances)||0,
+      unplaced_instances:Number(rawStats?.unplacedInstances??rawStats?.unplaced_instances)||0,
+      empty_levels:Number(rawStats?.emptyLevels??rawStats?.empty_levels)||0,
+      unrouted:Number(rawStats?.unrouted)||0,
+      duration_ms:Number(durationMs)||0,
+    };
+    const effStatus=status||(failedError||doc?.failed||errorCount>0?'error':'ready');
+    const effMode=layoutMode||(importedProject?(importedProject.rnlApplied?'virtuoso':(importedProject.autoLayoutApplied?'autolayout':'authored')):(activeLibrary?'library':'reference'));
+    const designVariables=curText?parseDesignVariables(curText).slice(0,32).map(v=>({name:v.name,value:v.value})):[];
+    const sha=sourceSha256||(curText?await sha256(curText).catch(()=>null):null);
+    const report={
+      schema:'chipdock.schematic-status.v1',
+      status:effStatus,
+      revision:Number.isInteger(Number(actionRevision))&&Number(actionRevision)>0?Number(actionRevision):0,
+      file_name:fileName||activeCircuit?.entryPayload?.file_name||'',
+      project_name:projectName||activeCircuit?.entryPayload?.project_name||'',
+      cell_name:cellName||activeCircuit?.entryPayload?.cell_name||'',
+      origin:origin||(importedProject?(importedProject.origin||'local'):(activeLibrary?'library':'reference')),
+      ...(sha?{source_sha256:sha}:{}),
+      layout_mode:effMode,
+      auto_layout_applied:Boolean(autoLayoutApplied),
+      auto_layout_error:String(autoLayoutError||'').slice(0,1000),
+      stats,
+      diagnostics,
+      error_count:errorCount,
+      warning_count:warningCount,
+      design_variables:designVariables,
+    };
+    latestSchematicStatus=report;
+    if(host.spiceowl?.isConnected?.()){
+      void host.spiceowl.reportSchematicStatus?.(report)?.catch(()=>{});
+    }
+    return report;
+  }
   function syncActiveCircuitToSpiceOwl(){
     if(!host.spiceowl?.isConnected?.())return;
     const activeCircuit=buildSpiceOwlCircuit();
@@ -882,6 +965,7 @@ export async function mountStudio({ui:providedUI}={}) {
   async function importNetlistProject(payload,opts={}){
     const skipConfirm=Boolean(opts?.skipConfirm);
     const fromAgent=Boolean(opts?.fromAgent);
+    const actionRevision=Number.isInteger(Number(opts?.actionRevision))&&Number(opts.actionRevision)>0?Number(opts.actionRevision):0;
     if(switching)return false;
     if(!skipConfirm&&!await confirmLeave('导入你的电路项目'))return false;
     ++onboardingWaveEpoch;switching=true;activeLibrary=null;
@@ -991,11 +1075,38 @@ export async function mountStudio({ui:providedUI}={}) {
       ui.notify(`已在画布打开「${payload.fileName}」${depNote}${rnlNote}；可随时导出带坐标 .scs${host.spiceowlConnector.getState().connected?'，并已同步至 SpiceOwl 仿真与 AI':''}。`);
       if(resolved.error)ui.notify(`RNL Solver 未完成自动布局（${resolved.error}），可点击画布上方「✨ Agent 优化绘图」让 Agent 协助绘制。`,{kind:'warning'});
       if(errors.length)ui.notify('原理图存在 '+errors.length+' 项 RNL 诊断；请查看左侧「问题」。',{kind:'warning'});
-      if(!fromAgent)syncActiveCircuitToSpiceOwl();
+      void reportSchematicStatus({
+        status:errors.length||resolved.error?'error':'ready',
+        layoutMode:resolved.mode||'authored',
+        autoLayoutApplied:Boolean(resolved.autoLayoutApplied),
+        autoLayoutStats:resolved.autoLayoutStats||null,
+        autoLayoutError:resolved.error||'',
+        durationMs:resolved.durationMs||0,
+        actionRevision,
+        text:activeText,
+        fileName:payload.fileName,
+        projectName:payload.projectName||payload.fileName,
+        cellName:payload.cellName||'',
+        origin:payload.origin||'local',
+        sourceSha256:textHash,
+      });
+      if(!fromAgent||resolved.autoLayoutApplied)syncActiveCircuitToSpiceOwl();
       return true;
     }catch(error){
       context={...context,loading:false,loadState:'error'};emit();
       $('studio-native-note').textContent='导入网表加载失败 · '+payload.fileName;
+      void reportSchematicStatus({
+        status:'error',
+        layoutMode:'autolayout_failed',
+        autoLayoutError:error?.message||String(error),
+        failedError:error?.message||String(error),
+        actionRevision,
+        text:payload.text,
+        fileName:payload.fileName,
+        projectName:payload.projectName||payload.fileName,
+        cellName:payload.cellName||'',
+        origin:payload.origin||'local',
+      });
       throw error;
     }finally{
       switching=false;ui.setNativeState({loading:false,hidden:false});
@@ -1025,6 +1136,7 @@ export async function mountStudio({ui:providedUI}={}) {
       $('studio-native-note').textContent=[formatLibraryName(value.library),value.cell.name,viewLabel].join(' / ')+(value.origin==='working'?' · 本机快照 · ':' · 公开文件 · ')+(errors.length?errors.length+' 项 RNL 诊断':'未关联仿真');
       if(errors.length)ui.notify('原理图已打开，存在 '+errors.length+' 项 RNL 诊断；请查看 Problems。',{kind:'warning'});
       syncActiveCircuitToSpiceOwl();
+      void reportSchematicStatus({layoutMode:'library'});
       return true;
     }catch(error){context={...context,loading:false,loadState:'error'};emit();$('studio-native-note').textContent='库视图加载失败 · '+value.cell.name+' · 未关联仿真';throw error;}
     finally{switching=false;ui.setNativeState({loading:false,hidden:false});}
@@ -1039,7 +1151,7 @@ export async function mountStudio({ui:providedUI}={}) {
       if(!opened||!doc||doc.failed||doc.diagnostics.some(d=>d.severity==='error'))throw Error('5T-OTA schematic failed to compile');
       activeLibrary=null;importedProject=null;context={project:{id:'five-t-ota',sourceCommit:null},run:{runId:RUN},selection:null,loading:false,loadState:'ready',file:{path:PATH,currentTextSha256:hash,dirty:false},geometry:{bundleCommit:null,manifestSha256:hash,sourceMatch:true,state:'ready'}};
       $('studio-project').replaceChildren(new Option('5T-OTA · 五管跨导运放','five-t-ota'));$('studio-entry').replaceChildren(new Option('RNL 原理图 (0.18µm BSIM3)','five-t-ota'));$('studio-run').replaceChildren(new Option('ngspice-47 · v2 优化版',RUN));
-      $('studio-native-note').textContent='5T-OTA 五管跨导运放 · 对称 RNL 原理图 · ngspice-47 实跑验证 (AC/TRAN/DC/Noise)';switching=false;renderSimulationPage();emit();if(ui.slots.waveforms.isVisible())await mountReferenceWaves();fit();ui.slots.schematic?.setVisible(true);if(opts?.viewId==='symbol'){setSidebar(true);setPane('symbol');}syncAvailableVerilogA();verilogaJump?.clear();schematicSidebar?.refresh();schematicEditor?.resetBaselines();importedLayoutActions?.update();syncActiveCircuitToSpiceOwl();return true;
+      $('studio-native-note').textContent='5T-OTA 五管跨导运放 · 对称 RNL 原理图 · ngspice-47 实跑验证 (AC/TRAN/DC/Noise)';switching=false;renderSimulationPage();emit();if(ui.slots.waveforms.isVisible())await mountReferenceWaves();fit();ui.slots.schematic?.setVisible(true);if(opts?.viewId==='symbol'){setSidebar(true);setPane('symbol');}syncAvailableVerilogA();verilogaJump?.clear();schematicSidebar?.refresh();schematicEditor?.resetBaselines();importedLayoutActions?.update();syncActiveCircuitToSpiceOwl();void reportSchematicStatus({layoutMode:'reference',actionRevision:Number(opts?.actionRevision)||0});return true;
     }catch(error){context={...context,run:null,selection:null,loading:false,loadState:'error'};emit();$('studio-native-note').textContent='5T-OTA 示例加载失败';throw error;}
     finally{switching=false;ui.setNativeState({loading:false,hidden:false});}
   }
@@ -1103,6 +1215,7 @@ export async function mountStudio({ui:providedUI}={}) {
         origin:importedProject?(importedProject.origin||'local'):(activeLibrary?'library':'reference'),
       },
       designVariables,
+      schematicStatus:latestSchematicStatus,
       builtinProjects:[
         {project:'5t-ota',libraryId:'basics',cellId:'five-t-ota',label:'5T-OTA · 五管跨导运放'},
         {project:'1g-adc',libraryId:'pipetisar-real',cellId:'TB_PIPE_RS9_N06',label:'1G 12-bit Pipeline-SAR ADC'},
@@ -1131,6 +1244,7 @@ export async function mountStudio({ui:providedUI}={}) {
     if(activeCircuit?.entryPayload){
       void host.spiceowl.syncCircuit(activeCircuit.entryPayload).catch(()=>{});
     }
+    void reportSchematicStatus();
     void aiLoader.ensure().catch(()=>{});
     workspaceHub?.update();
   };
@@ -1238,6 +1352,8 @@ export async function mountStudio({ui:providedUI}={}) {
       fit();
       $('studio-native-note').textContent=`${importedProject.label} · RNL Solver (${layout}) 已自动绘图（${solved.stats.placedInstances}/${solved.stats.instances} 器件，${solved.durationMs}ms）`;
       ui.notify(`RNL Solver (${layout}) 已完成自动布局与布线（${solved.stats.placedInstances}/${solved.stats.instances} 器件，${solved.durationMs}ms）。`);
+      syncActiveCircuitToSpiceOwl();
+      void reportSchematicStatus({layoutMode:'autolayout',autoLayoutApplied:true,autoLayoutStats:solved.stats,durationMs:solved.durationMs,text:solved.text});
     },
     onAskAgent:async({prompt,imported})=>{
       if(!host.spiceowlConnector.getState().connected){
@@ -1280,6 +1396,7 @@ export async function mountStudio({ui:providedUI}={}) {
     void host.spiceowlConnector.tryRestoreSession().then(restored=>{
       if(restored){
         $('studio-identity').textContent='本机已连接';
+        void reportSchematicStatus();
         void aiLoader.ensure().catch(()=>{});
         workspaceHub?.update();
       }

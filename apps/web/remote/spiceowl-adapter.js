@@ -304,6 +304,15 @@ export function createSpiceOwlAdapter({
       if (parentOrigin()) body.parent_origin = parentOrigin();
       return callLegacy('sync-circuit', { method: 'POST', body, timeout: 30000 });
     },
+    async reportSchematicStatus(payload) {
+      const client = directClient();
+      if (!client || !payload || typeof payload !== 'object') return null;
+      const body = {
+        schema: 'chipdock.schematic-status.v1',
+        ...payload,
+      };
+      return client.request('/api/chipdock/schematic-status', { method: 'POST', body, timeout: 8000 });
+    },
     async watchToggle(enabled, note) {
       const client = directClient();
       if (client) {

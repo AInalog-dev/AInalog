@@ -695,3 +695,75 @@ test('spiceowlConnector.listSshAliases returns hosts array compatible with proje
   assert.deepEqual(res.hosts.map(h => h.alias), ['thu-qing', 'thu-ming']);
   assert.deepEqual(res.aliases.map(h => h.alias), ['thu-qing', 'thu-ming']);
 });
+
+test('new_project chipdock_action preserves revision, formats schematicStatus in prompt prefix, and adapter reports schematic status', async () => {
+  const mapped = mapSpiceOwlUiPatchToCoDesign({
+    revision: 7,
+    kind: 'chipdock_action',
+    payload: {
+      operation: 'new_project',
+      payload: {
+        project_name: 'MyLDO',
+        cell_name: 'ldo_core',
+        file_name: 'ldo_core.scs',
+        text: 'simulator lang=spectre\nR1 (a b) resistor r=1k\n',
+        clean: true,
+      },
+    },
+  });
+  assert.equal(mapped?.kind, 'schematic_edit');
+  assert.ok(mapped?.title?.includes('新建项目'));
+  assert.equal(mapped?.meta?.chipdock_action?.operation, 'new_project');
+  assert.equal(mapped?.meta?.chipdock_action?.revision, 7);
+
+  const prefixErr = buildChipDockContextPrefix(
+    { label: 'ldo_core.scs' },
+    {
+      active: { label: 'ldo_core.scs', fileName: 'ldo_core.scs', origin: 'local' },
+      schematicStatus: {
+        status: 'error',
+        layout_mode: 'autolayout_failed',
+        error_count: 1,
+        stats: { instances: 4, placed_instances: 3, unplaced_instances: 1 },
+        diagnostics: [{ severity: 'error', line: 5, message: 'syntax error near foo' }],
+      },
+    },
+  );
+  assert.ok(prefixErr.includes('1 项错误'));
+  assert.ok(prefixErr.includes('syntax error near foo'));
+  assert.ok(prefixErr.includes('new_project'));
+
+  const prefixOk = buildChipDockContextPrefix(
+    { label: 'ldo_core.scs' },
+    {
+      active: { label: 'ldo_core.scs', fileName: 'ldo_core.scs', origin: 'local' },
+      schematicStatus: {
+        status: 'ready',
+        layout_mode: 'autolayout',
+        error_count: 0,
+        stats: { instances: 4, placed_instances: 4, unplaced_instances: 0 },
+        diagnostics: [],
+      },
+    },
+  );
+  assert.ok(prefixOk.includes('RNL 编译 0 错误'));
+  assert.ok(prefixOk.includes('已摆放 4/4 器件'));
+
+  const sent = [];
+  const fakeConnector = {
+    getClient: () => ({
+      baseUrl: 'http://127.0.0.1:8765',
+      request: async (path, opts) => { sent.push({ path, opts }); return { ok: true }; },
+    }),
+    subscribe: () => () => {},
+  };
+  const adapter = createSpiceOwlAdapter({ spiceowlConnector: fakeConnector, win: { location: { origin: 'https://chipdock-dev.github.io' } } });
+  const res = await adapter.reportSchematicStatus({ status: 'ready', revision: 7, file_name: 'ldo_core.scs', error_count: 0 });
+  assert.equal(res?.ok, true);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].path, '/api/chipdock/schematic-status');
+  assert.equal(sent[0].opts.method, 'POST');
+  assert.equal(sent[0].opts.body.schema, 'chipdock.schematic-status.v1');
+  assert.equal(sent[0].opts.body.revision, 7);
+  adapter.destroy();
+});

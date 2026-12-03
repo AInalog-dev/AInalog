@@ -151,26 +151,32 @@ export function mapSpiceOwlUiPatchToCoDesign(patch) {
   }
   if (kind === 'chipdock_action') {
     const op = String(data.operation || '');
-    if (op === 'switch_project' || op === 'load_rnl' || op === 'edit_design_vars') {
+    const patchRev = Number.isInteger(Number(patch.revision)) && Number(patch.revision) > 0
+      ? Number(patch.revision)
+      : 0;
+    const actionWithRev = patchRev ? { ...data, revision: patchRev } : data;
+    if (op === 'new_project' || op === 'switch_project' || op === 'load_rnl' || op === 'edit_design_vars') {
       const target = op === 'switch_project'
         ? (data.cell_id || data.project || data.library_id || 'project')
-        : op === 'load_rnl'
-          ? (data.payload?.cell_name || data.payload?.file_name || data.file_name || 'schematic')
+        : (op === 'new_project' || op === 'load_rnl')
+          ? (data.payload?.cell_name || data.payload?.project_name || data.payload?.file_name || data.file_name || 'schematic')
           : (Array.isArray(data.edits) ? data.edits.map(e => e.name).slice(0, 3).join(', ') : 'variables');
-      const title = op === 'switch_project'
-        ? `AI 切换项目到 ${target}`
-        : op === 'load_rnl'
-          ? `AI 渲染原理图：${target}`
-          : `AI 更新设计变量：${target}`;
+      const title = op === 'new_project'
+        ? `AI 新建项目：${target}`
+        : op === 'switch_project'
+          ? `AI 切换项目到 ${target}`
+          : op === 'load_rnl'
+            ? `AI 渲染原理图：${target}`
+            : `AI 更新设计变量：${target}`;
       const changes = op === 'edit_design_vars' && Array.isArray(data.edits)
         ? data.edits.slice(0, 8).map(e => ({ action: 'modified', kind: 'param', target: String(e.name || ''), param: String(e.name || ''), after: String(e.value || '') }))
-        : [{ action: 'modified', target: String(target) }];
+        : [{ action: op === 'new_project' ? 'added' : 'modified', target: String(target) }];
       return {
         actor: 'ai',
         kind: 'schematic_edit',
         title,
         changes,
-        meta: { chipdock_action: data },
+        meta: { chipdock_action: actionWithRev },
       };
     }
     if (op === 'open_waveforms') {
@@ -183,7 +189,7 @@ export function mapSpiceOwlUiPatchToCoDesign(patch) {
           view_id: data.view_id || null,
           ...(typeof data.compare_prev === 'boolean' ? { compare_prev: data.compare_prev } : {}),
         },
-        meta: { chipdock_action: data },
+        meta: { chipdock_action: actionWithRev },
       };
     }
     if (op === 'set_dc_annotation' || op === 'focus_panel' || op === 'sync_to_sim') {
@@ -196,7 +202,7 @@ export function mapSpiceOwlUiPatchToCoDesign(patch) {
         actor: 'ai',
         kind: 'workbench_action',
         title,
-        meta: { chipdock_action: data },
+        meta: { chipdock_action: actionWithRev },
       };
     }
     return null;
@@ -262,11 +268,24 @@ export function buildChipDockContextPrefix(active, wbCtx = null) {
   if (vars.length) {
     lines.push(`当前设计变量：${vars.map(v => `${v.name}=${v.value}`).join(', ')}`);
   }
+  const st = wbCtx?.schematicStatus;
+  if (st && typeof st === 'object') {
+    const inst = st.stats?.instances ?? 0;
+    const placed = st.stats?.placed_instances ?? 0;
+    const unplaced = st.stats?.unplaced_instances ?? 0;
+    const errs = st.error_count ?? 0;
+    if (errs > 0 || unplaced > 0 || st.auto_layout_error) {
+      const firstErr = st.diagnostics?.find(d => d.severity === 'error')?.message || st.auto_layout_error || '';
+      lines.push(`当前画布诊断：${errs} 项错误，已摆放 ${placed}/${inst} 器件${firstErr ? `（${firstErr.slice(0, 120)}）` : ''}`);
+    } else if (inst > 0) {
+      lines.push(`当前画布状态：RNL 编译 0 错误，已摆放 ${placed}/${inst} 器件（${st.layout_mode || 'ready'}）`);
+    }
+  }
   const builtins = Array.isArray(wbCtx?.builtinProjects) && wbCtx.builtinProjects.length
     ? wbCtx.builtinProjects.map(p => `${p.project}(${p.label})`).join(' / ')
     : '5t-ota(5T-OTA) / 1g-adc(1G 12-bit ADC) / rc-smoke(RC)';
   lines.push(`内置库快捷项：${builtins}`);
-  lines.push('提示：切换项目/渲染RNL/改变量/开波形/DC标注请直接调用零审批工具 chipdock_workbench；打开远端 Virtuoso/SSH 电路请调用 spiceowl_library_browse + spiceowl_library_open（自动同步画布，详见 skill: chipdock-workbench-ops）；切勿用 shell 探测网页状态。');
+  lines.push('提示：从零新建电路项目请调 chipdock_workbench(operation="new_project")，局部修改/重绘调 load_rnl，改变量调 edit_design_vars，切项目/开波形/DC标注均走 chipdock_workbench（含自动 RNL 编译布局回执）；打开远端 Virtuoso/SSH 电路请调 spiceowl_library_browse + spiceowl_library_open（详见 skill: chipdock-workbench-ops / chipdock-rnl-design）；切勿用 shell 探测网页状态。');
   return lines.join('\n') + '\n';
 }
 
