@@ -1439,6 +1439,22 @@ body[data-background="dark"] .cd-dc-tip-grid dd { color: #f8fafc; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.cd-wf-lib-pill {
+  flex: 0 1 180px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(15, 58, 72, 0.1);
+  border: 1px solid rgba(23, 136, 104, 0.28);
+  color: #0f3f4a;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-shadow: none;
+}
+.cd-wf-lib-pill[hidden] { display: none !important; }
 .cd-wf-overlay-badge {
   flex: none;
   padding: 2px 8px;
@@ -1572,6 +1588,107 @@ body[data-background="dark"] .cd-dc-tip-grid dd { color: #f8fafc; }
 }
 .cd-wf-empty strong { display: block; font-size: 12.5px; color: #0c523e; margin-bottom: 4px; }
 .cd-wf-empty p { margin: 0; font-size: 11.5px; color: #1d353e; line-height: 1.55; }
+
+/* Per-schematic collapsible groups inside the same library */
+.cd-wf-schem-groups {
+  min-width: 0;
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.cd-wf-schem-group {
+  min-width: 0;
+  width: 100%;
+  border-radius: 10px;
+  border: 1px solid rgba(23, 136, 104, var(--wf-border-alpha));
+  background: rgba(255, 255, 255, var(--wf-card-alpha));
+  overflow: hidden;
+}
+.cd-wf-schem-group.is-active {
+  border-color: rgba(23, 136, 104, 0.44);
+  background: rgba(231, 248, 242, var(--wf-card-active-alpha));
+}
+.cd-wf-schem-head {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 11px;
+  border: 0;
+  background: transparent;
+  color: #0c262e;
+  text-align: left;
+  font: 600 11.5px/1.35 var(--cd-font-sans, system-ui, sans-serif);
+  cursor: pointer;
+}
+.cd-wf-schem-head:hover {
+  background: rgba(23, 136, 104, 0.1);
+}
+.cd-wf-schem-group.is-expanded .cd-wf-schem-head {
+  border-bottom: 1px dashed rgba(23, 136, 104, 0.24);
+}
+.cd-wf-schem-chevron {
+  flex: none;
+  width: 12px;
+  text-align: center;
+  color: #178868;
+  font-size: 11px;
+}
+.cd-wf-schem-tag {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(15, 58, 72, 0.1);
+  border: 1px solid rgba(23, 136, 104, 0.22);
+  color: #2f515b;
+  font-size: 10px;
+  font-weight: 600;
+  text-shadow: none;
+}
+.cd-wf-schem-tag.is-active {
+  background: rgba(23, 136, 104, 0.18);
+  border-color: rgba(23, 136, 104, 0.38);
+  color: #0a513c;
+}
+.cd-wf-schem-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 700;
+  color: #08181f;
+}
+.cd-wf-schem-summary {
+  flex: none;
+  font: 600 10.5px/1.2 var(--cd-font-mono, ui-monospace, monospace);
+  color: #36525c;
+}
+.cd-wf-schem-toggle-lbl {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #178868;
+  text-shadow: none;
+}
+.cd-wf-schem-body {
+  padding: 10px 11px 6px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.cd-wf-schem-empty {
+  margin: 0 0 4px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px dashed rgba(23, 136, 104, 0.32);
+  font-size: 11.5px;
+  color: #26414b;
+  line-height: 1.5;
+}
 
 /* Horizontal Metro Arrival Mini Route Strip */
 .cd-wf-route-strip {
@@ -1927,7 +2044,17 @@ body[data-background="dark"] .cd-wf-alpha-ctrl {
 }
 body[data-background="dark"] .cd-wf-alpha-val { color: #7ce6c4; }
 body[data-background="dark"] .cd-wf-overlay-title { color: #f6fcfb; }
+body[data-background="dark"] .cd-wf-lib-pill { background: rgba(45, 96, 108, 0.28); color: #bfe9e0; border-color: rgba(65, 195, 154, 0.38); }
 body[data-background="dark"] .cd-wf-overlay-badge { background: rgba(23, 155, 120, 0.24); color: #7ce6c4; border-color: rgba(65, 195, 154, 0.42); }
+body[data-background="dark"] .cd-wf-schem-group { background: rgba(18, 28, 34, var(--wf-card-alpha)); border-color: rgba(84, 136, 122, calc(var(--wf-border-alpha) + 0.1)); }
+body[data-background="dark"] .cd-wf-schem-group.is-active { background: rgba(16, 48, 40, var(--wf-card-active-alpha)); border-color: rgba(56, 189, 148, 0.52); }
+body[data-background="dark"] .cd-wf-schem-head { color: #e2f1ed; }
+body[data-background="dark"] .cd-wf-schem-name { color: #f6fcfb; }
+body[data-background="dark"] .cd-wf-schem-summary { color: #a7bfc7; }
+body[data-background="dark"] .cd-wf-schem-tag { background: rgba(34, 58, 66, 0.6); border-color: rgba(84, 136, 122, 0.36); color: #b7d2d9; }
+body[data-background="dark"] .cd-wf-schem-tag.is-active { background: rgba(23, 155, 120, 0.28); border-color: rgba(65, 195, 154, 0.48); color: #7ce6c4; }
+body[data-background="dark"] .cd-wf-schem-toggle-lbl { color: #7ce6c4; }
+body[data-background="dark"] .cd-wf-schem-empty { color: #bcd0d6; border-color: rgba(65, 195, 154, 0.35); }
 body[data-background="dark"] .cd-wf-close-btn { background: rgba(24, 38, 45, calc(var(--wf-chip-alpha) + 0.28)); border-color: rgba(110, 145, 136, 0.42); color: #e2f0ec; }
 body[data-background="dark"] .cd-wf-route-strip { background: rgba(18, 28, 34, var(--wf-card-alpha)); border-color: rgba(84, 136, 122, calc(var(--wf-border-alpha) + 0.1)); }
 body[data-background="dark"] .cd-wf-route-stop { color: #e2f1ed; }

@@ -10,7 +10,7 @@
  *     3. Never blocks operations outside the floating panel and only closes when toggled again.
  */
 
-import { buildTrainRouteTimeline } from '../../../modules/workspace/live-sync.js';
+import { buildTrainRouteTimeline, buildSchematicGroupedTimeline } from '../../../modules/workspace/live-sync.js';
 
 const TRANSPARENCY_STORAGE_KEY = 'ainalog.workflow-overlay.transparency.v1';
 const DEFAULT_TRANSPARENCY = 84;
@@ -97,13 +97,10 @@ function createConflictCard(doc, { pendingConflict, liveSync, notify } = {}) {
   return { conflict, applyBtn };
 }
 
-export function renderTrainRouteBody(container, {
+function renderSingleTimelineContent(target, {
   doc,
   timeline,
   liveSync = null,
-  pendingConflict = null,
-  skipConflictBanner = false,
-  notify = null,
   onSelectStep = null,
   onSelectStation = null,
 } = {}) {
@@ -115,23 +112,7 @@ export function renderTrainRouteBody(container, {
   };
   const stations = Array.isArray(timeline?.stations) ? timeline.stations : [];
   const activeStationId = timeline?.activeStation?.id || '';
-
-  container.replaceChildren();
-
-  if (pendingConflict && liveSync && !skipConflictBanner) {
-    const { conflict } = createConflictCard(doc, { pendingConflict, liveSync, notify });
-    container.append(conflict);
-  }
-
-  if (!stations.length) {
-    const empty = el('div', 'cd-wf-empty');
-    empty.append(
-      el('strong', '', '列车式协同工作流已就绪'),
-      el('p', '', 'AI 每次修改电路版本、提交仿真或验收指标时，都会按「大节点（未达标原因 · 改动内容 · 实测指标）+ 小节点（操作步骤）」清晰记录于此，绝不被轮询状态刷屏。'),
-    );
-    container.append(empty);
-    return;
-  }
+  if (!stations.length) return;
 
   // 1. Horizontal Metro / Train Arrival Mini Route Strip (click a station stop to scroll directly to it)
   const routeStrip = el('div', 'cd-wf-route-strip');
@@ -165,9 +146,9 @@ export function renderTrainRouteBody(container, {
     };
     routeStrip.append(stopBtn);
   });
-  container.append(routeStrip);
+  target.append(routeStrip);
 
-  // 2. Vertical Train-Station Timeline (newest or chronological? Train arrival reads cleanly top-to-bottom from v1 -> current arriving station!)
+  // 2. Vertical Train-Station Timeline (chronological top-to-bottom from v1 -> current arriving station)
   const track = el('ol', 'cd-wf-track');
   for (const st of stations) {
     const meta = STATION_STATUS_META[st.status] || STATION_STATUS_META.done;
@@ -253,7 +234,129 @@ export function renderTrainRouteBody(container, {
     li.append(railCol, card);
     track.append(li);
   }
-  container.append(track);
+  target.append(track);
+}
+
+export function renderTrainRouteBody(container, {
+  doc,
+  timeline,
+  grouped = null,
+  expandedGroups = null,
+  onToggleGroup = null,
+  libLabel = '',
+  liveSync = null,
+  pendingConflict = null,
+  skipConflictBanner = false,
+  notify = null,
+  onSelectStep = null,
+  onSelectStation = null,
+} = {}) {
+  const el = (tag, cls, text) => {
+    const n = doc.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = text;
+    return n;
+  };
+
+  container.replaceChildren();
+
+  if (pendingConflict && liveSync && !skipConflictBanner) {
+    const { conflict } = createConflictCard(doc, { pendingConflict, liveSync, notify });
+    container.append(conflict);
+  }
+
+  // Multi-schematic library view: previous schematics collapse cleanly into single-line foldable bars,
+  // while the currently active schematic stays expanded for distraction-free focus.
+  if (grouped && grouped.hasMultipleSchematics) {
+    const groupsWrap = el('div', 'cd-wf-schem-groups');
+    for (const group of grouped.groups) {
+      if (!group.isActive && group.totalStations === 0) continue;
+      const hasOverride = expandedGroups instanceof Map && expandedGroups.has(group.key);
+      const isExpanded = hasOverride ? Boolean(expandedGroups.get(group.key)) : !group.collapsedByDefault;
+      const section = el(
+        'section',
+        `cd-wf-schem-group${group.isActive ? ' is-active' : ''}${isExpanded ? ' is-expanded' : ' is-collapsed'}`,
+      );
+      section.dataset.schematicKey = group.key;
+
+      const headBtn = el('button', `cd-wf-schem-head${group.isActive ? ' is-active' : ''}`);
+      headBtn.type = 'button';
+      headBtn.dataset.action = 'toggle-schematic-group';
+      headBtn.dataset.schematicKey = group.key;
+      headBtn.setAttribute('aria-expanded', String(isExpanded));
+      headBtn.title = isExpanded
+        ? `点击收起「${group.label}」协同轨迹`
+        : `点击展开查看「${group.label}」历史协同轨迹`;
+      headBtn.onclick = () => onToggleGroup?.(group.key, !isExpanded);
+
+      headBtn.append(
+        el('span', 'cd-wf-schem-chevron', isExpanded ? '▾' : '▸'),
+        el('span', `cd-wf-schem-tag${group.isActive ? ' is-active' : ''}`, group.isActive ? '当前原理图' : '历史原理图'),
+        el('strong', 'cd-wf-schem-name', group.label),
+        el(
+          'span',
+          'cd-wf-schem-summary',
+          group.totalStations > 0
+            ? `${group.totalStations} 大站 · ${group.totalMinorSteps} 步`
+            : '暂无步骤',
+        ),
+      );
+      if (group.latestStation) {
+        const meta = STATION_STATUS_META[group.latestStatus] || STATION_STATUS_META.done;
+        headBtn.append(
+          el('span', `cd-wf-status-pill ${meta.cls}`, `${group.latestVersion} · ${meta.label}`),
+        );
+      }
+      headBtn.append(el('span', 'cd-wf-schem-toggle-lbl', isExpanded ? '收起' : '展开'));
+      section.append(headBtn);
+
+      if (isExpanded) {
+        const gBody = el('div', 'cd-wf-schem-body');
+        if (group.totalStations > 0) {
+          renderSingleTimelineContent(gBody, {
+            doc,
+            timeline: group.timeline,
+            liveSync,
+            onSelectStep,
+            onSelectStation: group.isActive ? onSelectStation : null,
+          });
+        } else {
+          gBody.append(
+            el(
+              'p',
+              'cd-wf-schem-empty',
+              `当前原理图（${group.label}）暂无协同步骤；同库之前的原理图轨迹已自动收起，点击上方折叠条可随时展开查看。`,
+            ),
+          );
+        }
+        section.append(gBody);
+      }
+      groupsWrap.append(section);
+    }
+    container.append(groupsWrap);
+    return;
+  }
+
+  const effectiveTimeline = grouped?.activeGroup?.timeline || timeline;
+  const stations = Array.isArray(effectiveTimeline?.stations) ? effectiveTimeline.stations : [];
+
+  if (!stations.length) {
+    const empty = el('div', 'cd-wf-empty');
+    empty.append(
+      el('strong', '', libLabel ? `「${libLabel}」列车式协同工作流已就绪` : '列车式协同工作流已就绪'),
+      el('p', '', '每个项目库独立保存协同轨迹：切换或新建其他库会自动清空隔离，切回本库自动恢复；同一库内切换新原理图时，旧原理图轨迹会自动收起。'),
+    );
+    container.append(empty);
+    return;
+  }
+
+  renderSingleTimelineContent(container, {
+    doc,
+    timeline: effectiveTimeline,
+    liveSync,
+    onSelectStep,
+    onSelectStation,
+  });
 }
 
 export function mountWorkflowOverlay({
@@ -310,8 +413,10 @@ export function mountWorkflowOverlay({
   const headLeft = el('div', 'cd-wf-overlay-head-left');
   const headDot = el('span', 'cd-wf-live-dot', '');
   const headTitle = el('strong', 'cd-wf-overlay-title', 'AI 协同工作流轨迹');
+  const headLibPill = el('span', 'cd-wf-lib-pill', '');
+  headLibPill.hidden = true;
   const headBadge = el('span', 'cd-wf-overlay-badge', '透明悬浮 · 不阻塞操作');
-  headLeft.append(headDot, headTitle, headBadge);
+  headLeft.append(headDot, headTitle, headLibPill, headBadge);
 
   const headRight = el('div', 'cd-wf-overlay-head-right');
 
@@ -429,6 +534,10 @@ export function mountWorkflowOverlay({
   let open = false;
   let aiStatus = { running: false, agentName: 'AI', label: '' };
   let liveSnap = liveSync?.getState?.() || { steps: [], activeStepSeq: null, pendingConflict: null };
+  let lastScopeLibKey = String(liveSnap?.libKey || liveSnap?.projectKey || 'default');
+  let lastScopeSchematicKey = String(liveSnap?.schematicKey || '');
+  /** @type {Map<string, Map<string, boolean>>} */
+  const manualFoldOverrides = new Map();
   let lastBodySig = '';
   let lastConflictKey = '';
   let conflictApplyBtn = null;
@@ -438,6 +547,40 @@ export function mountWorkflowOverlay({
   let scrollRafId = 0;
   let pulseTimer = null;
   const openListeners = new Set();
+
+  function getLibFoldMap(libKey) {
+    const key = String(libKey || 'default');
+    let map = manualFoldOverrides.get(key);
+    if (!map) {
+      map = new Map();
+      manualFoldOverrides.set(key, map);
+    }
+    return map;
+  }
+
+  function syncScopeTransitions(snap) {
+    const nextLibKey = String(snap?.libKey || snap?.projectKey || 'default');
+    const nextSchemKey = String(snap?.schematicKey || '');
+    if (nextLibKey !== lastScopeLibKey) {
+      lastScopeLibKey = nextLibKey;
+      lastScopeSchematicKey = nextSchemKey;
+      followBottom = true;
+      hasUnseenUpdate = false;
+      lastBodySig = '';
+      return;
+    }
+    if (nextSchemKey !== lastScopeSchematicKey) {
+      // Switching to another schematic inside the SAME lib: auto-collapse previous schematic(s)
+      // and auto-expand the newly opened schematic cleanly.
+      const foldMap = getLibFoldMap(nextLibKey);
+      if (lastScopeSchematicKey) foldMap.delete(lastScopeSchematicKey);
+      if (nextSchemKey) foldMap.delete(nextSchemKey);
+      lastScopeSchematicKey = nextSchemKey;
+      followBottom = true;
+      hasUnseenUpdate = false;
+      lastBodySig = '';
+    }
+  }
 
   function emitOpenChange() {
     for (const fn of openListeners) {
@@ -467,7 +610,9 @@ export function mountWorkflowOverlay({
     if (!open || !followBottom) return;
     programmaticScroll = true;
     body.scrollTop = Number(body.scrollHeight) || 0;
-    const strip = body.children?.find?.(c => c?.classList?.contains?.('cd-wf-route-strip')) || null;
+    const strip = body.querySelector?.('.cd-wf-schem-group.is-active .cd-wf-route-strip')
+      || body.children?.find?.(c => c?.classList?.contains?.('cd-wf-route-strip'))
+      || null;
     if (strip && typeof strip.scrollWidth === 'number') {
       strip.scrollLeft = strip.scrollWidth;
     }
@@ -532,9 +677,17 @@ export function mountWorkflowOverlay({
   }
 
   function render() {
-    const timeline = buildTrainRouteTimeline(liveSnap?.steps || [], liveSnap?.activeStepSeq ?? null);
-    const activeSt = timeline.activeStation;
-    const latestMinor = timeline.latestMinor;
+    const libKey = String(liveSnap?.libKey || liveSnap?.projectKey || 'default');
+    const libLabel = String(liveSnap?.libLabel || '').trim();
+    const activeSchematicKey = String(liveSnap?.schematicKey || '');
+    const activeSchematicLabel = String(liveSnap?.schematicLabel || '').trim();
+    const grouped = buildSchematicGroupedTimeline(liveSnap?.steps || [], liveSnap?.activeStepSeq ?? null, {
+      activeSchematicKey,
+      activeSchematicLabel,
+    });
+    const activeTimeline = grouped.activeGroup?.timeline || buildTrainRouteTimeline(liveSnap?.steps || [], liveSnap?.activeStepSeq ?? null);
+    const activeSt = activeTimeline.activeStation;
+    const latestMinor = activeTimeline.latestMinor;
     const hasConflict = Boolean(liveSnap?.pendingConflict);
     const isRunning = Boolean(aiStatus.running) || activeSt?.status === 'in_progress' || activeSt?.status === 'iterating';
 
@@ -561,15 +714,25 @@ export function mountWorkflowOverlay({
       tickerMajor.textContent = `${aiStatus.agentName || 'AI'} 执行中`;
       tickerSep.hidden = !aiStatus.label;
       tickerMinor.textContent = aiStatus.label || '分析与规划电路…';
+    } else if (grouped.collapsedStations > 0) {
+      tickerMajor.textContent = activeSchematicLabel ? `${activeSchematicLabel} · 待命中` : 'AI 协同轨迹';
+      tickerSep.hidden = false;
+      tickerMinor.textContent = `已收起同库 ${grouped.collapsedGroupsCount} 张原理图轨迹`;
     } else {
       tickerMajor.textContent = 'AI 协同轨迹';
       tickerSep.hidden = false;
       tickerMinor.textContent = '就绪 · 点击查看';
     }
 
-    if (timeline.totalStations > 0 || hasConflict) {
+    if (hasConflict) {
       tickerCount.hidden = false;
-      tickerCount.textContent = hasConflict ? '!' : `${timeline.totalStations} 站`;
+      tickerCount.textContent = '!';
+    } else if (activeTimeline.totalStations > 0) {
+      tickerCount.hidden = false;
+      tickerCount.textContent = `${activeTimeline.totalStations} 站`;
+    } else if (grouped.collapsedStations > 0) {
+      tickerCount.hidden = false;
+      tickerCount.textContent = `收起 ${grouped.collapsedStations} 站`;
     } else {
       tickerCount.hidden = true;
     }
@@ -577,18 +740,37 @@ export function mountWorkflowOverlay({
     overlay.hidden = !open;
     if (!open) return;
 
-    headTitle.textContent = timeline.totalStations
-      ? `AI 协同工作流轨迹（${timeline.totalStations} 大站 · ${timeline.totalMinorSteps} 步）`
+    headTitle.textContent = grouped.totalStations
+      ? `AI 协同工作流轨迹（${grouped.totalStations} 大站 · ${grouped.totalMinorSteps} 步）`
       : 'AI 协同工作流轨迹';
+    if (libLabel) {
+      headLibPill.hidden = false;
+      headLibPill.textContent = libLabel;
+      headLibPill.title = `当前项目库「${libLabel}」独立存档：切换或新建其他库会自动清空隔离，切回本库自动恢复`;
+    } else {
+      headLibPill.hidden = true;
+      headLibPill.textContent = '';
+    }
     headDot.classList.toggle('is-running', isRunning);
     renderConflictSlot();
 
+    const foldMap = getLibFoldMap(libKey);
     const bodySig = JSON.stringify({
+      libKey,
+      libLabel,
+      activeSchematicKey,
       activeSeq: liveSnap?.activeStepSeq ?? null,
-      stations: timeline.stations.map(s => [
-        s.id, s.version, s.title, s.status, s.reasonUnmet, s.circuitChanges,
-        s.runId, s.ts, Object.keys(s.metrics || {}).length,
-        s.minorSteps.length, s.minorSteps[s.minorSteps.length - 1]?.title || '',
+      hasMultiple: grouped.hasMultipleSchematics,
+      groups: grouped.groups.map(g => [
+        g.key,
+        g.label,
+        g.isActive,
+        foldMap.has(g.key) ? Boolean(foldMap.get(g.key)) : !g.collapsedByDefault,
+        g.timeline.stations.map(s => [
+          s.id, s.version, s.title, s.status, s.reasonUnmet, s.circuitChanges,
+          s.runId, s.ts, Object.keys(s.metrics || {}).length,
+          s.minorSteps.length, s.minorSteps[s.minorSteps.length - 1]?.title || '',
+        ]),
       ]),
     });
     if (bodySig === lastBodySig) {
@@ -602,7 +784,15 @@ export function mountWorkflowOverlay({
 
     renderTrainRouteBody(body, {
       doc,
-      timeline,
+      timeline: activeTimeline,
+      grouped,
+      expandedGroups: foldMap,
+      libLabel,
+      onToggleGroup: (gKey, nextExpanded) => {
+        foldMap.set(gKey, Boolean(nextExpanded));
+        lastBodySig = '';
+        render();
+      },
       liveSync,
       pendingConflict: null,
       skipConflictBanner: true,
@@ -661,6 +851,7 @@ export function mountWorkflowOverlay({
 
   const offLive = liveSync?.subscribe?.((snap) => {
     liveSnap = snap || { steps: [], activeStepSeq: null, pendingConflict: null };
+    syncScopeTransitions(liveSnap);
     render();
   });
 

@@ -58,6 +58,8 @@ export function saveImportedSnapshot(project){
       savedAt:new Date().toISOString(),
       origin:project.origin||'local',
       projectName:project.name||project.projectName||project.fileName||'circuit',
+      libName:project.libName||'',
+      cellName:project.cellName||'',
       fileName:project.fileName||'circuit.scs',
       text:project.text,
       supportFiles:project.supportFiles||{},

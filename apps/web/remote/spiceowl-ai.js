@@ -17,7 +17,7 @@
  */
 
 import { observePanelDensity } from '../../../modules/workspace/panel-density.js';
-import { buildTrainRouteTimeline } from '../../../modules/workspace/live-sync.js';
+import { buildSchematicGroupedTimeline } from '../../../modules/workspace/live-sync.js';
 
 import { EFFORT_LABELS, PERMISSION_META, shortBackendName, normalizeEffortValue, stripContextPrefix, deriveThreadTitle, formatClock, formatClockWithSeconds, formatDurationMs, formatAccountLabel, makeRequestKey, makeUiIcon, THREAD_STORE_PREFIX, readStoredThreads, writeStoredThreads, buildResumeRecapPrefix, renderMarkdownMessage } from './ai/helpers.js';
 import { mapSpiceOwlEventToCoDesign, mapSpiceOwlUiPatchToCoDesign, buildChipDockContextPrefix } from './ai/protocol.js';
@@ -1031,8 +1031,11 @@ export function mountSpiceOwlAiPanel(container, {
   }
 
   function renderHistoryDrawer() {
-    const timeline = buildTrainRouteTimeline(liveSteps, liveState?.activeStepSeq ?? null);
-    const stationCount = timeline.totalStations;
+    const grouped = buildSchematicGroupedTimeline(liveSteps, liveState?.activeStepSeq ?? null, {
+      activeSchematicKey: liveState?.schematicKey || '',
+      activeSchematicLabel: liveState?.schematicLabel || '',
+    });
+    const stationCount = grouped.totalStations;
     const hasConflict = Boolean(liveState?.pendingConflict);
     historyBadge.hidden = stationCount === 0 && !hasConflict;
     historyBadge.textContent = hasConflict ? '!' : (stationCount > 99 ? '99+' : String(stationCount));
@@ -1566,17 +1569,24 @@ export function mountSpiceOwlAiPanel(container, {
       return;
     }
     const active = getActiveCircuit?.();
-    const timeline = buildTrainRouteTimeline(liveSteps, liveState?.activeStepSeq ?? null);
+    const grouped = buildSchematicGroupedTimeline(liveSteps, liveState?.activeStepSeq ?? null, {
+      activeSchematicKey: liveState?.schematicKey || '',
+      activeSchematicLabel: liveState?.schematicLabel || '',
+    });
+    const timeline = grouped.activeGroup?.timeline || { stations: [], activeStation: null, totalStations: 0, totalMinorSteps: 0 };
     const asideSig = JSON.stringify({
       threads: threads.map(t => [t.id, t.title, t.items.length, t.remoteMessageCount || 0, t.remoteTotal || 0, t.updatedAt]),
       cur: activeThread()?.id || '',
       busy,
       run: isRunning(),
       circuit: active?.label || '',
+      libKey: liveState?.libKey || '',
+      schemKey: liveState?.schematicKey || '',
       model: selectedModel || defaultModel || '',
       eff: selectedEffort || '',
       perm: currentPermissionMode(),
       stations: timeline.stations.map(s => [s.id, s.version, s.title, s.status, s.minorSteps.length]),
+      collapsedStations: grouped.collapsedStations,
       activeStation: timeline.activeStation?.id || '',
     });
     if (!force && asideSig === lastAsideSig) return;
@@ -1614,7 +1624,7 @@ export function mountSpiceOwlAiPanel(container, {
     // 3. Clean Major-Station Summary (never polluted by 100+ identical run-ready ticks)
     const stepSec = el('section', 'cg-so-ai-aside-sec cg-so-ai-aside-traj');
     const stepHead = el('div', 'cg-so-ai-aside-head');
-    stepHead.append(el('h4', 'cg-so-ai-aside-title', `实时协同轨迹 (${timeline.totalStations} 站)`));
+    stepHead.append(el('h4', 'cg-so-ai-aside-title', `实时协同轨迹 (${grouped.totalStations} 站)`));
     if (hasFloatingOverlay) {
       const openOvBtn = el('button', 'cg-so-ai-link-btn', '悬浮展开');
       openOvBtn.type = 'button';
@@ -1638,6 +1648,11 @@ export function mountSpiceOwlAiPanel(container, {
         sList.append(row);
       }
       stepSec.append(sList);
+      if (grouped.collapsedStations > 0) {
+        stepSec.append(el('div', 'cg-so-ai-aside-kv', `已收起同库 ${grouped.collapsedGroupsCount} 张历史原理图（${grouped.collapsedStations} 站）`));
+      }
+    } else if (grouped.collapsedStations > 0) {
+      stepSec.append(el('div', 'cg-so-ai-aside-kv', `当前原理图暂无步骤；已自动收起同库 ${grouped.collapsedGroupsCount} 张历史原理图（${grouped.collapsedStations} 站），点「悬浮展开」可查看。`));
     } else {
       stepSec.append(el('div', 'cg-so-ai-aside-kv', 'AI 每次修改电路版本、提交仿真或验收指标后，将在此显示精简大节点。'));
     }

@@ -43,7 +43,7 @@ import {openSpiceOwlRunWaveforms,extractSpiceOwlRunDcData} from '../remote/spice
 import {mountSpiceOwlPanel} from '../../../modules/simulation/spiceowl-panel.js';
 import {mountMultiStripView} from '../../../modules/waveforms/strips.js';
 import {dispatchSchematicProbe} from '../../../modules/waveforms/probe-dispatch.js';
-import {applyDesignVariableEdit,createLiveCoDesignSync,parseDesignVariables} from '../../../modules/workspace/live-sync.js';
+import {applyDesignVariableEdit,createLiveCoDesignSync,normalizeScopeKey,parseDesignVariables,resolveTrajectoryScope} from '../../../modules/workspace/live-sync.js';
 import {mountSchematicLiveOverlay} from '../studio/schematic-editor/live-diff.js';
 import {confirmLeave} from '../vendor/rnl-viewer/editor.js';
 import {enterRoot,opens} from '../vendor/rnl-viewer/subcircuits.js';
@@ -174,7 +174,8 @@ export async function mountStudio({ui:providedUI}={}) {
         meta:metaBits.join(' · '),
         entryPayload:{
           project_name:importedProject.name||importedProject.fileName,
-          cell_name:importedProject.fileName.replace(/\.[^.]+$/,''),
+          ...(importedProject.libName?{library_name:importedProject.libName}:{}),
+          cell_name:importedProject.cellName||importedProject.fileName.replace(/\.[^.]+$/,''),
           file_name:importedProject.fileName,
           netlist_text:liveSnap?.text||importedProject.text,
           ...(importedProject.supportFiles&&Object.keys(importedProject.supportFiles).length?{support_files:importedProject.supportFiles}:{}),
@@ -434,8 +435,137 @@ export async function mountStudio({ui:providedUI}={}) {
   host.setSchematicDcAnnotation=(data,config)=>schematicOverlay.setDcAnnotation(data,config);
   host.setSchematicDcConfig=config=>schematicOverlay.setDcConfig(config);
   host.getSchematicDcState=()=>schematicOverlay.getDcState();
+  const INITIAL_REF_SCOPE=Object.freeze({
+    libKey:'lib:five-t-ota',
+    libLabel:'5T-OTA · 五管跨导运放',
+    schematicKey:'five-t-ota',
+    schematicLabel:'five-t-ota.scs',
+  });
+  const knownLibraryDescriptors=()=>(libraryManager?.getLibraries?.()||[]).map(l=>({
+    id:l.id,
+    name:l.name,
+    displayName:formatLibraryName(l),
+  }));
+  const resolveScopeForDescriptor=(desc,curScope=liveSync?.getScope?.())=>resolveTrajectoryScope(desc,{
+    currentScope:curScope,
+    knownLibraries:knownLibraryDescriptors(),
+  });
+  const resolveCoDesignEventScope=(ev,curScope)=>{
+    if(!ev||typeof ev!=='object')return null;
+    const action=ev.meta?.chipdock_action;
+    if(action&&typeof action==='object'){
+      const op=String(action.operation||'');
+      if(op==='new_project'){
+        const p=action.payload||action;
+        const scope=resolveScopeForDescriptor({
+          origin:p.ssh_target?'ssh':'local',
+          libName:p.lib_name||p.library_name||'',
+          projectName:p.project_name||'',
+          cellName:p.cell_name||'',
+          fileName:p.file_name||'',
+          remotePath:p.remote_path||'',
+          clean:true,
+        },curScope);
+        const isNewLib=scope.libKey!==curScope?.libKey;
+        const isSameSchematic=!isNewLib&&scope.schematicKey===curScope?.schematicKey;
+        return {...scope,clear:isNewLib||isSameSchematic};
+      }
+      if(op==='switch_project'){
+        if(action.import_rnl&&typeof action.import_rnl==='object'){
+          const ir=action.import_rnl;
+          const scope=resolveScopeForDescriptor({
+            origin:ir.ssh_target?'ssh':'local',
+            libName:ir.lib_name||ir.library_name||'',
+            projectName:ir.project_name||'',
+            cellName:ir.cell_name||'',
+            fileName:ir.file_name||'',
+            remotePath:ir.remote_path||'',
+          },curScope);
+          return {...scope,recordStep:false};
+        }
+        const rawProj=String(action.project||'').trim();
+        const rawLib=String(action.library_id||'').trim();
+        const rawCell=String(action.cell_id||'').trim();
+        const key=(rawProj||rawCell||rawLib).toLowerCase();
+        if(['5t-ota','five-t-ota','five_t_ota','ota','reference'].includes(key)||(rawLib==='basics'&&rawCell==='five-t-ota')){
+          return {...INITIAL_REF_SCOPE,recordStep:false};
+        }
+        if(['1g-adc','adc','pipetisar','pipetisar-real','tb_pipe_rs9_n06'].includes(key)){
+          return {...resolveScopeForDescriptor({libraryId:'pipetisar-real',libraryName:'1G 12-bit PIPE–TI–SAR ADC',cellId:'TB_PIPE_RS9_N06',cellName:'TB_PIPE_RS9_N06'},curScope),recordStep:false};
+        }
+        if(['rc','rc-smoke','rc_smoke'].includes(key)){
+          return {...resolveScopeForDescriptor({libraryId:'basics',libraryName:'基础示例电路',cellId:'rc-smoke',cellName:'RC smoke'},curScope),recordStep:false};
+        }
+        if(rawLib){
+          return {...resolveScopeForDescriptor({libraryId:rawLib,cellId:rawCell||''},curScope),recordStep:false};
+        }
+        const libs=libraryManager?.getLibraries?.()||[];
+        for(const lib of libs){
+          if(lib.id?.toLowerCase()===key||lib.name?.toLowerCase()===key){
+            return {...resolveScopeForDescriptor({libraryId:lib.id,libraryName:formatLibraryName(lib),cellId:rawCell||''},curScope),recordStep:false};
+          }
+          for(const cell of lib.cells||[]){
+            if(cell.id?.toLowerCase()===key||cell.name?.toLowerCase()===key){
+              return {...resolveScopeForDescriptor({libraryId:lib.id,libraryName:formatLibraryName(lib),cellId:cell.id,cellName:cell.name},curScope),recordStep:false};
+            }
+          }
+        }
+        return {...(curScope||INITIAL_REF_SCOPE),recordStep:false};
+      }
+      if(op==='load_rnl'){
+        const p=action.payload||action;
+        return resolveScopeForDescriptor({
+          origin:p.ssh_target?'ssh':'local',
+          libName:p.lib_name||p.library_name||'',
+          projectName:p.project_name||'',
+          cellName:p.cell_name||'',
+          fileName:p.file_name||'',
+          remotePath:p.remote_path||'',
+          clean:Boolean(p.clean),
+        },curScope);
+      }
+    }
+    if(ev.meta?.import_rnl&&typeof ev.meta.import_rnl==='object'){
+      const ir=ev.meta.import_rnl;
+      return resolveScopeForDescriptor({
+        origin:ir.ssh_target?'ssh':'local',
+        libName:ir.lib_name||ir.library_name||'',
+        projectName:ir.project_name||'',
+        cellName:ir.cell_name||'',
+        fileName:ir.file_name||'',
+        remotePath:ir.remote_path||'',
+      },curScope);
+    }
+    if(ev.meta?.target_scope&&typeof ev.meta.target_scope==='object'){
+      const ts=ev.meta.target_scope;
+      return resolveScopeForDescriptor({
+        origin:ts.origin||(ts.ssh_target?'ssh':'local'),
+        libName:ts.lib_name||ts.library_name||'',
+        projectName:ts.project_name||'',
+        cellName:ts.cell_name||'',
+        fileName:ts.file_name||'',
+        remotePath:ts.remote_path||'',
+      },curScope);
+    }
+    if(ev.meta?.apply_netlist&&typeof ev.meta.apply_netlist==='object'){
+      const an=ev.meta.apply_netlist;
+      if(an.project_name||an.cell_name||an.file_name||an.lib_name){
+        return resolveScopeForDescriptor({
+          libName:an.lib_name||'',
+          projectName:an.project_name||'',
+          cellName:an.cell_name||'',
+          fileName:an.file_name||'',
+        },curScope);
+      }
+    }
+    return null;
+  };
+  const trajectoryStorage=(()=>{try{return window.localStorage;}catch{return null;}})();
   liveSync=createLiveCoDesignSync({
-    initialSteps:otaResults?.codesign_steps||[],
+    initialScope:INITIAL_REF_SCOPE,
+    seedStepsByLib:{[INITIAL_REF_SCOPE.libKey]:otaResults?.codesign_steps||[]},
+    storage:trajectoryStorage,
+    resolveEventScope:resolveCoDesignEventScope,
     isHumanEditing:()=>!agentSchematicApplying&&Boolean(dirtyPaths().length||unappliedPaths().length||schematicEditor?.isDirty?.()),
   });
   host.liveSync=liveSync;
@@ -464,6 +594,7 @@ export async function mountStudio({ui:providedUI}={}) {
         text,
         file_name:targetFile||importedProject?.fileName||(targetCell?`${targetCell}.scs`:'agent_circuit.scs'),
         project_name:String(patch.project_name||importedProject?.name||targetCell||'Agent Circuit'),
+        lib_name:String(patch.lib_name||importedProject?.libName||''),
         cell_name:targetCell||importedProject?.cellName||'',
         support_files:importedProject?.supportFiles||{},
         ssh_target:importedProject?.sshTarget||null,
@@ -1000,7 +1131,20 @@ export async function mountStudio({ui:providedUI}={}) {
     libraryPane:$('pane-files'),
     bridge:null,
     onConnect:()=>void connectDirect(),
-    onMutated:()=>{syncAvailableVerilogA();schematicSidebar?.refresh();},
+    onMutated:event=>{
+      syncAvailableVerilogA();
+      schematicSidebar?.refresh();
+      if(event?.operation==='create_library'&&event?.args?.library_id){
+        const newLibId=String(event.args.library_id).trim();
+        const newLibLabel=String(event.args.name||newLibId).trim()||newLibId;
+        liveSync.setProjectScope({
+          libKey:'lib:'+normalizeScopeKey(newLibId),
+          libLabel:newLibLabel,
+          schematicKey:'',
+          schematicLabel:'',
+        },{clear:true});
+      }
+    },
     onOpen:openLibrary,
     onOpenVerilogA:async value=>{
       syncAvailableVerilogA();
@@ -1288,6 +1432,15 @@ export async function mountStudio({ui:providedUI}={}) {
         text:activeText,
       };
       saveImportedSnapshot(importedProject);
+      liveSync.setProjectScope(resolveScopeForDescriptor({
+        origin:importedProject.origin,
+        libName:importedProject.libName,
+        projectName:importedProject.name,
+        cellName:importedProject.cellName,
+        fileName:importedProject.fileName,
+        remotePath:importedProject.remotePath,
+        clean:Boolean(importedProject.clean),
+      }));
       syncAvailableVerilogA();
       verilogaJump?.clear();
       schematicSidebar?.refresh();
@@ -1364,6 +1517,12 @@ export async function mountStudio({ui:providedUI}={}) {
       if(value.view.level!==undefined&&doc.levels?.length){const level=value.view.level==='@top'?0:doc.levels.findIndex(l=>l.title===value.view.level);if(level<0)throw Error('清单指定的原生层级不存在：'+value.view.level);await enterRoot(level,{here:true,newWindow:false});}
       const errors=doc.diagnostics.filter(d=>d.severity==='error');
       context={...context,loading:false,loadState:errors.length?'error':'ready',file:{...context.file,currentTextSha256:await sha256(value.bundle.text)}};emit();
+      liveSync.setProjectScope(resolveScopeForDescriptor({
+        libraryId:value.library.id,
+        libraryName:formatLibraryName(value.library),
+        cellId:value.cell.id,
+        cellName:value.cell.name||value.cell.id,
+      }));
       fit();ui.slots.schematic?.setVisible(true);
       if(value.view?.virtualSymbol){setSidebar(true);setPane('symbol');}
       else if(!doc.levels?.length&&value.view?.entry?.endsWith('.rnl')){setSidebar(true);setPane('netlist');}
@@ -1387,6 +1546,7 @@ export async function mountStudio({ui:providedUI}={}) {
       if(!opened||!doc||doc.failed||doc.diagnostics.some(d=>d.severity==='error'))throw Error('5T-OTA schematic failed to compile');
       activeLibrary=null;importedProject=null;context={project:{id:'five-t-ota',sourceCommit:null},run:{runId:RUN},selection:null,loading:false,loadState:'ready',file:{path:PATH,currentTextSha256:hash,dirty:false},geometry:{bundleCommit:null,manifestSha256:hash,sourceMatch:true,state:'ready'}};
       $('studio-project').replaceChildren(new Option('5T-OTA · 五管跨导运放','five-t-ota'));$('studio-entry').replaceChildren(new Option('RNL 原理图 (0.18µm BSIM3)','five-t-ota'));$('studio-run').replaceChildren(new Option('ngspice-47 · v2 优化版',RUN));
+      liveSync.setProjectScope(INITIAL_REF_SCOPE);
       $('studio-native-note').textContent='5T-OTA 五管跨导运放 · 对称 RNL 原理图 · ngspice-47 实跑验证 (AC/TRAN/DC/Noise)';switching=false;renderSimulationPage();emit();if(ui.slots.waveforms.isVisible())await mountReferenceWaves();fit();ui.slots.schematic?.setVisible(true);if(opts?.viewId==='symbol'){setSidebar(true);setPane('symbol');}syncAvailableVerilogA();verilogaJump?.clear();schematicSidebar?.refresh();schematicEditor?.resetBaselines();importedLayoutActions?.update();syncActiveCircuitToSpiceOwl();void reportSchematicStatus({layoutMode:'reference',actionRevision:Number(opts?.actionRevision)||0});return true;
     }catch(error){context={...context,run:null,selection:null,loading:false,loadState:'error'};emit();$('studio-native-note').textContent='5T-OTA 示例加载失败';throw error;}
     finally{switching=false;ui.setNativeState({loading:false,hidden:false});}
@@ -1412,6 +1572,11 @@ export async function mountStudio({ui:providedUI}={}) {
     ++onboardingWaveEpoch;stopReference();importedLayoutActions?.update();syncAvailableVerilogA();renderCircuitSummary();schematicSidebar?.refresh();
     context={project:{id:'imported-netlist',sourceCommit:null},run:null,selection:null,loading:false,loadState:'ready',
       file:{path:openedDoc.path,currentTextSha256:null,dirty:false},geometry:{bundleCommit:null,manifestSha256:null,sourceMatch:null,state:'snapshot'}};
+    liveSync.setProjectScope(resolveScopeForDescriptor({
+      origin:'local',
+      projectName:openedDoc.name||openedDoc.path,
+      fileName:openedDoc.name||openedDoc.path,
+    }));
     $('studio-project').replaceChildren(new Option('已导入网表','imported-netlist'));$('studio-entry').replaceChildren(new Option(openedDoc.name||openedDoc.path,openedDoc.path));$('studio-run').replaceChildren(new Option('未关联仿真运行',''));
     $('studio-native-note').textContent='已导入网表 · 在右侧仿真面板配置服务器与运行';emit();showEnvironment();
     if(snapshot)void sha256(snapshot.text).then(hash=>{if(doc===openedDoc&&context.file?.path===openedDoc.path){context={...context,file:{...context.file,currentTextSha256:hash}};emit();}});

@@ -24,11 +24,24 @@ export function mapSpiceOwlEventToCoDesign(ev) {
     const res = params.result && typeof params.result === 'object' ? params.result : {};
     if (tool === 'spiceowl_library_open') {
       const target = res.cell_name || res.file_name || 'circuit';
+      const hasScope = Boolean(res.lib_name || res.cell_name || res.remote_path || res.file_name);
       return {
         actor: 'ai',
         kind: 'step_note',
         title: `AI 已导出远端电路 (${target})`,
         changes: [{ action: 'modified', target }],
+        ...(hasScope ? {
+          meta: {
+            target_scope: {
+              origin: 'ssh',
+              ssh_target: res.ssh_target || res.host_id || '',
+              lib_name: res.lib_name || '',
+              cell_name: res.cell_name || '',
+              file_name: res.file_name || '',
+              remote_path: res.remote_path || '',
+            },
+          },
+        } : {}),
       };
     }
     if (tool === 'chipdock_workbench') {

@@ -11,6 +11,21 @@
  * - Design variable table extraction & layout-preserving netlist patching
  */
 
+import {
+  TRAJECTORY_STORAGE_KEY,
+  buildSchematicGroupedTimeline as buildGroupedTimelineCore,
+  normalizeScopeKey,
+  readStoredTrajectories,
+  resolveTrajectoryScope,
+  writeStoredTrajectories,
+} from './trajectory-store.js';
+
+export {
+  TRAJECTORY_STORAGE_KEY,
+  normalizeScopeKey,
+  resolveTrajectoryScope,
+} from './trajectory-store.js';
+
 const SI_SCALE = Object.freeze({
   f: 1e-15, p: 1e-12, n: 1e-9, u: 1e-6, 'µ': 1e-6, m: 1e-3,
   k: 1e3, meg: 1e6, M: 1e6, g: 1e9, G: 1e9, t: 1e12, T: 1e12,
@@ -153,6 +168,7 @@ export function applyDesignVariableEdit(netlistText, variable, nextValue) {
 
 /**
  * Live AI <-> UI Co-Design Synchronization controller.
+ * Supports per-library (per-project) isolated trajectory storage & schematic grouping.
  */
 export function createLiveCoDesignSync({
   eventUrl = null,
@@ -161,6 +177,11 @@ export function createLiveCoDesignSync({
   followDefault = true,
   isHumanEditing = () => false,
   initialSteps = [],
+  initialScope = null,
+  seedStepsByLib = null,
+  storage = null,
+  storageKey = TRAJECTORY_STORAGE_KEY,
+  resolveEventScope = null,
   maxSteps = 120,
   EventSourceCtor = globalThis.EventSource,
 } = {}) {
@@ -170,16 +191,159 @@ export function createLiveCoDesignSync({
   let latestSeq = 0;
   let activeStepSeq = null;
   let pendingConflict = null;
+  let pendingConflictScope = null;
   let source = null;
   let pollTimer = null;
   let reconnectTimer = null;
+  let persistTimer = null;
 
-  const steps = [];
+  const normalizeScopeObj = (raw, fallback = null) => {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const libKey = String(src.libKey || fallback?.libKey || 'default').trim() || 'default';
+    const libLabel = String(src.libLabel ?? (libKey === fallback?.libKey ? fallback?.libLabel : '') ?? '').trim();
+    const schematicKey = normalizeScopeKey(src.schematicKey ?? '');
+    const schematicLabel = String(src.schematicLabel ?? (schematicKey === fallback?.schematicKey ? fallback?.schematicLabel : '') ?? '').trim();
+    return { libKey, libLabel, schematicKey, schematicLabel };
+  };
+
+  let currentScope = normalizeScopeObj(initialScope, { libKey: 'default', libLabel: '', schematicKey: '', schematicLabel: '' });
+  const initialLibKey = currentScope.libKey;
+
+  const projectBuckets = storage ? readStoredTrajectories(storage, storageKey) : new Map();
+  let steps = [];
   const listeners = new Set();
   const schematicListeners = new Set();
   const simulationListeners = new Set();
   const waveformListeners = new Set();
   const workbenchListeners = new Set();
+
+  function syncActiveBucket({ touch = false } = {}) {
+    let bucket = projectBuckets.get(currentScope.libKey);
+    if (!bucket) {
+      bucket = {
+        libKey: currentScope.libKey,
+        libLabel: currentScope.libLabel || currentScope.libKey,
+        updatedAt: Date.now(),
+        cleared: false,
+        latestSeq: 0,
+        activeStepSeq: null,
+        activeSchematicKey: currentScope.schematicKey,
+        activeSchematicLabel: currentScope.schematicLabel,
+        steps: [],
+      };
+      projectBuckets.set(currentScope.libKey, bucket);
+    }
+    if (currentScope.libLabel) bucket.libLabel = currentScope.libLabel;
+    bucket.latestSeq = latestSeq;
+    bucket.activeStepSeq = activeStepSeq;
+    bucket.activeSchematicKey = currentScope.schematicKey;
+    bucket.activeSchematicLabel = currentScope.schematicLabel;
+    bucket.steps = steps.slice();
+    if (touch) bucket.updatedAt = Date.now();
+    return bucket;
+  }
+
+  function flushPersist() {
+    if (persistTimer !== null) {
+      clearTimeout(persistTimer);
+      persistTimer = null;
+    }
+    if (!storage) return;
+    syncActiveBucket();
+    writeStoredTrajectories(storage, projectBuckets, storageKey);
+  }
+
+  function schedulePersist({ immediate = false } = {}) {
+    if (!storage) return;
+    syncActiveBucket({ touch: true });
+    if (immediate || typeof setTimeout !== 'function') {
+      flushPersist();
+      return;
+    }
+    if (persistTimer !== null) return;
+    persistTimer = setTimeout(() => {
+      persistTimer = null;
+      if (!disposed) flushPersist();
+    }, 250);
+  }
+
+  function makeEventRecord(rawEvent, seqVal, scopeOverride = null) {
+    const sc = scopeOverride || currentScope;
+    return {
+      schema: rawEvent.schema || 'chipdock.workspace-event.v1',
+      seq: seqVal,
+      ts: rawEvent.ts || new Date().toISOString(),
+      actor: rawEvent.actor || 'ai',
+      kind: rawEvent.kind || 'step_note',
+      title: String(rawEvent.title || '协同步骤'),
+      project_id: rawEvent.project_id || sc.libKey || null,
+      lib_key: rawEvent.lib_key || sc.libKey || null,
+      lib_label: rawEvent.lib_label || sc.libLabel || null,
+      schematic_key: rawEvent.schematic_key || sc.schematicKey || null,
+      schematic_label: rawEvent.schematic_label || sc.schematicLabel || null,
+      file_path: rawEvent.file_path || null,
+      source_sha256: rawEvent.source_sha256 || null,
+      changes: Array.isArray(rawEvent.changes) ? rawEvent.changes : [],
+      sim: rawEvent.sim || null,
+      waveforms: rawEvent.waveforms || null,
+      milestone: rawEvent.milestone && typeof rawEvent.milestone === 'object' ? rawEvent.milestone : null,
+      step: rawEvent.step || null,
+      meta: rawEvent.meta || null,
+    };
+  }
+
+  function loadBucket(scope, { clear = false } = {}) {
+    const libKey = scope.libKey;
+    if (clear) {
+      steps = [];
+      latestSeq = 0;
+      activeStepSeq = null;
+      pendingConflict = null;
+      pendingConflictScope = null;
+      projectBuckets.set(libKey, {
+        libKey,
+        libLabel: scope.libLabel || libKey,
+        updatedAt: Date.now(),
+        cleared: true,
+        latestSeq: 0,
+        activeStepSeq: null,
+        activeSchematicKey: scope.schematicKey,
+        activeSchematicLabel: scope.schematicLabel,
+        steps: [],
+      });
+      return;
+    }
+    const existing = projectBuckets.get(libKey);
+    if (existing) {
+      if (scope.libLabel) existing.libLabel = scope.libLabel;
+      steps = Array.isArray(existing.steps) ? existing.steps.slice(-maxSteps) : [];
+      latestSeq = Number.isInteger(existing.latestSeq) ? existing.latestSeq : 0;
+      for (const s of steps) {
+        if (Number.isInteger(s.seq) && s.seq > latestSeq) latestSeq = s.seq;
+      }
+      activeStepSeq = existing.activeStepSeq ?? (steps[steps.length - 1]?.seq ?? null);
+      return;
+    }
+
+    steps = [];
+    latestSeq = 0;
+    activeStepSeq = null;
+    const seeds = (seedStepsByLib && Array.isArray(seedStepsByLib[libKey]))
+      ? seedStepsByLib[libKey]
+      : (libKey === initialLibKey && Array.isArray(initialSteps) ? initialSteps : []);
+    for (const seed of seeds) {
+      if (!seed || typeof seed !== 'object') continue;
+      const seqVal = Number.isInteger(seed.seq) && seed.seq > 0 ? seed.seq : ++latestSeq;
+      if (seqVal > latestSeq) latestSeq = seqVal;
+      if (steps.some(item => item.seq === seqVal)) continue;
+      steps.push(makeEventRecord(seed, seqVal, scope));
+      if (steps.length > maxSteps) steps.splice(0, steps.length - maxSteps);
+      activeStepSeq = seqVal;
+    }
+    syncActiveBucket({ touch: false });
+  }
+
+  loadBucket(currentScope, { clear: false });
 
   function snapshotState() {
     const active = activeStepSeq !== null
@@ -192,6 +356,11 @@ export function createLiveCoDesignSync({
       activeStepSeq: active ? active.seq : null,
       activeStep: active,
       pendingConflict,
+      projectKey: currentScope.libKey,
+      libKey: currentScope.libKey,
+      libLabel: currentScope.libLabel,
+      schematicKey: currentScope.schematicKey,
+      schematicLabel: currentScope.schematicLabel,
       steps: steps.slice(),
     };
   }
@@ -203,6 +372,47 @@ export function createLiveCoDesignSync({
     }
   }
 
+  function setProjectScope(nextScope, { clear = false, emit = true } = {}) {
+    if (disposed || !nextScope || typeof nextScope !== 'object') {
+      return { libChanged: false, schematicChanged: false, scope: { ...currentScope } };
+    }
+    const target = normalizeScopeObj(nextScope, currentScope);
+    const libChanged = target.libKey !== currentScope.libKey;
+    const schematicChanged = target.schematicKey !== currentScope.schematicKey;
+    if (!libChanged && !schematicChanged && !clear) {
+      if (target.libLabel && target.libLabel !== currentScope.libLabel) {
+        currentScope = { ...currentScope, libLabel: target.libLabel };
+        syncActiveBucket();
+        if (emit) emitTimeline();
+      } else if (target.schematicLabel && target.schematicLabel !== currentScope.schematicLabel) {
+        currentScope = { ...currentScope, schematicLabel: target.schematicLabel };
+        syncActiveBucket();
+        if (emit) emitTimeline();
+      }
+      return { libChanged: false, schematicChanged: false, scope: { ...currentScope } };
+    }
+    // Persist outgoing library state cleanly before switching away
+    syncActiveBucket({ touch: false });
+    currentScope = target;
+    if (libChanged || clear) {
+      pendingConflict = null;
+      pendingConflictScope = null;
+      loadBucket(currentScope, { clear: Boolean(clear) });
+    } else {
+      syncActiveBucket({ touch: true });
+    }
+    schedulePersist({ immediate: true });
+    if (emit) emitTimeline();
+    return { libChanged, schematicChanged, scope: { ...currentScope } };
+  }
+
+  function clearCurrentTrajectory() {
+    if (disposed) return;
+    loadBucket(currentScope, { clear: true });
+    schedulePersist({ immediate: true });
+    emitTimeline();
+  }
+
   function dispatchStep(ev, { replay = false } = {}) {
     if (!ev || typeof ev !== 'object') return;
     if (ev.kind === 'schematic_edit') {
@@ -212,6 +422,7 @@ export function createLiveCoDesignSync({
         return;
       }
       pendingConflict = null;
+      pendingConflictScope = null;
       if (followAI || replay) {
         for (const fn of schematicListeners) {
           try { fn(ev, { replay }); } catch {}
@@ -267,38 +478,57 @@ export function createLiveCoDesignSync({
 
   function ingest(rawEvent, { silentDispatch = false } = {}) {
     if (disposed || !rawEvent || typeof rawEvent !== 'object') return null;
+
+    let resolvedScope = null;
+    if (typeof resolveEventScope === 'function') {
+      try {
+        resolvedScope = resolveEventScope(rawEvent, { ...currentScope }) || null;
+      } catch {
+        resolvedScope = null;
+      }
+    }
+
+    const willSwitchScope = Boolean(
+      resolvedScope && (
+        (resolvedScope.libKey && resolvedScope.libKey !== currentScope.libKey)
+        || (resolvedScope.schematicKey && resolvedScope.schematicKey !== currentScope.schematicKey)
+        || resolvedScope.clear
+      ),
+    );
+
+    // If a cross-project/cross-schematic edit hits unsaved human edits, hold the conflict
+    // on the current project without mutating or switching scopes until the user accepts.
+    if (!silentDispatch && rawEvent.kind === 'schematic_edit' && isHumanEditing() && willSwitchScope) {
+      pendingConflict = makeEventRecord(rawEvent, latestSeq + 1, resolvedScope);
+      pendingConflictScope = resolvedScope;
+      emitTimeline();
+      return pendingConflict;
+    }
+
+    if (resolvedScope) {
+      setProjectScope(resolvedScope, { clear: Boolean(resolvedScope.clear), emit: false });
+    }
+
+    if (resolvedScope && resolvedScope.recordStep === false) {
+      const transientEv = makeEventRecord(rawEvent, latestSeq + 1);
+      emitTimeline();
+      if (!silentDispatch) dispatchStep(transientEv, { replay: false });
+      return transientEv;
+    }
+
     if (isDuplicateSimStep(rawEvent)) return null;
     const seq = Number.isInteger(rawEvent.seq) && rawEvent.seq > 0 ? rawEvent.seq : ++latestSeq;
     if (seq > latestSeq) latestSeq = seq;
     // Deduplicate already ingested seqs
     if (steps.some(item => item.seq === seq)) return null;
-    const ev = {
-      schema: rawEvent.schema || 'chipdock.workspace-event.v1',
-      seq,
-      ts: rawEvent.ts || new Date().toISOString(),
-      actor: rawEvent.actor || 'ai',
-      kind: rawEvent.kind || 'step_note',
-      title: String(rawEvent.title || '协同步骤'),
-      project_id: rawEvent.project_id || null,
-      file_path: rawEvent.file_path || null,
-      source_sha256: rawEvent.source_sha256 || null,
-      changes: Array.isArray(rawEvent.changes) ? rawEvent.changes : [],
-      sim: rawEvent.sim || null,
-      waveforms: rawEvent.waveforms || null,
-      milestone: rawEvent.milestone && typeof rawEvent.milestone === 'object' ? rawEvent.milestone : null,
-      step: rawEvent.step || null,
-      meta: rawEvent.meta || null,
-    };
+    const ev = makeEventRecord(rawEvent, seq);
     steps.push(ev);
     if (steps.length > maxSteps) steps.splice(0, steps.length - maxSteps);
     activeStepSeq = ev.seq;
+    schedulePersist({ immediate: false });
     emitTimeline();
     if (!silentDispatch) dispatchStep(ev, { replay: false });
     return ev;
-  }
-
-  for (const seed of initialSteps || []) {
-    ingest(seed, { silentDispatch: true });
   }
 
   function startSSE() {
@@ -376,12 +606,17 @@ export function createLiveCoDesignSync({
 
   return Object.freeze({
     getState: snapshotState,
+    getScope: () => ({ ...currentScope }),
+    getProjectTrajectoryKeys: () => [...projectBuckets.keys()],
+    setProjectScope,
+    clearCurrentTrajectory,
     pushStep: (ev) => ingest(ev),
     ingest: (ev) => ingest(ev),
     selectStep(seq) {
       const target = steps.find(item => item.seq === seq);
       if (!target) return null;
       activeStepSeq = target.seq;
+      schedulePersist({ immediate: false });
       emitTimeline();
       dispatchStep(target, { replay: true });
       return target;
@@ -389,7 +624,20 @@ export function createLiveCoDesignSync({
     applyPendingConflict() {
       if (!pendingConflict) return null;
       const ev = pendingConflict;
+      const deferredScope = pendingConflictScope;
       pendingConflict = null;
+      pendingConflictScope = null;
+      if (deferredScope) {
+        setProjectScope(deferredScope, { clear: Boolean(deferredScope.clear), emit: false });
+        if (deferredScope.recordStep !== false) {
+          const seqVal = ++latestSeq;
+          const recorded = makeEventRecord(ev, seqVal);
+          steps.push(recorded);
+          if (steps.length > maxSteps) steps.splice(0, steps.length - maxSteps);
+          activeStepSeq = recorded.seq;
+          schedulePersist({ immediate: true });
+        }
+      }
       emitTimeline();
       for (const fn of schematicListeners) {
         try { fn(ev, { replay: true, forced: true }); } catch {}
@@ -399,6 +647,7 @@ export function createLiveCoDesignSync({
     dismissPendingConflict() {
       if (!pendingConflict) return;
       pendingConflict = null;
+      pendingConflictScope = null;
       emitTimeline();
     },
     setFollowAI(next) {
@@ -428,11 +677,14 @@ export function createLiveCoDesignSync({
       return () => workbenchListeners.delete(fn);
     },
     destroy() {
+      flushPersist();
       disposed = true;
       clearTimeout(pollTimer);
       clearTimeout(reconnectTimer);
+      clearTimeout(persistTimer);
       pollTimer = null;
       reconnectTimer = null;
+      persistTimer = null;
       try { source?.close?.(); } catch {}
       source = null;
       listeners.clear();
@@ -535,6 +787,7 @@ export function buildTrainRouteTimeline(rawSteps, activeStepSeq = null) {
 
   for (const step of list) {
     if (!step || typeof step !== 'object') continue;
+    if (step.meta?.chipdock_action?.operation === 'switch_project') continue;
     const kind = String(step.kind || 'step_note');
     const runId = String(step.sim?.run_id || step.waveforms?.run_id || step.milestone?.run_id || '').trim() || null;
 
@@ -689,4 +942,11 @@ export function buildTrainRouteTimeline(rawSteps, activeStepSeq = null) {
     totalStations: cleanStations.length,
     totalMinorSteps,
   };
+}
+
+export function buildSchematicGroupedTimeline(rawSteps, activeStepSeq = null, opts = {}) {
+  return buildGroupedTimelineCore(rawSteps, activeStepSeq, {
+    ...opts,
+    buildTimeline: buildTrainRouteTimeline,
+  });
 }
