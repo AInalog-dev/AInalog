@@ -1,0 +1,71 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  DEFAULT_ONBOARDING_PREFS,
+  ONBOARDING_STORAGE_KEY,
+  readOnboardingPrefs,
+  writeOnboardingPrefs,
+  isOnboardingCompleted,
+  resetOnboardingPrefs,
+  subscribeOnboardingPrefs,
+  formatOnboardingSummary,
+} from '../../apps/web/studio/onboarding-prefs.js';
+import { ONBOARDING_ILLUSTRATIONS } from '../../apps/web/studio/onboarding-illustrations.js';
+import { ONBOARDING_STEPS } from '../../apps/web/studio/onboarding-modal.js';
+
+function makeMemoryStorage() {
+  const map = new Map();
+  return {
+    getItem(k) { return map.has(k) ? map.get(k) : null; },
+    setItem(k, v) { map.set(k, String(v)); },
+    removeItem(k) { map.delete(k); },
+  };
+}
+
+test('onboarding preferences default, persist, notify subscribers, and reset', () => {
+  const storage = makeMemoryStorage();
+  assert.deepEqual(readOnboardingPrefs(storage), DEFAULT_ONBOARDING_PREFS);
+  assert.equal(isOnboardingCompleted(storage), false);
+
+  const seen = [];
+  const off = subscribeOnboardingPrefs((prefs) => seen.push(prefs));
+
+  const saved = writeOnboardingPrefs({
+    completed: true,
+    agentMode: 'mcp',
+    workspaceStart: 'agent-first',
+    remoteMode: 'ssh',
+  }, storage);
+
+  assert.equal(saved.completed, true);
+  assert.equal(saved.agentMode, 'mcp');
+  assert.equal(saved.workspaceStart, 'agent-first');
+  assert.equal(saved.remoteMode, 'ssh');
+  assert.ok(typeof saved.updatedAt === 'string');
+  assert.equal(isOnboardingCompleted(storage), true);
+  assert.ok(storage.getItem(ONBOARDING_STORAGE_KEY));
+  assert.equal(seen.length, 1);
+  assert.equal(formatOnboardingSummary(saved), 'MCP 客户端 · Agent 单窗起步 · SSH 直连');
+
+  off();
+  const afterReset = resetOnboardingPrefs(storage);
+  assert.equal(afterReset.completed, false);
+  assert.equal(isOnboardingCompleted(storage), false);
+});
+
+test('onboarding steps cover all 3 questions with 2 visual choices each', () => {
+  assert.equal(ONBOARDING_STEPS.length, 3);
+  assert.deepEqual(
+    ONBOARDING_STEPS.map((s) => s.id),
+    ['agentMode', 'workspaceStart', 'remoteMode'],
+  );
+  for (const step of ONBOARDING_STEPS) {
+    assert.equal(step.options.length, 2);
+    for (const opt of step.options) {
+      assert.ok(opt.title.length > 0);
+      assert.ok(opt.summary.length > 0);
+      assert.ok(ONBOARDING_ILLUSTRATIONS[opt.illustration]?.includes('<svg'));
+    }
+  }
+});

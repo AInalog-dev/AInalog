@@ -22,6 +22,7 @@ import { buildSchematicGroupedTimeline } from '../../../modules/workspace/live-s
 import { EFFORT_LABELS, PERMISSION_META, shortBackendName, normalizeEffortValue, stripContextPrefix, deriveThreadTitle, formatClock, formatClockWithSeconds, formatDurationMs, formatAccountLabel, makeRequestKey, makeUiIcon, THREAD_STORE_PREFIX, readStoredThreads, writeStoredThreads, buildResumeRecapPrefix, renderMarkdownMessage } from './ai/helpers.js';
 import { mapSpiceOwlEventToCoDesign, mapSpiceOwlUiPatchToCoDesign, buildChipDockContextPrefix } from './ai/protocol.js';
 import { renderCoDesignHistoryContent } from './ai/history.js';
+import { readOnboardingPrefs, subscribeOnboardingPrefs } from '../studio/onboarding-prefs.js';
 
 export { shortBackendName } from './ai/helpers.js';
 export { mapSpiceOwlEventToCoDesign, mapSpiceOwlUiPatchToCoDesign, buildChipDockContextPrefix } from './ai/protocol.js';
@@ -207,7 +208,7 @@ export function mountSpiceOwlAiPanel(container, {
   // --- State ---
   let destroyed = false;
   let busy = false;
-  let connectMode = 'acp';
+  let connectMode = readOnboardingPrefs(persistStore).agentMode || 'acp';
   let densityMode = 'compact';
   let settingsOpen = false;
   let threadsOpen = false;
@@ -2723,6 +2724,13 @@ export function mountSpiceOwlAiPanel(container, {
     if (!destroyed && client()) openStream();
   });
 
+  const offOnboardingPrefs = subscribeOnboardingPrefs((prefs) => {
+    if (destroyed || !prefs?.agentMode) return;
+    if (prefs.agentMode === 'acp' || prefs.agentMode === 'mcp') {
+      setConnectMode(prefs.agentMode);
+    }
+  });
+
   return {
     queueDraft(request) {
       const raw = typeof request === 'string'
@@ -2765,6 +2773,7 @@ export function mountSpiceOwlAiPanel(container, {
       }
       offOverlay?.();
       offLive?.();
+      offOnboardingPrefs?.();
       densityObserver.destroy();
       closeStream();
       root.remove();
