@@ -48,7 +48,7 @@ export function mapSpiceOwlEventToCoDesign(ev) {
       const op = String(res.operation || '');
       // Structured workbench actions already emit clean ui_patch records (new_project, load_rnl,
       // edit_design_vars, manage_panels, open_waveforms, log_milestone, etc.) — skip noisy duplicates.
-      if (['read_state', 'new_project', 'switch_project', 'load_rnl', 'edit_design_vars', 'sync_to_sim', 'open_waveforms', 'set_dc_annotation', 'focus_panel', 'manage_panels', 'log_milestone'].includes(op)) {
+      if (['read_state', 'new_project', 'switch_project', 'load_rnl', 'edit_design_vars', 'sync_to_sim', 'open_waveforms', 'set_dc_annotation', 'focus_panel', 'manage_panels', 'log_milestone', 'submit_pr', 'list_versions', 'rollback_version', 'save_tb_ci', 'run_tb_ci'].includes(op)) {
         return null;
       }
       return {
@@ -251,6 +251,24 @@ export function mapSpiceOwlUiPatchToCoDesign(patch) {
         ...(runId ? { sim: { backend: 'spiceowl', run_id: runId, status, metrics } } : {}),
       };
     }
+    if (op === 'rollback_version') {
+      const ver = String(data.target_version || data.target_rev_id || '历史版本').trim();
+      return {
+        actor: 'ai',
+        kind: 'schematic_edit',
+        title: data.title ? String(data.title) : `AI 回档电路至 ${ver}`,
+        changes: [{ action: 'modified', target: String(data.payload?.cell_name || data.cell_key || ver) }],
+        meta: { chipdock_action: actionWithRev },
+      };
+    }
+    if (op === 'vcs_updated') {
+      return {
+        actor: 'ai',
+        kind: 'workbench_action',
+        title: String(data.title || 'AI 更新了电路版本 / PR / Testbench CI'),
+        meta: { chipdock_action: actionWithRev },
+      };
+    }
     if (op === 'set_dc_annotation' || op === 'focus_panel' || op === 'manage_panels' || op === 'sync_to_sim') {
       let title = 'AI 同步当前原理图到仿真面板';
       if (op === 'set_dc_annotation') {
@@ -371,7 +389,7 @@ export function buildChipDockContextPrefix(active, wbCtx = null) {
     ? wbCtx.builtinProjects.map(p => `${p.project}(${p.label})`).join(' / ')
     : '5t-ota(5T-OTA) / 1g-adc(1G 12-bit ADC) / rc-smoke(RC)';
   lines.push(`内置库快捷项：${builtins}`);
-  lines.push('提示：新建电路调 chipdock_workbench(operation="new_project")，改图调 load_rnl，改变量调 edit_design_vars，窗口调度调 manage_panels，每次改版/提交仿真/验收指标请调 log_milestone 记录大节点（写明未达标原因、结构/尺寸修改与指标）；交付报告一律输出自包含 HTML 并附上工具返回的 markdown_link（或单文件 .html 链接）以便网页一键点开（详见 skill: chipdock-workbench-ops / chipdock-window-orchestration / chipdock-rnl-design）；切勿用 shell 探测网页状态。');
+  lines.push('提示：新建电路调 chipdock_workbench(operation="new_project")，改图调 load_rnl，改变量调 edit_design_vars，窗口调度调 manage_panels，每次改版/提交仿真/验收指标请调 log_milestone 记录大节点并用 submit_pr（或 log_milestone(..., submit_pr=true)）提交同名 PR；搭完首版 TB 请用 save_tb_ci 写成 Testbench CI 并每轮用 run_tb_ci 验收；指标退化或用户要求回退时调 list_versions / rollback_version 一键无损回档；交付报告一律输出自包含 HTML 并附上工具返回的 markdown_link（详见 skill: spiceowl-circuit-vcs-ci / chipdock-workbench-ops / chipdock-window-orchestration / chipdock-live-waveform-story / spiceowl-analog-design-loop）；切勿用 shell 探测网页状态。');
   return lines.join('\n') + '\n';
 }
 

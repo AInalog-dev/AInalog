@@ -456,6 +456,44 @@ export function createSpiceOwlAdapter({
         return null;
       }
     },
+    async vcsState({ lib_key = 'workspace', cell_key = 'top', lib_label = '', cell_label = '' } = {}) {
+      const client = directClient();
+      if (!client) return null;
+      const q = new URLSearchParams({ lib_key, cell_key });
+      if (lib_label) q.set('lib_label', lib_label);
+      if (cell_label) q.set('cell_label', cell_label);
+      return client.request('/api/chipdock/vcs/state?' + q.toString(), { method: 'GET', timeout: 15000 });
+    },
+    async vcsSnapshot(body) {
+      const client = directClient();
+      if (!client) throw Error('请先连接本机 SpiceOwl Connector。');
+      return client.request('/api/chipdock/vcs/snapshot', { method: 'POST', body: body || {}, timeout: 25000 });
+    },
+    async vcsSubmitPr(body) {
+      const client = directClient();
+      if (!client) throw Error('请先连接本机 SpiceOwl Connector。');
+      return client.request('/api/chipdock/vcs/pr', { method: 'POST', body: body || {}, timeout: 25000 });
+    },
+    async vcsUpdatePrStatus(body) {
+      const client = directClient();
+      if (!client) throw Error('请先连接本机 SpiceOwl Connector。');
+      return client.request('/api/chipdock/vcs/pr/status', { method: 'POST', body: body || {}, timeout: 15000 });
+    },
+    async vcsRollback(body) {
+      const client = directClient();
+      if (!client) throw Error('请先连接本机 SpiceOwl Connector。');
+      return client.request('/api/chipdock/vcs/rollback', { method: 'POST', body: body || {}, timeout: 25000 });
+    },
+    async vcsSaveCi(body) {
+      const client = directClient();
+      if (!client) throw Error('请先连接本机 SpiceOwl Connector。');
+      return client.request('/api/chipdock/vcs/ci/save', { method: 'POST', body: body || {}, timeout: 25000 });
+    },
+    async vcsRunCi(body) {
+      const client = directClient();
+      if (!client) throw Error('请先连接本机 SpiceOwl Connector。');
+      return client.request('/api/chipdock/vcs/ci/run', { method: 'POST', body: body || {}, timeout: 45000 });
+    },
     async waveformCatalog(runId, { allowRemote = false } = {}) {
       const client = directClient();
       if (client) {

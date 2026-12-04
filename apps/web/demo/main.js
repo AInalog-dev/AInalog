@@ -46,6 +46,7 @@ import {mountSpiceOwlPanel} from '../../../modules/simulation/spiceowl-panel.js'
 import {mountMultiStripView} from '../../../modules/waveforms/strips.js';
 import {dispatchSchematicProbe} from '../../../modules/waveforms/probe-dispatch.js';
 import {applyDesignVariableEdit,createLiveCoDesignSync,normalizeScopeKey,parseDesignVariables,resolveTrajectoryScope} from '../../../modules/workspace/live-sync.js';
+import {buildFiveTOtaSeedState,createLocalCircuitVcsStore} from '../../../modules/workspace/circuit-vcs.js';
 import {mountSchematicLiveOverlay} from '../studio/schematic-editor/live-diff.js';
 import {confirmLeave} from '../vendor/rnl-viewer/editor.js';
 import {enterRoot,opens} from '../vendor/rnl-viewer/subcircuits.js';
@@ -563,6 +564,16 @@ export async function mountStudio({ui:providedUI}={}) {
     return null;
   };
   const trajectoryStorage=(()=>{try{return window.localStorage;}catch{return null;}})();
+  const INITIAL_REF_SOURCE=source;
+  const localVcsStore=createLocalCircuitVcsStore({
+    storage:trajectoryStorage,
+    seedProvider:({cellKey})=>{
+      if(cellKey==='five_t_ota'||cellKey==='five-t-ota'){
+        return buildFiveTOtaSeedState(INITIAL_REF_SOURCE,otaResults);
+      }
+      return null;
+    },
+  });
   liveSync=createLiveCoDesignSync({
     initialScope:INITIAL_REF_SCOPE,
     seedStepsByLib:{[INITIAL_REF_SCOPE.libKey]:otaResults?.codesign_steps||[]},
@@ -675,10 +686,99 @@ export async function mountStudio({ui:providedUI}={}) {
       agentSchematicApplying=Math.max(0,agentSchematicApplying-1);
     }
   }
+  async function applyVersionTextToCanvas(restored,opts={}){
+    const text=typeof restored?.text==='string'?restored.text:'';
+    if(!text.trim())return false;
+    const targetFile=String(restored.file_name||'').trim();
+    const targetCell=String(restored.cell_name||'').trim();
+    agentSchematicApplying+=1;
+    try{
+      if(referenceActive()&&(!targetFile||targetFile==='five-t-ota.scs'||targetCell==='five_t_ota'||targetCell==='five-t-ota')){
+        source=text;
+        hash=await sha256(source);
+        await openSource(referenceSource(source),false,undefined,false,null,null,true);
+        schematicEditor?.resetBaselines();
+        context={...context,file:{...context.file,currentTextSha256:hash,dirty:false}};emit();
+        schematicSidebar?.refresh();
+        syncActiveCircuitToSpiceOwl();
+        if(opts.notifyText)ui.notify(opts.notifyText);
+        void reportSchematicStatus({layoutMode:'reference',text:source,sourceSha256:hash,actionRevision:Number(opts.actionRevision)||0});
+        return true;
+      }
+      if(importedProject&&(!targetFile||targetFile===importedProject.fileName||targetCell===importedProject.cellName)){
+        const nextSupport=restored.support_files&&typeof restored.support_files==='object'&&Object.keys(restored.support_files).length
+          ?restored.support_files
+          :(importedProject.supportFiles||{});
+        const nextSrc=buildImportedRnlSource({
+          entryPath:importedProject.fileName,
+          fileName:importedProject.fileName,
+          text,
+          supportFiles:nextSupport,
+          rnlSnapshot:importedProject.rnlSnapshot||null,
+        });
+        await openSource(nextSrc,false,undefined,false,null,null,true);
+        importedProject={...importedProject,text,supportFiles:nextSupport,rnlSnapshot:nextSrc.snapshot};
+        saveImportedSnapshot(importedProject);
+        schematicEditor?.resetBaselines();
+        const textHash=await sha256(text);
+        context={...context,file:{...context.file,currentTextSha256:textHash,dirty:false}};emit();
+        fit();
+        requestAnimationFrame(()=>{try{fit();}catch{}});
+        schematicSidebar?.refresh();
+        syncActiveCircuitToSpiceOwl();
+        if(opts.notifyText)ui.notify(opts.notifyText);
+        void reportSchematicStatus({actionRevision:Number(opts.actionRevision)||0});
+        return true;
+      }
+      if(activeLibrary?.bundle?.source&&(!targetCell||targetCell===activeLibrary.cell.name||targetCell===activeLibrary.cell.id)){
+        const snap={...(activeLibrary.bundle.source.snapshot||{})};
+        snap[activeLibrary.bundle.source.path]=text;
+        const nextSrc={...activeLibrary.bundle.source,snapshot:snap};
+        await openSource(nextSrc,false,undefined,false,null,null,true);
+        activeLibrary={...activeLibrary,bundle:{...activeLibrary.bundle,text,source:nextSrc}};
+        schematicEditor?.resetBaselines();
+        const textHash=await sha256(text);
+        context={...context,file:{...context.file,currentTextSha256:textHash,dirty:false}};emit();
+        fit();
+        requestAnimationFrame(()=>{try{fit();}catch{}});
+        schematicSidebar?.refresh();
+        syncActiveCircuitToSpiceOwl();
+        if(opts.notifyText)ui.notify(opts.notifyText);
+        void reportSchematicStatus({actionRevision:Number(opts.actionRevision)||0});
+        return true;
+      }
+      const ok=await handleSpiceOwlImportRnl({
+        ...restored,
+        text,
+        file_name:targetFile||(targetCell?`${targetCell}.scs`:'restored_circuit.scs'),
+        project_name:String(restored.project_name||restored.lib_name||targetCell||'Restored Circuit'),
+        lib_name:String(restored.lib_name||''),
+        cell_name:targetCell,
+        from_schematic:true,
+      },{fromAgent:Boolean(opts.fromAgent),actionRevision:Number(opts.actionRevision)||0});
+      if(ok&&opts.notifyText)ui.notify(opts.notifyText);
+      return ok;
+    }finally{
+      agentSchematicApplying=Math.max(0,agentSchematicApplying-1);
+    }
+  }
   async function handleChipDockAction(action){
     if(!action||typeof action!=='object')return false;
     const op=String(action.operation||'');
     const actionRevision=Number.isInteger(Number(action.revision))&&Number(action.revision)>0?Number(action.revision):0;
+    if(op==='rollback_version'){
+      const ok=await applyVersionTextToCanvas(action.payload||action,{
+        fromAgent:true,
+        actionRevision,
+        notifyText:`AI 已将电路回档至 ${action.target_version||action.target_rev_id||'历史版本'} 并刷新原理图。`,
+      });
+      void libraryVersions?.refresh?.({silent:true});
+      return ok;
+    }
+    if(op==='vcs_updated'){
+      void libraryVersions?.refresh?.({silent:true});
+      return true;
+    }
     if(op==='new_project'){
       agentSchematicApplying+=1;
       try{
@@ -1791,7 +1891,27 @@ export async function mountStudio({ui:providedUI}={}) {
   });
   host.openProjectImport=(tab='local')=>projectImporter.open(tab);
   host.requireLocalConnector=feature=>workspaceHub?.requireConnector(feature);
-  versionLoader=whenVisible(ui.slots.versions,async()=>{const {mountLibraryVersions}=await importWithRetry(()=>import('../library/versions.js'),new URL('../library/versions.js',import.meta.url));libraryVersions=mountLibraryVersions({element:ui.slots.versions.element,getSelection:libraryVersionSelection,subscribeSelection:fn=>contextAdapter.subscribe(fn),bridge:null,notify:ui.notify,onBrowse:()=>libraryManager.show(),onOpenWorking:null,deferLoad:true,onActivate:ensureVersionSelection});return libraryVersions;},{onError:error=>showSlotRetryError(ui.slots.versions,'版本面板',()=>versionLoader.retry(),error)});
+  versionLoader=whenVisible(ui.slots.versions,async()=>{
+    const {mountLibraryVersions}=await importWithRetry(()=>import('../library/versions.js'),new URL('../library/versions.js',import.meta.url));
+    libraryVersions=mountLibraryVersions({
+      element:ui.slots.versions.element,
+      getActiveCircuit:buildSpiceOwlCircuit,
+      getLiveSourceText:()=>host.getOnboardingSource?.()?.text??(referenceActive()?source:(importedProject?.text||activeLibrary?.bundle?.text||'')),
+      applyRolledBackText:(restored,opts)=>applyVersionTextToCanvas(restored,opts),
+      spiceowlAdapter:host.spiceowl,
+      spiceowlConnector:host.spiceowlConnector,
+      liveSync,
+      localVcsStore,
+      getSelection:libraryVersionSelection,
+      subscribeSelection:fn=>contextAdapter.subscribe(fn),
+      bridge:null,
+      notify:ui.notify,
+      onBrowse:()=>libraryManager.show(),
+      deferLoad:true,
+      onActivate:ensureVersionSelection,
+    });
+    return libraryVersions;
+  },{onError:error=>showSlotRetryError(ui.slots.versions,'版本面板',()=>versionLoader.retry(),error)});
   setPane('files');setBackground('light',{persist:false});
   await openSource(referenceSource(source),false);
   if(!doc||doc.failed||doc.diagnostics.some(d=>d.severity==='error'))throw Error('5T-OTA schematic failed to compile');
