@@ -301,12 +301,12 @@ test('mountStudioMenuBar refreshes dynamic states, runs commands, and supports k
   assert.equal(bar.querySelector('[data-id="background-light"]').getAttribute('aria-checked'), 'false');
   assert.equal(bar.querySelector('[data-id="background-dark"]').getAttribute('aria-checked'), 'true');
 
-  // ArrowRight switches from 视图 -> 帮助, Enter invokes first enabled item (help.schematic_shortcuts)
+  // ArrowRight switches from 视图 -> 帮助, Enter invokes first enabled item (help.onboarding)
   const rightEvt = doc.dispatch('keydown', { key: 'ArrowRight' });
   assert.equal(rightEvt.defaultPrevented, true);
   assert.equal(titles[3].getAttribute('aria-expanded'), 'true');
   doc.dispatch('keydown', { key: 'Enter' });
-  assert.deepEqual(executed, ['project.library', 'edit.undo', 'help.schematic_shortcuts']);
+  assert.deepEqual(executed, ['project.library', 'edit.undo', 'help.onboarding']);
   assert.equal(titles[3].getAttribute('aria-expanded'), 'false');
 
   // Escape closes an open menu cleanly
