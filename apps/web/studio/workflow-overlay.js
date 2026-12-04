@@ -13,10 +13,28 @@
 import { buildTrainRouteTimeline, buildSchematicGroupedTimeline } from '../../../modules/workspace/live-sync.js';
 
 const TRANSPARENCY_STORAGE_KEY = 'ainalog.workflow-overlay.transparency.v1';
+const SIZE_STORAGE_KEY = 'ainalog.workflow-overlay.size.v1';
 const DEFAULT_TRANSPARENCY = 84;
 const MIN_TRANSPARENCY = 0;
 const MAX_TRANSPARENCY = 95;
+const MIN_OVERLAY_WIDTH = 360;
+const MIN_OVERLAY_HEIGHT = 200;
 const BOTTOM_FOLLOW_THRESHOLD_PX = 40;
+
+export function clampOverlaySize(size = {}, viewport = {}) {
+  const vw = Math.max(320, Number(viewport.width) || 1280);
+  const vh = Math.max(260, Number(viewport.height) || 800);
+  const maxW = Math.max(280, vw - 16);
+  const minW = Math.min(MIN_OVERLAY_WIDTH, maxW);
+  const maxH = Math.max(180, vh - 56);
+  const minH = Math.min(MIN_OVERLAY_HEIGHT, maxH);
+  const rawW = size?.width === null || size?.width === undefined || size?.width === '' ? NaN : Number(size.width);
+  const rawH = size?.height === null || size?.height === undefined || size?.height === '' ? NaN : Number(size.height);
+  return {
+    width: Number.isFinite(rawW) && rawW > 0 ? Math.round(Math.max(minW, Math.min(maxW, rawW))) : null,
+    height: Number.isFinite(rawH) && rawH > 0 ? Math.round(Math.max(minH, Math.min(maxH, rawH))) : null,
+  };
+}
 
 export function computeOverlayGlassVars(transparencyPercent = DEFAULT_TRANSPARENCY) {
   const raw = Number(transparencyPercent);
@@ -453,7 +471,24 @@ export function mountWorkflowOverlay({
   jumpLatestBtn.dataset.action = 'jump-workflow-latest';
   jumpLatestBtn.hidden = true;
 
-  overlay.append(head, conflictSlot, body, jumpLatestBtn);
+  // Interactive edge & corner resize handles for adjusting width and height freely
+  const RESIZE_SPECS = [
+    ['e', '拖动调整轨迹窗口宽度'],
+    ['w', '拖动调整轨迹窗口宽度'],
+    ['s', '拖动调整轨迹窗口高度'],
+    ['se', '拖动调整轨迹窗口宽高（双击恢复默认尺寸）'],
+    ['sw', '拖动调整轨迹窗口宽高（双击恢复默认尺寸）'],
+  ];
+  const resizeHandles = RESIZE_SPECS.map(([dir, tip]) => {
+    const h = el('div', `cd-wf-resize-handle is-${dir}`);
+    h.dataset.action = 'resize-workflow-overlay';
+    h.dataset.resizeDir = dir;
+    h.title = tip;
+    h.setAttribute('aria-hidden', 'true');
+    return h;
+  });
+
+  overlay.append(head, conflictSlot, body, jumpLatestBtn, ...resizeHandles);
   doc.body?.append(overlay);
 
   let transparency = DEFAULT_TRANSPARENCY;
@@ -490,6 +525,7 @@ export function mountWorkflowOverlay({
 
   // Drag handle on overlay header so user can park the transparent panel anywhere over the workbench
   let dragging = false;
+  let resizing = false;
   let dragStartX = 0;
   let dragStartY = 0;
   let origLeft = 0;
@@ -516,8 +552,10 @@ export function mountWorkflowOverlay({
     overlay.classList.remove('is-dragging');
     win?.removeEventListener?.('pointermove', onPointerMove);
     win?.removeEventListener?.('pointerup', onPointerUp);
+    win?.removeEventListener?.('pointercancel', onPointerUp);
   };
   head.addEventListener('pointerdown', (e) => {
+    if (resizing) return;
     if (e.button !== undefined && e.button !== 0) return;
     if (e.target?.closest?.('button, input, label, .cd-wf-alpha-ctrl')) return;
     const rect = overlay.getBoundingClientRect();
@@ -529,6 +567,7 @@ export function mountWorkflowOverlay({
     overlay.classList.add('is-dragging');
     win?.addEventListener?.('pointermove', onPointerMove);
     win?.addEventListener?.('pointerup', onPointerUp);
+    win?.addEventListener?.('pointercancel', onPointerUp);
   });
 
   let open = false;
@@ -647,6 +686,160 @@ export function mountWorkflowOverlay({
     scheduleSnapToBottom();
     updateJumpButton();
   };
+
+  // Resizable width & height (edge & corner handles + localStorage persistence + viewport clamping)
+  let customWidth = null;
+  let customHeight = null;
+  let resizeDir = '';
+  let resizeStartX = 0;
+  let resizeStartY = 0;
+  let resizeOrigLeft = 0;
+  let resizeOrigTop = 0;
+  let resizeOrigWidth = 0;
+  let resizeOrigHeight = 0;
+
+  function applySize(nextSize = {}, { persist = true } = {}) {
+    const vw = win?.innerWidth || 1280;
+    const vh = win?.innerHeight || 800;
+    const merged = {
+      width: nextSize.width === undefined ? customWidth : nextSize.width,
+      height: nextSize.height === undefined ? customHeight : nextSize.height,
+    };
+    const clamped = clampOverlaySize(merged, { width: vw, height: vh });
+    customWidth = clamped.width;
+    customHeight = clamped.height;
+    overlay.style.width = customWidth !== null ? `${customWidth}px` : '';
+    if (customHeight !== null) {
+      overlay.style.height = `${customHeight}px`;
+      overlay.style.maxHeight = `${Math.max(180, vh - 56)}px`;
+      overlay.classList.add('has-custom-height');
+    } else {
+      overlay.style.height = '';
+      overlay.style.maxHeight = '';
+      overlay.classList.remove('has-custom-height');
+    }
+    if (persist) {
+      try {
+        if (customWidth === null && customHeight === null) {
+          win?.localStorage?.removeItem?.(SIZE_STORAGE_KEY);
+        } else {
+          win?.localStorage?.setItem?.(
+            SIZE_STORAGE_KEY,
+            JSON.stringify({ width: customWidth, height: customHeight }),
+          );
+        }
+      } catch {}
+    }
+    if (open) {
+      if (followBottom) scheduleSnapToBottom();
+      updateJumpButton();
+    }
+    return { width: customWidth, height: customHeight };
+  }
+
+  try {
+    const savedSize = win?.localStorage?.getItem?.(SIZE_STORAGE_KEY);
+    if (savedSize) {
+      const parsed = JSON.parse(savedSize);
+      if (parsed && typeof parsed === 'object') {
+        applySize(parsed, { persist: false });
+      }
+    }
+  } catch {}
+
+  const onResizeMove = (e) => {
+    if (!resizing) return;
+    const dx = e.clientX - resizeStartX;
+    const dy = e.clientY - resizeStartY;
+    const vw = win?.innerWidth || 1280;
+    const vh = win?.innerHeight || 800;
+    const maxW = Math.max(280, vw - 16);
+    const minW = Math.min(MIN_OVERLAY_WIDTH, maxW);
+    const maxH = Math.max(180, vh - 56);
+    const minH = Math.min(MIN_OVERLAY_HEIGHT, maxH);
+    const patch = {};
+
+    if (resizeDir.includes('e')) {
+      const availW = Math.max(minW, Math.min(maxW, vw - resizeOrigLeft - 8));
+      patch.width = Math.max(minW, Math.min(availW, resizeOrigWidth + dx));
+    } else if (resizeDir.includes('w')) {
+      const origRight = resizeOrigLeft + resizeOrigWidth;
+      const availW = Math.max(minW, Math.min(maxW, origRight - 8));
+      const nextW = Math.round(Math.max(minW, Math.min(availW, resizeOrigWidth - dx)));
+      const nextLeft = Math.max(8, Math.round(origRight - nextW));
+      overlay.style.left = `${nextLeft}px`;
+      patch.width = nextW;
+    }
+
+    if (resizeDir.includes('s')) {
+      const availH = Math.max(minH, Math.min(maxH, vh - resizeOrigTop - 8));
+      patch.height = Math.max(minH, Math.min(availH, resizeOrigHeight + dy));
+    }
+
+    applySize(patch, { persist: false });
+  };
+
+  const onResizeUp = () => {
+    if (!resizing) return;
+    resizing = false;
+    resizeDir = '';
+    overlay.classList.remove('is-resizing');
+    win?.removeEventListener?.('pointermove', onResizeMove);
+    win?.removeEventListener?.('pointerup', onResizeUp);
+    win?.removeEventListener?.('pointercancel', onResizeUp);
+    applySize({}, { persist: true });
+  };
+
+  for (const handle of resizeHandles) {
+    const dir = handle.dataset.resizeDir || 'se';
+    handle.addEventListener('pointerdown', (e) => {
+      if (dragging) return;
+      if (e.button !== undefined && e.button !== 0) return;
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      const rect = overlay.getBoundingClientRect();
+      resizing = true;
+      resizeDir = dir;
+      resizeStartX = e.clientX;
+      resizeStartY = e.clientY;
+      resizeOrigLeft = rect.left;
+      resizeOrigTop = rect.top;
+      resizeOrigWidth = rect.width || customWidth || 720;
+      resizeOrigHeight = rect.height || customHeight || 420;
+      // Pin pixel coordinates before resizing so centered translateX(-50%) never shifts the opposite edge
+      overlay.style.left = `${Math.round(resizeOrigLeft)}px`;
+      overlay.style.top = `${Math.round(resizeOrigTop)}px`;
+      overlay.style.transform = 'none';
+      hasCustomPos = true;
+      overlay.classList.add('is-resizing');
+      win?.addEventListener?.('pointermove', onResizeMove);
+      win?.addEventListener?.('pointerup', onResizeUp);
+      win?.addEventListener?.('pointercancel', onResizeUp);
+    });
+    if (dir === 'se' || dir === 'sw') {
+      handle.addEventListener('dblclick', (e) => {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        applySize({ width: null, height: null }, { persist: true });
+      });
+    }
+  }
+
+  const onWinResize = () => {
+    if (customWidth !== null || customHeight !== null) {
+      applySize({}, { persist: false });
+    }
+    if (hasCustomPos && open) {
+      const vw = win?.innerWidth || 1280;
+      const vh = win?.innerHeight || 800;
+      const rect = overlay.getBoundingClientRect();
+      const clampedLeft = Math.max(8, Math.min(vw - Math.min(rect.width || 360, vw - 16) - 8, rect.left));
+      const clampedTop = Math.max(42, Math.min(vh - 72, rect.top));
+      overlay.style.left = `${Math.round(clampedLeft)}px`;
+      overlay.style.top = `${Math.round(clampedTop)}px`;
+    }
+  };
+  win?.addEventListener?.('resize', onWinResize);
 
   function pulseConflictSlot() {
     conflictSlot.classList.remove('is-pulse');
@@ -865,6 +1058,9 @@ export function mountWorkflowOverlay({
     isFollowingBottom: () => followBottom,
     getTransparency: () => transparency,
     setTransparency: (pct) => applyTransparency(pct, { persist: true }),
+    getSize: () => ({ width: customWidth, height: customHeight }),
+    setSize: (nextSize, opts) => applySize(nextSize, opts),
+    resetSize: () => applySize({ width: null, height: null }, { persist: true }),
     setAiActivity(next = {}) {
       const nextRunning = Boolean(next.running);
       const nextAgent = String(next.agentName || aiStatus.agentName || 'AI');
@@ -889,6 +1085,11 @@ export function mountWorkflowOverlay({
       }
       win?.removeEventListener?.('pointermove', onPointerMove);
       win?.removeEventListener?.('pointerup', onPointerUp);
+      win?.removeEventListener?.('pointercancel', onPointerUp);
+      win?.removeEventListener?.('pointermove', onResizeMove);
+      win?.removeEventListener?.('pointerup', onResizeUp);
+      win?.removeEventListener?.('pointercancel', onResizeUp);
+      win?.removeEventListener?.('resize', onWinResize);
       openListeners.clear();
       tickerSlot.remove();
       overlay.remove();

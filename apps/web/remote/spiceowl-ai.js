@@ -162,7 +162,15 @@ export function mountSpiceOwlAiPanel(container, {
   const mcpView = el('div', 'cg-so-ai-mcp-view');
   mcpView.hidden = true;
 
+  const transcriptWrap = el('div', 'cg-so-ai-transcript-wrap');
   const transcript = el('div', 'cg-so-ai-transcript');
+
+  // Floating jump-to-latest pill shown only when the user scrolls up away from the bottom
+  const jumpLatestBtn = el('button', 'cg-so-ai-jump-latest', '↓ 回到最新消息');
+  jumpLatestBtn.type = 'button';
+  jumpLatestBtn.dataset.action = 'jump-ai-latest';
+  jumpLatestBtn.hidden = true;
+  transcriptWrap.append(transcript, jumpLatestBtn);
 
   const form = el('form', 'cg-so-ai-form');
 
@@ -195,7 +203,7 @@ export function mountSpiceOwlAiPanel(container, {
 
   formActions.append(metaChipBtn, stopBtn, sendBtn);
   form.append(input, formActions);
-  chatCol.append(mcpView, transcript, form);
+  chatCol.append(mcpView, transcriptWrap, form);
 
   const aside = el('aside', 'cg-so-ai-aside');
   aside.setAttribute('aria-label', '对话管理与协同轨迹');
@@ -273,8 +281,14 @@ export function mountSpiceOwlAiPanel(container, {
   const itemNodeMap = new Map();
   const historyBar = el('div', 'cg-so-ai-history-bar');
   historyBar.dataset.role = 'history-loader';
+  const TRANSCRIPT_BOTTOM_THRESHOLD_PX = 48;
   let transcriptRafId = 0;
   let transcriptPending = false;
+  let scrollSnapRafId = 0;
+  let followBottom = true;
+  let hasUnseenUpdate = false;
+  let programmaticScroll = false;
+  let lastTailSig = '';
   let saveThreadsTimer = null;
   let lastHeaderSig = '';
   let lastAsideSig = '';
@@ -309,6 +323,67 @@ export function mountSpiceOwlAiPanel(container, {
     transcriptRafId = 0;
     transcriptPending = false;
   }
+
+  function cancelScrollSnapRaf() {
+    if (scrollSnapRafId && typeof win?.cancelAnimationFrame === 'function') {
+      win.cancelAnimationFrame(scrollSnapRafId);
+    }
+    scrollSnapRafId = 0;
+  }
+
+  function isTranscriptNearBottom() {
+    const sh = Number(transcript.scrollHeight) || 0;
+    const ch = Number(transcript.clientHeight) || 0;
+    const st = Number(transcript.scrollTop) || 0;
+    if (sh <= ch + 2) return true;
+    return (sh - st - ch) <= TRANSCRIPT_BOTTOM_THRESHOLD_PX;
+  }
+
+  function updateJumpLatestButton() {
+    const isMcp = connectMode === 'mcp';
+    const sh = Number(transcript.scrollHeight) || 0;
+    const ch = Number(transcript.clientHeight) || 0;
+    const canScroll = sh > ch + TRANSCRIPT_BOTTOM_THRESHOLD_PX;
+    const show = !isMcp && !followBottom && (canScroll || hasUnseenUpdate);
+    jumpLatestBtn.hidden = !show;
+    jumpLatestBtn.classList.toggle('has-new', hasUnseenUpdate);
+    jumpLatestBtn.textContent = hasUnseenUpdate ? '↓ 有新消息 · 回到底部' : '↓ 回到最新消息';
+  }
+
+  function snapTranscriptToBottom() {
+    if (destroyed || !followBottom || connectMode === 'mcp') return;
+    programmaticScroll = true;
+    transcript.scrollTop = Number(transcript.scrollHeight) || 0;
+    programmaticScroll = false;
+  }
+
+  function scheduleSnapTranscriptToBottom() {
+    snapTranscriptToBottom();
+    if (typeof win?.requestAnimationFrame === 'function') {
+      cancelScrollSnapRaf();
+      scrollSnapRafId = win.requestAnimationFrame(() => {
+        scrollSnapRafId = 0;
+        if (destroyed) return;
+        snapTranscriptToBottom();
+        updateJumpLatestButton();
+      });
+    }
+  }
+
+  transcript.addEventListener('scroll', () => {
+    if (programmaticScroll) return;
+    const near = isTranscriptNearBottom();
+    followBottom = near;
+    if (near) hasUnseenUpdate = false;
+    updateJumpLatestButton();
+  });
+
+  jumpLatestBtn.onclick = () => {
+    followBottom = true;
+    hasUnseenUpdate = false;
+    scheduleSnapTranscriptToBottom();
+    updateJumpLatestButton();
+  };
 
   function scheduleTranscriptRender() {
     if (destroyed) return;
@@ -1219,9 +1294,14 @@ export function mountSpiceOwlAiPanel(container, {
   function renderMcpView() {
     const isMcp = connectMode === 'mcp';
     mcpView.hidden = !isMcp;
+    transcriptWrap.hidden = isMcp;
     transcript.hidden = isMcp;
     form.hidden = isMcp;
-    if (!isMcp) return;
+    updateJumpLatestButton();
+    if (!isMcp) {
+      if (followBottom) scheduleSnapTranscriptToBottom();
+      return;
+    }
     mcpView.replaceChildren();
 
     const bLabel = activeAgentName();
@@ -1463,20 +1543,24 @@ export function mountSpiceOwlAiPanel(container, {
     }
   }
 
-  function renderTranscript({ forceRebuild = false, preserveScroll = false } = {}) {
+  function renderTranscript({ forceRebuild = false, preserveScroll = false, forceFollowBottom = false } = {}) {
     const cur = activeThread();
     const curId = cur?.id || '';
     const items = cur?.items || [];
     const pager = getPager(curId);
 
-    const prevScrollHeight = transcript.scrollHeight || 0;
-    const prevScrollTop = transcript.scrollTop || 0;
-    const scrollGap = prevScrollHeight - prevScrollTop - (transcript.clientHeight || 0);
-    const wasNearBottom = !preserveScroll && (forceRebuild || renderedThreadId !== curId || scrollGap < 72 || !(transcript.children?.length));
+    const switchedThread = renderedThreadId !== curId;
+    const hadItems = itemNodeMap.size > 0;
+    const prevScrollHeight = Number(transcript.scrollHeight) || 0;
+    const prevScrollTop = Number(transcript.scrollTop) || 0;
+    const wasNearBottom = isTranscriptNearBottom();
 
     if (!items.length) {
       renderedThreadId = curId;
       itemNodeMap.clear();
+      lastTailSig = '';
+      followBottom = true;
+      hasUnseenUpdate = false;
       const empty = el('div', 'cg-so-ai-empty');
       if (pager.remoteProbing || pager.remoteLoading) {
         empty.append(
@@ -1490,6 +1574,7 @@ export function mountSpiceOwlAiPanel(container, {
         );
       }
       transcript.replaceChildren(empty);
+      updateJumpLatestButton();
       return;
     }
 
@@ -1555,12 +1640,31 @@ export function mountSpiceOwlAiPanel(container, {
       }
     }
 
+    const tailItem = visibleItems[visibleItems.length - 1] || null;
+    const nextTailSig = tailItem ? `${curId}|${items.length}|${tailItem.id}|${itemRenderSig(tailItem)}` : `${curId}|0`;
+    const tailChanged = Boolean(lastTailSig) && !switchedThread && lastTailSig !== nextTailSig;
+    lastTailSig = nextTailSig;
+
     if (preserveScroll) {
-      const delta = (transcript.scrollHeight || 0) - prevScrollHeight;
-      if (delta > 0) transcript.scrollTop = prevScrollTop + delta;
-    } else if (wasNearBottom) {
-      transcript.scrollTop = transcript.scrollHeight;
+      const delta = (Number(transcript.scrollHeight) || 0) - prevScrollHeight;
+      if (delta > 0) {
+        programmaticScroll = true;
+        transcript.scrollTop = prevScrollTop + delta;
+        programmaticScroll = false;
+      }
+      followBottom = isTranscriptNearBottom();
+      if (followBottom) hasUnseenUpdate = false;
+    } else {
+      const shouldFollow = forceFollowBottom || forceRebuild || switchedThread || !hadItems || followBottom || wasNearBottom;
+      if (shouldFollow) {
+        followBottom = true;
+        hasUnseenUpdate = false;
+        scheduleSnapTranscriptToBottom();
+      } else if (tailChanged) {
+        hasUnseenUpdate = true;
+      }
     }
+    updateJumpLatestButton();
   }
 
   function renderAside({ force = false } = {}) {
@@ -1902,7 +2006,7 @@ export function mountSpiceOwlAiPanel(container, {
     }
   }
 
-  function upsertItem(threadId, id, role, patch = {}, { streaming = false } = {}) {
+  function upsertItem(threadId, id, role, patch = {}, { streaming = false, forceFollowBottom = false } = {}) {
     const tid = threadId || status?.thread_id || viewingThreadId || 'default';
     const th = ensureThread(tid, { selectIfEmpty: true });
     if (!th) return null;
@@ -1934,8 +2038,12 @@ export function mountSpiceOwlAiPanel(container, {
     }
     saveThreads({ immediate: !streaming });
     if (activeThread()?.id === th.id) {
+      if (forceFollowBottom) {
+        followBottom = true;
+        hasUnseenUpdate = false;
+      }
       if (streaming) scheduleTranscriptRender();
-      else renderTranscript();
+      else renderTranscript({ forceFollowBottom });
     }
     if (!streaming && isNew) {
       if (densityMode === 'expanded') renderAside();
@@ -2652,7 +2760,7 @@ export function mountSpiceOwlAiPanel(container, {
       activeTurnStartedAt = Date.now();
       activeTurnLastAssistantId = '';
       workflowOverlay?.setAiActivity?.({ running: true, agentName: activeAgentName(), label: '正在发送请求…' });
-      upsertItem(threadId, 'user:' + requestKey, 'user', { text: raw });
+      upsertItem(threadId, 'user:' + requestKey, 'user', { text: raw }, { forceFollowBottom: true });
       flushSaveThreads();
       const body = {
         thread_id: threadId,
@@ -2755,6 +2863,7 @@ export function mountSpiceOwlAiPanel(container, {
       return densityObserver.setSizeForTest(width, height);
     },
     getDensity: () => densityMode,
+    isFollowingBottom: () => followBottom,
     getSelection: () => ({
       backend: activeBackendId(),
       model: selectedModel,
@@ -2765,6 +2874,7 @@ export function mountSpiceOwlAiPanel(container, {
     destroy() {
       destroyed = true;
       cancelTranscriptRaf();
+      cancelScrollSnapRaf();
       flushSaveThreads();
       closeReportViewer();
       if (mcpPatchTimer) {

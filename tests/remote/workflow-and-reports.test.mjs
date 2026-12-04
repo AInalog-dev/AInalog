@@ -13,7 +13,7 @@ import {
   THREAD_STORE_PREFIX,
 } from '../../apps/web/remote/ai/helpers.js';
 import { mapSpiceOwlUiPatchToCoDesign } from '../../apps/web/remote/ai/protocol.js';
-import { mountWorkflowOverlay, computeOverlayGlassVars } from '../../apps/web/studio/workflow-overlay.js';
+import { mountWorkflowOverlay, computeOverlayGlassVars, clampOverlaySize } from '../../apps/web/studio/workflow-overlay.js';
 import { mountSpiceOwlAiPanel } from '../../apps/web/remote/spiceowl-ai.js';
 
 function createFakeDom() {
@@ -141,6 +141,7 @@ function createFakeDom() {
   doc.head.ownerDocument = doc;
   doc.body.ownerDocument = doc;
   const storageMap = new Map();
+  const winListeners = new Map();
   const win = {
     document: doc,
     innerWidth: 1440,
@@ -151,8 +152,17 @@ function createFakeDom() {
       removeItem: (k) => { storageMap.delete(String(k)); },
     },
     open(url) { win.lastOpenedUrl = url; return { opener: null }; },
-    addEventListener() {},
-    removeEventListener() {},
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, new Set());
+      winListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      winListeners.get(type)?.delete(fn);
+    },
+    dispatchEvent(ev) {
+      const event = ev || { type: '' };
+      for (const fn of winListeners.get(event.type) || []) fn(event);
+    },
     Blob: class FakeBlob { constructor(parts, opts) { this.parts = parts; this.opts = opts; } },
     URL: {
       createObjectURL() { return 'blob:ainalog-report-preview'; },
@@ -714,4 +724,215 @@ test('workflow overlay auto-follows latest progress at bottom, pauses on scroll-
 
   overlay.destroy();
   sync.destroy();
+});
+
+test('workflow overlay supports width & height resize handles, persists size, clamps on viewport resize, and resets on dblclick', () => {
+  assert.deepEqual(clampOverlaySize({ width: 120, height: 80 }, { width: 1440, height: 900 }), { width: 360, height: 200 });
+  assert.deepEqual(clampOverlaySize({ width: 3000, height: 2000 }, { width: 1200, height: 700 }), { width: 1184, height: 644 });
+
+  const { doc, win } = createFakeDom();
+  const sync = createLiveCoDesignSync({ initialSteps: [] });
+  const wf = mountWorkflowOverlay({ doc, win, liveSync: sync });
+  const overlay = doc.getElementById('studio-workflow-overlay');
+  wf.open();
+
+  const handles = overlay.queryAll(n => n.dataset?.action === 'resize-workflow-overlay');
+  const byDir = Object.fromEntries(handles.map(h => [h.dataset.resizeDir, h]));
+  assert.ok(byDir.e && byDir.w && byDir.s && byDir.se && byDir.sw, 'expected e/w/s/se/sw resize handles');
+
+  // Dragging bottom-right corner resizes BOTH width and height and pins pixel coordinates
+  byDir.se.dispatchEvent({ type: 'pointerdown', button: 0, clientX: 620, clientY: 366 });
+  assert.ok(overlay.classList.contains('is-resizing'));
+  assert.equal(overlay.style.transform, 'none');
+  win.dispatchEvent({ type: 'pointermove', clientX: 780, clientY: 546 });
+  assert.equal(overlay.style.width, '680px');
+  assert.equal(overlay.style.height, '500px');
+  assert.ok(overlay.classList.contains('has-custom-height'));
+  win.dispatchEvent({ type: 'pointerup' });
+  assert.equal(overlay.classList.contains('is-resizing'), false);
+  assert.deepEqual(wf.getSize(), { width: 680, height: 500 });
+  assert.deepEqual(JSON.parse(win.localStorage.getItem('ainalog.workflow-overlay.size.v1')), { width: 680, height: 500 });
+
+  // Dragging left edge widens leftwards while keeping right edge pinned (100 + 520 = 620)
+  byDir.w.dispatchEvent({ type: 'pointerdown', button: 0, clientX: 100, clientY: 160 });
+  win.dispatchEvent({ type: 'pointermove', clientX: 40, clientY: 160 });
+  assert.equal(overlay.style.width, '580px');
+  assert.equal(overlay.style.left, '40px');
+  win.dispatchEvent({ type: 'pointerup' });
+  assert.deepEqual(wf.getSize(), { width: 580, height: 500 });
+
+  // Dragging bottom edge adjusts height only
+  byDir.s.dispatchEvent({ type: 'pointerdown', button: 0, clientX: 300, clientY: 366 });
+  win.dispatchEvent({ type: 'pointermove', clientX: 300, clientY: 606 });
+  assert.equal(overlay.style.height, '560px');
+  win.dispatchEvent({ type: 'pointerup' });
+  assert.deepEqual(wf.getSize(), { width: 580, height: 560 });
+
+  // Viewport shrink re-clamps oversized dimensions automatically
+  win.innerWidth = 500;
+  win.innerHeight = 420;
+  win.dispatchEvent({ type: 'resize' });
+  assert.deepEqual(wf.getSize(), { width: 484, height: 364 });
+
+  // Re-mounting restores persisted width & height from localStorage
+  win.innerWidth = 1440;
+  win.innerHeight = 900;
+  wf.destroy();
+  const wf2 = mountWorkflowOverlay({ doc, win, liveSync: sync });
+  const overlay2 = doc.getElementById('studio-workflow-overlay');
+  assert.deepEqual(wf2.getSize(), { width: 580, height: 560 });
+  assert.equal(overlay2.style.width, '580px');
+  assert.equal(overlay2.style.height, '560px');
+
+  // Double-clicking SE corner handle resets size back to auto/default and clears localStorage
+  const se2 = overlay2.queryAll(n => n.dataset?.resizeDir === 'se')[0];
+  se2.dispatchEvent({ type: 'dblclick' });
+  assert.deepEqual(wf2.getSize(), { width: null, height: null });
+  assert.equal(overlay2.style.width, '');
+  assert.equal(overlay2.style.height, '');
+  assert.equal(overlay2.classList.contains('has-custom-height'), false);
+  assert.equal(win.localStorage.getItem('ainalog.workflow-overlay.size.v1'), null);
+
+  wf2.destroy();
+  sync.destroy();
+});
+
+test('AI chat transcript auto-follows latest messages with rAF snap, pauses on scroll-up with jump pill, and snaps to bottom on submit', async () => {
+  const { doc, win } = createFakeDom();
+  let sseHandler = null;
+  const rafQueue = [];
+  let nextRafId = 1;
+  win.requestAnimationFrame = (fn) => {
+    const id = nextRafId++;
+    rafQueue.push({ id, fn });
+    return id;
+  };
+  win.cancelAnimationFrame = (id) => {
+    const idx = rafQueue.findIndex(r => r.id === id);
+    if (idx >= 0) rafQueue.splice(idx, 1);
+  };
+  const flushRaf = () => {
+    while (rafQueue.length) {
+      const next = rafQueue.shift();
+      next.fn();
+    }
+  };
+  win.EventSource = class FakeEventSource {
+    constructor(url) { this.url = url; }
+    addEventListener(type, fn) { if (type === 'bridge') sseHandler = fn; }
+    close() {}
+  };
+
+  const container = doc.createElement('div');
+  doc.body.append(container);
+
+  const fakeClient = {
+    baseUrl: 'http://127.0.0.1:8765',
+    sseUrl: (p) => `http://127.0.0.1:8765${p}`,
+    async request(path) {
+      if (path === '/api/codex/status') return { connected: true, state: 'ready', thread_id: 'th-scroll', active_backend: 'codex', permission_mode: 'full_access' };
+      if (path === '/api/codex/backends') return { backends: [{ id: 'codex', label: 'Codex', installed: true }], active_backend: 'codex' };
+      if (path === '/api/mcp/status') return { enabled: true, tool_count: 10, clients: { codex: { configured: true } } };
+      if (path === '/api/codex/models') return { models: [], default_model: '' };
+      if (path === '/api/codex/auth') return { account: { login_status: 'signed_in' } };
+      if (path.startsWith('/api/codex/ui-patches')) return { revision: 0, patches: [] };
+      if (path === '/api/codex/message') return { ok: true };
+      return {};
+    },
+  };
+
+  const panel = mountSpiceOwlAiPanel(container, {
+    connector: { getClient: () => fakeClient },
+  });
+  await new Promise(r => setTimeout(r, 15));
+
+  const transcript = container.queryAll(n => n.classList.contains('cg-so-ai-transcript'))[0];
+  const jumpBtn = container.queryAll(n => n.dataset?.action === 'jump-ai-latest')[0];
+  const form = container.queryAll(n => n.classList.contains('cg-so-ai-form'))[0];
+  const input = container.queryAll(n => n.tagName === 'TEXTAREA')[0];
+  assert.ok(transcript && jumpBtn && form && input);
+
+  transcript.clientHeight = 320;
+  transcript.scrollHeight = 900;
+
+  const emit = (obj) => sseHandler?.({ data: JSON.stringify(obj) });
+  emit({ id: 1, method: 'bridge/user_message', thread_id: 'th-scroll', params: { text: '帮我优化五管 OTA' } });
+  flushRaf();
+  assert.equal(panel.isFollowingBottom(), true);
+  assert.equal(transcript.scrollTop, 900);
+  assert.equal(jumpBtn.hidden, true);
+
+  // Streaming deltas while at bottom auto-follow even when content grows rapidly
+  transcript.scrollHeight = 1350;
+  emit({ id: 2, method: 'item/agentMessage/delta', thread_id: 'th-scroll', turn_id: 't1', params: { itemId: 'a1', delta: '第一步：检查工作点。' } });
+  flushRaf();
+  assert.equal(panel.isFollowingBottom(), true);
+  assert.equal(transcript.scrollTop, 1350);
+  assert.equal(jumpBtn.hidden, true);
+
+  // User scrolls UP to read earlier messages -> pauses auto-follow & shows jump pill
+  transcript.scrollTop = 80;
+  transcript.dispatchEvent({ type: 'scroll' });
+  assert.equal(panel.isFollowingBottom(), false);
+  assert.equal(jumpBtn.hidden, false);
+  assert.equal(jumpBtn.classList.contains('has-new'), false);
+  assert.equal(jumpBtn.textContent, '↓ 回到最新消息');
+
+  // New streaming chunk arrives while scrolled up -> preserves scrollTop=80 & highlights unseen pill
+  transcript.scrollHeight = 1680;
+  emit({ id: 3, method: 'item/agentMessage/delta', thread_id: 'th-scroll', turn_id: 't1', params: { itemId: 'a1', delta: '\n第二步：增大尾电流。' } });
+  flushRaf();
+  assert.equal(panel.isFollowingBottom(), false);
+  assert.equal(transcript.scrollTop, 80);
+  assert.equal(jumpBtn.hidden, false);
+  assert.equal(jumpBtn.classList.contains('has-new'), true);
+  assert.equal(jumpBtn.textContent, '↓ 有新消息 · 回到底部');
+
+  // Clicking jump pill snaps back to bottom and re-engages auto-follow
+  jumpBtn.click();
+  flushRaf();
+  assert.equal(panel.isFollowingBottom(), true);
+  assert.equal(transcript.scrollTop, 1680);
+  assert.equal(jumpBtn.hidden, true);
+
+  // Subsequent completion auto-follows again
+  transcript.scrollHeight = 1820;
+  emit({ id: 4, method: 'turn/completed', thread_id: 'th-scroll', turn_id: 't1', params: {} });
+  flushRaf();
+  assert.equal(panel.isFollowingBottom(), true);
+  assert.equal(transcript.scrollTop, 1820);
+
+  // User scrolls up again, then submits a brand-new prompt -> MUST snap back to bottom immediately
+  transcript.scrollTop = 120;
+  transcript.dispatchEvent({ type: 'scroll' });
+  assert.equal(panel.isFollowingBottom(), false);
+  assert.equal(jumpBtn.hidden, false);
+
+  transcript.scrollHeight = 2050;
+  input.value = '继续检查工艺角余量';
+  await form.onsubmit({ preventDefault() {} });
+  flushRaf();
+  assert.equal(panel.isFollowingBottom(), true);
+  assert.equal(transcript.scrollTop, 2050);
+  assert.equal(jumpBtn.hidden, true);
+
+  // Scrolling manually to bottom also re-engages auto-follow
+  transcript.scrollTop = 100;
+  transcript.dispatchEvent({ type: 'scroll' });
+  assert.equal(panel.isFollowingBottom(), false);
+  transcript.scrollTop = 1730; // gap = 2050 - 1730 - 320 = 0 <= 48
+  transcript.dispatchEvent({ type: 'scroll' });
+  assert.equal(panel.isFollowingBottom(), true);
+  assert.equal(jumpBtn.hidden, true);
+
+  // Switching to MCP hides jump pill cleanly while paused
+  transcript.scrollTop = 100;
+  transcript.dispatchEvent({ type: 'scroll' });
+  assert.equal(jumpBtn.hidden, false);
+  panel.setConnectMode('mcp');
+  assert.equal(jumpBtn.hidden, true);
+  panel.setConnectMode('acp');
+  assert.equal(jumpBtn.hidden, false);
+
+  panel.destroy();
 });

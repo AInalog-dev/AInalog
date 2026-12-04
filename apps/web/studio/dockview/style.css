@@ -1341,10 +1341,10 @@ body[data-background="dark"] .cd-dc-tip-grid dd { color: #f8fafc; }
   left: 50%;
   transform: translateX(-50%);
   width: min(920px, calc(100vw - 48px));
-  min-width: min(480px, calc(100vw - 24px));
-  max-width: calc(100vw - 24px);
+  min-width: min(360px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  min-height: min(200px, calc(100vh - 56px));
   max-height: min(74vh, 680px);
-  resize: horizontal;
   z-index: 95;
   display: flex;
   flex-direction: column;
@@ -1362,6 +1362,83 @@ body[data-background="dark"] .cd-dc-tip-grid dd { color: #f8fafc; }
 .cd-wf-overlay.is-dragging {
   user-select: none;
   box-shadow: 0 18px 46px rgba(15, 36, 44, 0.22);
+}
+.cd-wf-overlay.is-resizing {
+  user-select: none;
+  box-shadow: 0 18px 46px rgba(15, 36, 44, 0.22);
+}
+.cd-wf-overlay.has-custom-height {
+  max-height: calc(100vh - 56px);
+}
+.cd-wf-resize-handle {
+  position: absolute;
+  z-index: 8;
+  touch-action: none;
+}
+.cd-wf-resize-handle.is-e {
+  top: 10px;
+  right: 0;
+  bottom: 16px;
+  width: 7px;
+  cursor: ew-resize;
+}
+.cd-wf-resize-handle.is-w {
+  top: 10px;
+  left: 0;
+  bottom: 16px;
+  width: 7px;
+  cursor: ew-resize;
+}
+.cd-wf-resize-handle.is-s {
+  left: 16px;
+  right: 16px;
+  bottom: 0;
+  height: 7px;
+  cursor: ns-resize;
+}
+.cd-wf-resize-handle.is-se {
+  right: 0;
+  bottom: 0;
+  width: 18px;
+  height: 18px;
+  cursor: nwse-resize;
+}
+.cd-wf-resize-handle.is-se::before,
+.cd-wf-resize-handle.is-se::after {
+  content: '';
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  border-right: 1.8px solid rgba(23, 136, 104, 0.62);
+  border-bottom: 1.8px solid rgba(23, 136, 104, 0.62);
+  border-bottom-right-radius: 2px;
+  pointer-events: none;
+  transition: border-color 0.14s ease, opacity 0.14s ease;
+}
+.cd-wf-resize-handle.is-se::before {
+  width: 8px;
+  height: 8px;
+}
+.cd-wf-resize-handle.is-se::after {
+  width: 4px;
+  height: 4px;
+  right: 7px;
+  bottom: 7px;
+  opacity: 0.72;
+}
+.cd-wf-resize-handle.is-se:hover::before,
+.cd-wf-resize-handle.is-se:hover::after,
+.cd-wf-overlay.is-resizing .cd-wf-resize-handle.is-se::before,
+.cd-wf-overlay.is-resizing .cd-wf-resize-handle.is-se::after {
+  border-color: #178868;
+  opacity: 1;
+}
+.cd-wf-resize-handle.is-sw {
+  left: 0;
+  bottom: 0;
+  width: 16px;
+  height: 16px;
+  cursor: nesw-resize;
 }
 .cd-wf-overlay-head {
   flex: none;
@@ -1535,8 +1612,8 @@ body[data-background="dark"] .cd-dc-tip-grid dd { color: #f8fafc; }
 /* Floating jump-to-latest pill when user scrolls up away from bottom */
 .cd-wf-jump-latest {
   position: absolute;
-  right: 16px;
-  bottom: 12px;
+  right: 22px;
+  bottom: 14px;
   z-index: 6;
   height: 28px;
   padding: 0 12px;
@@ -2089,4 +2166,14 @@ body[data-background="dark"] .cd-wf-jump-latest.has-new {
   background: #178868;
   border-color: #34d399;
   color: #ffffff;
+}
+body[data-background="dark"] .cd-wf-resize-handle.is-se::before,
+body[data-background="dark"] .cd-wf-resize-handle.is-se::after {
+  border-color: rgba(124, 230, 196, 0.56);
+}
+body[data-background="dark"] .cd-wf-resize-handle.is-se:hover::before,
+body[data-background="dark"] .cd-wf-resize-handle.is-se:hover::after,
+body[data-background="dark"] .cd-wf-overlay.is-resizing .cd-wf-resize-handle.is-se::before,
+body[data-background="dark"] .cd-wf-overlay.is-resizing .cd-wf-resize-handle.is-se::after {
+  border-color: #7ce6c4;
 }
