@@ -20,13 +20,11 @@ AInalog *(formerly ChipDock / CircuitGit)* is an AI-native analog &amp; mixed-si
 
 ## Product showcase
 
-**[Explore AInalog: local AI design and Git circuit management](https://ainalog-dev.github.io/AInalog/workflow/index.html)**
+**[Explore AInalog: Product Overview, Same-Model Benchmark & Video Walkthrough](https://ainalog-dev.github.io/AInalog/workflow/index.html)**
 
-- Explore the six-part architecture connecting libraries, RNL, Agent, Git, testbench CI and SpiceOwl.
-- Inspect a real inverter-to-buffer topology edit, native RNL rendering, and recorded Git save, commit and restore operations.
-- Compare the local design workflow with Virtuoso Bridge, configure an Agent, and see how developer mode lets the web chat develop AInalog itself.
-
-The guide uses diagrams, circuits and saved simulation results to explain the benefits and engineering behind the workbench. The Bridge comparison describes workflows; it is not a timed benchmark.
+- **Same-model head-to-head proof (`gpt-6-astra`, T28 5T-OTA)**: watch the 5-minute side-by-side comparison film showing AInalog + SpiceOwl finishing **2.32× faster** (`16m 19s` vs `37m 56s`), using **68.5% fewer tokens** (`7.80M` vs `24.76M`), generating reports **~64× faster** (`~13s` vs `~14m`), and delivering stronger 5-corner analog specs (`+15.5 dB` gain, `-14.4%` worst-corner noise, `0.6%` vs `69%` current drift).
+- **End-to-end 6-chapter video tour (`6:40` full film + 6 standalone clips)**: Agent-First dynamic panels, zero-Virtuoso RNL schematics, SpiceOwl idle-server dispatch & zero-token Night Watch, AI-curated waveform sync, deterministic 13-second HTML reports, and frosted-glass trajectory rollback + GitHub PR/CI.
+- **Click-to-stream static guide**: zero external video IO on load; all demo films stream on demand from GitHub Releases alongside full written engineering arguments and preserved technical contracts.
 
 **Related project:** [SpiceOwl — independent simulation management for engineers and Agents](https://spiceowl-dev.github.io/spiceowl/workflow.html). Use its own console, CLI and SDK for server capacity, PDK setup, run supervision and result diagnosis, or integrate its tools into AInalog.
 

@@ -19,15 +19,13 @@ AInalog（原名 ChipDock / CircuitGit）是面向模拟与混合信号芯片设
 - **网表 ↔ RNL 实时增量保布局与远端/本地仿真原理图点选探针**：编辑网表或打开开源电路时，自动生成绑定源码哈希的实时 RNL 原理图（`/api/schematic/live`），增量保留未改动器件的 `@RNL` 布局与走线，并为**远端 SpiceOwl/Spectre 仿真**及**本地 `ngspice`/`Xyce` 仿真**自动生成基于源码 SHA-256 严格校验的原理图探针映射，点击节点或器件端子即可直接绘制波形。
 - **全功能一键测试运行器、三端 CI 与便携开源 Release 打包**：运行 `python3 -B tools/dev/run_tests.py`（Windows 用 `python -B tools/dev/run_tests.py`）即可一键验证全模块功能；[Cross-Platform CI](.github/workflows/cross-platform-ci.yml) 在 `macos-latest`、`windows-latest`、`ubuntu-latest` 三端持续跑测，[便携 Release 打包工作流](.github/workflows/release.yml) 支持按版本标签自动产出免 `git clone` 双击启动的跨平台压缩包。
 
-## 产品展示
+## 产品展示与同模型实测
 
-**[打开 AInalog 展示页：本地 AI 设计与 Git 电路管理](https://ainalog-dev.github.io/AInalog/workflow/index.html)**
+**[打开 AInalog 产品介绍页：架构总览、同模型对比实测与六大论点实拍](https://ainalog-dev.github.io/AInalog/workflow/index.html)**
 
-- 用架构图看清电路库、RNL、Agent、Git、测试平台 CI 和 SpiceOwl 六个部分如何协作。
-- 查看真实的“反相器增加一级成为缓冲器”拓扑修改、原生 RNL 渲染，以及保存、提交和恢复记录。
-- 对比 Virtuoso Bridge 与本地设计流程，了解 Agent 配置，以及如何通过网页开发者模式开发 AInalog 自身。
-
-展示页结合框图、电路与已有仿真结果，说明工作台的优势和底层工程投入。Bridge 对比展示工作流程，没有声称测量过两者耗时。
+- **同模型硬核实测对比（5 分钟成片 + 完整数据总表）**：同一颗 `gpt-6-astra` 模型做 T28 五管 OTA 五角验收，AInalog + SpiceOwl 相比传统本地 Codex 直连 SSH/Virtuoso/Maestro 路线**提速 2.32×**（`16m19s` vs `37m56s`）、**节省 68.5% Token**（`7.80M` vs `24.76M`）、**出报提速 ~64×**（`~13s` vs `~14m`），并在增益（`+15.5 dB`）、最坏角噪声（`-14.4%`）与五角电流一致性（`0.6%` vs `69%`）上全面胜出。
+- **端到端全景宣传片（6:40 完整版 + 6 支分章实拍）**：每段视频配右侧文字论述与底层工程原理，逐章拆解灵动面板、脱离 Virtuoso 的 RNL 原理图、SpiceOwl 自主选空闲服务器与零 Token 值守、AI 自主选波同频、13 秒确定性出报以及轨迹一键回档与 GitHub PR。
+- **按需串流静默加载**：介绍页默认仅加载文字、对比表与轻量 WebP 封面（零外链 IO），点击播放后从 GitHub Releases 按需加载高清实拍录像。
 
 **相关项目：** [SpiceOwl · 面向工程师与 Agent 的独立仿真管理工具](https://spiceowl-dev.github.io/spiceowl/workflow.html)。通过自己的控制台、CLI 和 SDK 管理服务器资源、PDK、任务监督与结果诊断，也可将其工具集成到 AInalog。
 

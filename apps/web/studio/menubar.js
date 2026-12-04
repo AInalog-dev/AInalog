@@ -57,7 +57,7 @@ export const STUDIO_MENUS = Object.freeze([
     items: Object.freeze([
       Object.freeze({ id: 'help.onboarding', label: '新手偏好向导…' }),
       Object.freeze({ id: 'help.schematic_shortcuts', label: '原理图快捷键…' }),
-      Object.freeze({ id: 'help.workflow', label: '工作原理导览 ↗' }),
+      Object.freeze({ id: 'help.workflow', label: '产品介绍与对比演示 ↗' }),
       Object.freeze({ id: 'window.help.demo', label: '关于 AInalog' }),
     ]),
   }),

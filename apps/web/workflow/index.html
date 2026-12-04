@@ -3,42 +3,614 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="在本地让 Agent 直接设计电路，以 RNL 查看原理图，以 Git 管理电路版本；按需调用 SpiceOwl 提交独立 Spectre 仿真。">
-  <title>ChipDock · AI-native 芯片设计与 Git 版本工作台</title>
+  <meta name="description" content="AInalog AI 原生模拟芯片设计工作台产品介绍：同款 gpt-6-astra 模型实测比传统 SSH/Virtuoso 路线快 2.32×、省 68.5% Token，以灵动面板、RNL 原理图、SpiceOwl 自主选机与轨迹 PR 重构模拟电路人机协同。">
+  <title>AInalog · AI 原生模拟芯片设计工作台产品介绍</title>
   <link rel="icon" href="../branding/ainalog-small.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./style.css">
-  <script type="module" src="./main.js"></script>
-  <link rel="stylesheet" href="./showcase.css">
-  <script type="module" src="./guide.js"></script>
   <link rel="stylesheet" href="./guide.css">
+  <script type="module" src="./main.js"></script>
+  <script type="module" src="./guide.js"></script>
 </head>
-<body>
+<body class="ainalog-theme">
   <a class="skip-link" href="#product-guide">跳到主要内容</a>
   <header class="site-header">
-    <a class="brand" href="../" aria-label="AInalog 工作台"><img src="../branding/ainalog-small.svg" width="28" height="28" alt=""><strong>AInalog</strong><span>WORKFLOW FIELD GUIDE</span></a>
-    <a class="back-link" href="../">打开工作台 <span aria-hidden="true">↗</span></a>
+    <a class="brand" href="../" aria-label="打开 AInalog 工作台">
+      <img src="../branding/ainalog-small.svg" width="28" height="28" alt="">
+      <strong><em class="brand-ai">AI</em>nalog</strong>
+      <small>AI-NATIVE IC WORKBENCH</small>
+    </a>
+    <nav aria-label="页面导航">
+      <a href="#ai-overview">整体架构</a>
+      <a href="#ai-benchmark">同模型对比</a>
+      <a href="#ai-films">完整影院</a>
+      <a href="#ai-chapters">六大论点</a>
+      <a class="nav-repo" data-github-link>GitHub 仓库 ↗</a>
+      <a class="nav-cta" href="../">进入工作台 →</a>
+    </nav>
+    <span class="static-label"><span aria-hidden="true">●</span> 静态导览 · 视频按需加载</span>
   </header>
-  <div class="guide circuit" id="product-guide" data-product="circuitgit">
-<nav class="g-nav" aria-label="ChipDock 展示导航"><a href="#cg-system">整体结构</a><a href="#cg-bridge">对比 Bridge</a><a href="#cg-git">电路与 Git</a><a href="#cg-agent">配置 Agent</a><a href="#cg-developer">开发者模式</a><a href="#cg-engineering">工程实现</a></nav>
-<section class="g-hero"><div><p class="g-kicker">CHIPDOCK / AI-NATIVE IC WORKBENCH</p><h1>AI-native 芯片工作台，<br><em>原理图、波形与 Git 一站停靠。</em></h1><p class="g-lead">电路源、原理图描述、测试平台和设计历史都在本地。Agent 直接读写这些文件，RNL 负责图形呈现，Git 保存每次设计变化；需要仿真时，再通过 SpiceOwl 管理服务器与实验。</p><div class="g-actions"><a class="primary" href="#cg-bridge">看与 Virtuoso Bridge 的区别</a><a href="#cg-system">看工作台如何组成</a></div></div><div class="g-hero-board"><div class="g-board-title"><strong>设计工作区 / LOCAL FIRST</strong><span>示意 · 本地电路文件</span></div><div class="g-files"><div class="g-tree"><b>lib / my-design</b><br>├ schematic.scs<br>├ geometry.rnl<br>├ testbench /<br>├ ci.json<br>└ README.md<br><br><b>.git /</b><br>历史 · 分支 · diff</div><div class="g-mini-editor"><small>Agent 的工作对象：电路数据本身</small>subckt BUFFER IN OUT VDD VSS<br>…<br><span class="add">+ M11 (OUT MID VSS VSS)</span><br><span class="add">+ M12 (OUT MID VDD VDD)</span><br><span class="add">+ @PLACE + @WIRE</span><br>ends BUFFER</div></div><div class="g-branch"><span>main · 原始电路</span><b>↗</b><span>experiment · 新拓扑</span><b>→</b><span>diff / CI / PR</span></div><p class="g-small">日常设计不依赖在线 Virtuoso；EDA 服务器用于仿真准备与执行。</p></div></section>
-<div class="g-strip"><div><strong>本地设计</strong><span>读源码、改拓扑、看原理图，无需在线 CIW</span></div><div><strong>电路即版本</strong><span>按 cell 查看 diff、历史、checkpoint、PR 和 CI</span></div><div><strong>按需仿真</strong><span>服务器 / PDK / Spectre 由 SpiceOwl 工具协助管理</span></div></div>
-<section class="g-section" id="cg-system"><div class="g-section-head"><div><p class="g-kicker">AN INTEGRATED DESIGN ENVIRONMENT</p><h2>六个部分，围绕同一份电路数据协作。</h2></div><p>原理图、Agent、Git 和仿真没有各自再造一份电路。选中的 library / cell / 源版本，贯穿整个工作台。</p></div><div class="g-map"><div class="g-map-title">你的电脑 · ChipDock 工作台</div><div class="g-map-grid" role="group" aria-label="工作台模块"><button class="g-module" data-module="library" aria-pressed="true"><strong>电路库 / Library</strong><small>library → cell → view<br>共享依赖与层次化源</small></button><button class="g-module" data-module="rnl" aria-pressed="false"><strong>RNL 原理图</strong><small>本地渲染 · 层次导航<br>源与几何描述协同</small></button><button class="g-module" data-module="agent" aria-pressed="false"><strong>Agent 工作区</strong><small>读电路、修改文件、写 TB<br>绑定当前电路身份</small></button><button class="g-module" data-module="git" aria-pressed="false"><strong>Git 版本管理</strong><small>diff / 历史 / 恢复<br>单元级提交与 PR</small></button><button class="g-module" data-module="ci" aria-pressed="false"><strong>Testbench CI</strong><small>模块测试与回归<br>源检查、仿真检查分开</small></button><button class="g-module" data-module="simulation" aria-pressed="false"><strong>SpiceOwl + 波形</strong><small>资源、PDK、运行、诊断<br>结果回到所选设计版本</small></button></div><div class="g-data-rail"><span>电气源 .scs</span><span>原理图 .rnl / @RNL</span><span>TB / 配置</span><span>Git commit</span><span>run / result identity</span></div><div class="g-remote"><strong>远端仿真边界</strong><p>SpiceOwl 工具检查资源与 PDK，现有 ChipDock Runner 执行独立 Spectre、收集结果。GitHub 同步是另一项显式网络动作，不要求连接 Virtuoso。</p></div></div><div class="g-explain" aria-live="polite"><h3 id="module-title">电路库：给 Agent 和人相同的入口</h3><p id="module-copy">当前公开清单有 4 个 library、98 个 cell。按单元声明拥有的文件和共享依赖；同一依赖保留一个物理源，避免修改了副本却没有影响顶层电路。</p></div><figure class="g-screen"><img src="./showcase-studio.webp" width="1620" height="621" alt="实际ChipDock工作台：层次化电路库、RNL原理图、仿真配置"><figcaption>实际工作台截图（PIPETISAR 顶层）。展示结构与交互入口，不作为下方隔离设计试验或仿真运行的截图。AI 与版本面板可在工作台中打开。</figcaption></figure></section>
-<section class="g-section" id="cg-bridge"><div class="g-section-head"><div><p class="g-kicker">A DIFFERENT PLACE TO DO THE DESIGN</p><h2>同一个设计任务，工作发生在哪里？</h2></div><p>例题：读一个反相器，增加第二级成为缓冲器，查看电路并保存设计版本。关键差异是设计数据与编辑执行的位置。</p></div><div class="g-compare"><article class="g-lane bridge"><h3>Virtuoso Bridge · 在线原理图路径</h3><p>通过桥接操作远端 Virtuoso / OA 数据库。</p><div class="g-path"><div><strong>连接与定位</strong><span>确认 SSH / daemon / CIW 及目标 library、cell、view。</span></div><div><strong>读取电路</strong><span>Python API 发往远端；读取 OA 实例、连接、CDF 参数和几何。</span></div><div><strong>修改与检查</strong><span>高层 Python / 批量 SKILL → Virtuoso；执行适用 callbacks、check/save，再读回。</span></div><div><strong>保存可比较的版本</strong><span>按选用方案导出网表 / 几何 / 快照，再接入版本流程。</span></div><div><strong>仿真与结果</strong><span>可走 ADE，也可导出网表后使用独立 Spectre。</span></div></div><span class="g-tag">代码核对后的流程示意 · 本页未执行远端 Bridge benchmark</span></article><article class="g-lane cg"><h3>ChipDock · 本地 AI-native 路径</h3><p>Agent 的直接工作对象是 Git checkout 中的电路数据。</p><div class="g-path"><div><strong>打开本地电路库</strong><span>拿到 cell 的源码、可编辑文件范围与当前 Git 身份。</span></div><div><strong>读取与设计</strong><span>Agent 直接分析 .scs 与 RNL，修改拓扑和对应图形描述。</span></div><div><strong>本地看图与检查 diff</strong><span>RNL 在本地呈现，变更可逐行比较；无需等待远端 GUI。</span></div><div><strong>保存、分支、恢复、PR / CI</strong><span>单元级 Git 工作流就在设计环境中；恢复保留后续历史。</span></div><div><strong>需要仿真时才越过边界</strong><span>检查远端资源与模型 → 提交冻结输入 → 收集波形与指标。</span></div></div><span class="g-tag">下面有实际本地读写、提交、恢复记录</span></article></div><p class="g-note">对比的是 Bridge 的在线原理图编辑路径。Bridge 本身也提供高层 Python、批处理和独立 Spectre，不必每步手写 SKILL。本页没有测量两者耗时或网络往返次数。ChipDock 的优势是把常规设计循环移到本地，而不是宣称替代所有 Virtuoso、PDK 或版图能力。</p></section>
-<section class="g-section" id="cg-git"><div class="g-section-head"><div><p class="g-kicker">A REAL LOCAL DESIGN TRANSACTION</p><h2>增加的是一级电路，不只是一个参数。</h2></div><p>使用公开 CMOS 单元的隔离副本，实际调用 ChipDock 的 LibraryWorkflow。没有触碰正在运行的工程或服务器。</p></div><div class="g-two"><figure class="g-card"><h3>从反相器到两级缓冲器</h3><div class="g-tabs" role="group" aria-label="RNL渲染的电路版本"><button data-circuit-view="baseline" aria-pressed="false">原反相器</button><button data-circuit-view="buffer" aria-pressed="true">两级缓冲器</button></div><div class="g-native-circuit"><img id="native-circuit" src="./design-buffer.svg" alt="RNL WebAssembly 实际渲染的四管两级缓冲器"></div><figcaption>设计示意：原级 M9 / M10，新增级 M11 / M12。实际改动包含输出端口与 RNL 放置 / 布线描述。已通过原生 RNL / Wasm 构建，当前图正是渲染输出；未声称新缓冲器已通过电气仿真。</figcaption></figure><div class="g-card"><p class="g-kicker">RECORDED TOOL OPERATIONS</p><h3>读、保存、提交、恢复，均已执行。</h3><div class="g-tabs" role="group" aria-label="查看实际设计步骤"><button data-design="read" aria-pressed="true">读源码</button><button data-design="save" aria-pressed="false">加一级</button><button data-design="commit" aria-pressed="false">保存版本</button><button data-design="restore" aria-pressed="false">恢复</button></div><pre id="design-code">CMOS_INVERTER · 原始两管单元
-M9  (CLKN CLK VSS VSS) nch_ulvt_mac
-M10 (CLKN CLK VDD VDD) pch_ulvt_mac
 
-本地工具 save / commit / restore 均已完成。</pre><p id="design-note" class="g-small">操作记录来自隔离 Git 副本，页面按钮只展示记录。</p></div></div><div class="g-receipts"><div><b>4 个 MOS</b><span>变更后的两级结构</span></div><div><b>save / commit 完成</b><span>实际库工具回执</span></div><div><b>原内容恢复</b><span>SHA-256 与基线一致</span></div><div><b>0 次远端 EDA 操作</b><span>这次本地设计演练</span></div></div><div class="g-git"><h3>Git 管理的是电路单元的整个迭代过程。</h3><div class="g-map-grid"><article><h4>文件与 diff</h4><p class="g-small">读当前字节和哈希。源码与 RNL 可成组保存；检查点保留修改前后内容。</p></article><article><h4>历史与恢复</h4><p class="g-small">按 cell 看提交。恢复历史文件产生新工作改动，不重置分支、不抹掉后续提交。</p></article><article><h4>提交、PR 与 CI</h4><p class="g-small">提交所选单元文件；显式发布 PR。选择 Agent 写好的 TB 作回归，源检查与真实仿真结果分开。</p></article></div><div class="g-proof-links"><a href="./design-demo.json" download>下载实际设计操作证据</a><a href="#sc-reference" data-reference>查看完整公开电路源码与技术参考</a></div></div></section>
-<section class="g-section" id="cg-agent"><div class="g-section-head"><div><p class="g-kicker">CONNECT YOUR AGENT</p><h2>从“连接 Agent”到“让它设计当前电路”。</h2></div><p>网页聊天复用本机 Codex 登录和 app-server。MCP 是外部 Agent 调用同一套工具的另一种入口；两者不用混在一起配置。</p></div><div class="g-walkthrough"><div class="g-step-list" role="group" aria-label="Agent 配置步骤"><button data-agent-step="0" aria-pressed="true"><b>01</b><span><strong>启动本机助手</strong><small>从 Git checkout 启动 ChipDock；本机助手提供读写与模型连接。</small></span></button><button data-agent-step="1" aria-pressed="false"><b>02</b><span><strong>连接本机 Codex</strong><small>Help → AI / MCP 连接，检查账号，选择空闲会话并连接。</small></span></button><button data-agent-step="2" aria-pressed="false"><b>03</b><span><strong>模型、思考强度、操作权限</strong><small>在输入框齿轮设置中配置；选项来自当前模型目录。</small></span></button><button data-agent-step="3" aria-pressed="false"><b>04</b><span><strong>绑定当前电路</strong><small>选择“使用当前电路”，把 library / cell / 源版本交给同一会话。</small></span></button></div><div class="g-ui"><span class="g-tag">配置教学示意 · 不发起连接</span><h3 id="agent-step-title">先有本机执行环境，再连接网页。</h3><p id="agent-step-copy">网页负责交互，本机助手负责访问 checkout、Git 和 Codex。纯 GitHub Pages 只是公开浏览入口；没有助手时，不会凭空拥有本机电路与模型权限。</p><label>模型 / 思考强度</label><div class="value">从当前可用目录选择 · 可沿用会话</div><label>电路工作权限</label><div class="value">只读 / 人工批准；库直写还需操作员配置</div><label>当前设计</label><div class="value">library → cell → file → source commit</div><div class="g-output" id="agent-step-output">先确认本机助手可用。账号凭据保留在本机运行时。</div></div></div><div class="g-prompt">“读取当前反相器，增加一级输出缓冲；同时更新网表和 RNL，给我看 diff，先不要提交仿真。”</div><details><summary>外部 Agent / MCP，以及权限的具体分工</summary><p>本地 stdio MCP 入口供支持 MCP 的客户端调用共用 Service；网页自己的对话仍走 app-server。配置生成不代表该客户端已连接或支持图形窗口。库写工具需要本机配置 <code>library_workspace</code> 和 <code>library_access: direct</code>；会话只读模式仍会拒绝写入。仿真权限单独配置。第三方网页 Agent 聊天层的任意替换仍是后续集成方向。</p></details></section>
-<section class="g-section" id="cg-developer"><div class="g-section-head"><div><p class="g-kicker">THE WORKBENCH CAN DEVELOP ITSELF</p><h2>同一个网页，也可以用来开发 AInalog。</h2></div><p>电路设计模式操作工程；开发者模式操作工作台应用源码。两种目标、权限和运行状态分开。</p></div><div class="g-two"><article class="g-card"><h3>先由本机配置开放开发工作区</h3><pre>{
-  "development_workspace": "/absolute/ChipDock",
-  "development_access": "manual"
-}</pre><p>本机 AI 配置指定应用 checkout。网页通过开发状态接口检查是否可用；浏览器和模型不能替换配置目录或权限。</p><div class="g-tabs" role="group" aria-label="开发权限说明"><button data-dev-mode="manual" aria-pressed="true">manual</button><button data-dev-mode="full" aria-pressed="false">full</button></div><p id="dev-mode-copy">manual：原生 Codex 从只读沙箱开始，需写入或越界的具体操作由用户在网页批准。</p></article><article class="g-card"><h3>网页内提出需求，Agent 修改应用</h3><div class="g-path"><div><strong>选择开发者模式</strong><span>读取并显示 development_workspace；切换到独立的开发线程。</span></div><div><strong>开发前端 / 后端 / 测试</strong><span>Agent 使用原生命令和文件工具，对应用源码完成修改与验证。</span></div><div><strong>构建并查看成果</strong><span>前端构建到 web/ 后验证页面；后端重启前需保留活动回合与待处理请求。</span></div><div><strong>回到电路设计</strong><span>模式切换建立新线程并保留有限历史，不重放旧任务或旧批准。</span></div></div></article></div><p class="g-note">这是已配置的本机开发能力。远程单用户节点入口不开放开发者模式。full 由用户明确启用后使用完全访问，权限不限于起始目录；它不改变普通电路操作的执行规则。</p></section>
-<section class="g-section" id="cg-simulation"><div class="g-section-head"><div><p class="g-kicker">DESIGN LOCALLY. SIMULATE WITH A PINNED INPUT.</p><h2>当需要物理证据，再把实验交给服务器。</h2></div><p>本地源编辑不要求 PDK。仿真前必须确认器件模型、尺寸、corner 和环境；错误与限制回到原设计版本继续迭代。</p></div><div class="g-map"><div class="g-data-rail"><span>已保存的电路版本</span><b>→</b><span>Agent 编写 TB</span><b>→</b><span>冻结与审阅</span><b>→</b><span>SpiceOwl 检查资源 / PDK</span><b>→</b><span>Runner / Spectre</span><b>→</b><span>波形与测量</span></div></div><div class="g-two"><div class="g-card"><h3>已有真实实验：自举采样保持</h3><p>独立 Spectre 路径，不要求在线 Virtuoso 会话。这里的两次运行比较外接采样管 multi=1 与 multi=16；它们示范结果怎样回到电路设计，而不是证明 Agent 已自动完成全部流程。</p><img src="./showcase-bootstrap.svg" alt="自举采样保持测试平台连接示意"><p class="g-small">1 GS/s、100 fF、4,096 点、矩形窗。新缓冲器设计演练与此实验彼此独立。</p></div><div class="g-results"><h3>两个保留的实验版本</h3><div class="metric">SNDR 33.44 → 57.57 dB</div><figure><img src="./showcase-spectrum.svg" alt="自举采样实验两版本的真实频谱对比"><figcaption>完整 PSF 采样序列已独立复算；不是整颗 ADC 的 ENOB 验证。</figcaption></figure><p>1 V 自举实验日志仍有 SOA 相关告警。频谱改善不能等同于器件工作条件合格；SpiceOwl 展示页会解释如何分项判断。</p></div></div></section>
-<section class="g-section" id="cg-engineering"><div class="g-section-head"><div><p class="g-kicker">WHERE THE ENGINEERING WORK IS</p><h2>把设计体验做完整，需要哪些底层工程？</h2></div><p>每一层都解决设计日常里的一个具体问题。下面列的是当前仓库能定位到的实现，不用“代码行数”代替价值。</p></div><div class="g-work-grid"><article><h3>单一电路源与层次编译</h3><p>共享依赖去重，按 cell 声明文件归属；顶层输入从指定 Git 快照与绑定关系生成，避免改了子电路却跑旧网表。</p><code>library_sources / source-bindings / compiler</code></article><article><h3>网表与图形协同</h3><p>集成固定版本 RNL / Wasm、层次和信号身份。原理图与电气源可以成组改动；历史导入几何不会被冒充为自动更新。</p><code>modules/schematic / RNL adapter</code></article><article><h3>可恢复的电路 Git 工作流</h3><p>哈希并发检查、修改前后 checkpoint、稳定操作回执；cell 级提交保留其他改动，恢复不删除历史。</p><code>library_workflow / library-agents</code></article><article><h3>统一 Agent 与工作台状态</h3><p>连接本机模型、冻结当前源身份、同步工具结果；环境、TB、诊断都交给同一个对话。</p><code>app-server adapter / onboarding synchronizer</code></article><article><h3>TB 驱动的电路回归</h3><p>Agent 写测试和判据，用户确认；把注册 TB 绑定到 cell，分开追踪源码检查和有许可证的仿真验证。</p><code>ci.json / circuit-ci / testbench registry</code></article><article><h3>可扩展应用与开发模式</h3><p>Web、CLI / MCP 与共用 Service 分层；开发线程修改应用源码，仿真保持原来的执行身份和记录。</p><code>apps/web / apps/codex / modules / contracts</code></article></div><div class="g-proof-links"><a href="./design-demo.json" download>设计演练回执</a><a href="./showcase-samples.json" download>真实频谱样本</a><a href="./showcase-evidence.json" download>运行与图表来源</a><a href="#sc-reference" data-reference>完整源码与十阶段参考</a></div><p class="g-source-note">代码依据：docs/architecture.md、circuit-libraries.md、library-agents.md、agent-connections.md、circuit-ci.md；Bridge 比较核对本机 virtuoso-bridge-lite 的 schematic read / modify / check_and_save 实现。</p></section>
-</div>
-<details class="sc-legacy" id="sc-reference"><summary>深入查看：十阶段操作、工具契约和完整电路源码</summary><p>下面保留的是先前发布的向导快照与接口说明。其“等待审核 / 尚无结果”指该历史向导记录，不是上方单独补跑的实验。展开后可核对所有源文件与步骤。</p><main id="app" aria-busy="true"><p class="loading" role="status">正在读取公开流程证据…</p></main></details>
-  <noscript><p class="loading">此展示页需要 JavaScript。页面只读取公开静态资料，不连接模型或提交任务。</p></noscript>
-  <footer class="site-footer"><span>AInalog / AI 原生模拟芯片设计工作台</span><span>静态演示 · 无模型调用 · 无仿真提交</span></footer>
+  <main class="guide ainalog" id="product-guide" data-product="ainalog">
+    <!-- 1. CONCISE OPENING HERO & ARCHITECTURE OVERVIEW -->
+    <section class="g-hero" id="ai-overview">
+      <div class="g-hero-copy">
+        <p class="g-kicker">AINALOG · AI-NATIVE ANALOG IC DESIGN WORKBENCH</p>
+        <h1>AI 原生模拟芯片工作台，<br><em>看得见、控得住，比传统路线快 2.32×、省 68.5% Token。</em></h1>
+        <p class="g-lead">给通用代码 Agent 接上 SSH 去操作远端 Virtuoso，往往换来近 40 分钟的盲盒纯文本刷屏、3 倍 Token 燃烧与勉强压线的电路结果。AInalog 将 <strong>RNL 可读原理图、SpiceOwl 自主选机仿真、AI 自主选波、Skill 13 秒极速出报与可回档 Git 轨迹</strong> 融进一个轻快浏览器工作台，让 AI 干最重的活，让工程师始终握紧方向盘。</p>
+        <div class="g-actions">
+          <a class="primary" href="#ai-benchmark">看同模型 5 分钟实测对比 →</a>
+          <a href="#ai-chapters">按论点逐章看实拍 (6 支)</a>
+          <a href="../">立即体验 AInalog 工作台 ↗</a>
+        </div>
+      </div>
+
+      <div class="g-hero-board">
+        <div class="g-board-title">
+          <strong>AInalog + SpiceOwl 端到端闭环架构</strong>
+          <span>零 Virtuoso 交互 · 四窗同频 · 轨迹与 Git 原生协同</span>
+        </div>
+        <div class="g-ops-row">
+          <div class="g-agent-core">
+            <strong>AI Agent 调度核心</strong>
+            <p>直接读写 <code>.scs</code> / <code>@RNL</code> 文本网表并调用确定性工具链，把全部推理预算集中在拓扑、偏置与折中优化上，告别手写 SKILL/Ocean 调试内耗。</p>
+          </div>
+          <div class="g-tool-matrix">
+            <div><b>灵动面板 + RNL 原理图</b><span>随进度自动唤起窗口，网表即代码毫秒自动排版刷新</span></div>
+            <div><b>SpiceOwl 自主选机 + 值守</b><span>实时探测多机负载挑空闲节点，后台轮询零 Token</span></div>
+            <div><b>AI 自主选波 + 同频审图</b><span>仿真完自动挑出关键验收波形，支持原理图探针联动</span></div>
+            <div><b>Skill 13 秒出报 + 轨迹 PR</b><span>确定性引擎读取原始 PSF 出交互报告，任意节点一键回档</span></div>
+          </div>
+          <div class="g-run-core">
+            <strong>人类工程师 · 全程掌控</strong>
+            <span>实时看见每次拓扑/尺寸变化与五工艺角波形，随时暂停、回档检查点，用熟悉的 Git Diff、PR 与 Testbench CI 完成工程签核。</span>
+          </div>
+        </div>
+        <p class="g-small">静默与按需加载：本介绍页默认只读取本地图文与轻量 WebP 封面，<strong>零外链视频请求</strong>；点击任意播放按钮后才从 GitHub Releases 按需串流对应高清实拍录像。</p>
+      </div>
+    </section>
+
+    <!-- 2. FOUR PROVEN HEADLINE METRICS -->
+    <div class="g-strip g-strip-4" aria-label="同模型核心实测指标">
+      <div><strong>2.32× 更快交付</strong><span>同款 gpt-6-astra 模型做 T28 五管 OTA：16 分 19 秒 vs 传统路线 37 分 56 秒</span></div>
+      <div><strong>-68.5% Token 成本</strong><span>总消耗 7.80M vs 24.76M（节省 3.17×），上下文峰值压低 33%</span></div>
+      <div><strong>~64× 极速出报</strong><span>确定性 Skill 引擎 ~13 秒生成交互报告 vs 传统路线手写脚本 ~14 分钟</span></div>
+      <div><strong>电路品质全面胜出</strong><span>增益高 +15.5 dB、最坏角噪声低 14.4%、五角电流漂移仅 0.6%</span></div>
+    </div>
+
+    <!-- 3. DUAL FULL-FILM THEATER (BOTH FINISHED MASTER FILMS) -->
+    <section class="so-film-banner" id="ai-films" aria-label="两部完整成片影院">
+      <div class="so-film-head">
+        <div>
+          <span class="g-pill">完整成片影院 · 按需点播</span>
+          <h2>先看全景，或直奔硬核实测？两部完整成片随选即播</h2>
+          <p>如果你只有 5–7 分钟，可以直接在这里展开播放任意一部完整成片；想对照每一条产品主张与底层工程原理精读，请直接向下滚动到对应分章，每一章均配有<strong>文字论述 + 对应实拍录像</strong>。</p>
+        </div>
+      </div>
+
+      <div class="so-film-deck">
+        <article class="so-film-card is-benchmark">
+          <div>
+            <div class="so-film-card-meta">
+              <span class="g-pill is-gold">成片 A · 同模型硬核对比</span>
+              <span class="so-dur">5:16</span>
+            </div>
+            <h3>AInalog + SpiceOwl vs 本地 Codex 直连 Virtuoso</h3>
+            <p>同一颗 <code>gpt-6-astra</code> 模型、同一道 T28 五管 OTA 五工艺角考题，五幕真双屏同框对比耗时、Token 消耗、最终电路指标与人机交互体验。</p>
+          </div>
+          <div class="so-film-card-foot">
+            <button type="button" class="so-film-toggle is-gold" data-film-toggle="comparison" data-closed-label="展开播放 5 分钟对比片 (5:16)" aria-expanded="false" aria-controls="film-drawer">
+              <span class="so-play-dot" aria-hidden="true">▶</span>
+              <span data-film-label>展开播放 5 分钟对比片 (5:16)</span>
+            </button>
+            <a class="g-small" href="#ai-benchmark">看下方数据表 ↓</a>
+          </div>
+        </article>
+
+        <article class="so-film-card">
+          <div>
+            <div class="so-film-card-meta">
+              <span class="g-pill">成片 B · 端到端全流程宣传片</span>
+              <span class="so-dur">6:40</span>
+            </div>
+            <h3>T28 五管 OTA 从一句话到 GitHub PR 全景实录</h3>
+            <p>完整贯穿 6 大核心能力：空白页灵动唤起四窗、零 Virtuoso 自动排版原理图、SpiceOwl 自主选机跑五角、AI 选波同频、13 秒出报与轨迹一键回档。</p>
+          </div>
+          <div class="so-film-card-foot">
+            <button type="button" class="so-film-toggle" data-film-toggle="launch" data-closed-label="展开播放全流程宣传片 (6:40)" aria-expanded="false" aria-controls="film-drawer">
+              <span class="so-play-dot" aria-hidden="true">▶</span>
+              <span data-film-label>展开播放全流程宣传片 (6:40)</span>
+            </button>
+            <a class="g-small" href="#ai-chapters">按 6 个论点分章看 ↓</a>
+          </div>
+        </article>
+      </div>
+
+      <div class="so-film-drawer" id="film-drawer" hidden>
+        <div class="so-film-drawer-bar">
+          <strong id="film-drawer-title">完整演示播放中</strong>
+          <button type="button" class="so-film-close" id="film-close-btn">收起播放器 ✕</button>
+        </div>
+        <div class="so-demo-stage" id="film-stage" data-video-file="AInalog_vs_Codex_Comparison.mp4" data-video-poster="./demo-poster-cmp.webp" data-video-title="同模型 5 分钟实测对比片"></div>
+      </div>
+    </section>
+
+    <!-- 4. CHAPTER WALKTHROUGH: ONE ARGUMENT + ONE VIDEO PER SECTION -->
+    <section class="so-chapters" id="ai-chapters" aria-label="核心论点与实拍验证">
+      <div class="so-chapters-head">
+        <p class="g-kicker">EVIDENCE-FIRST PRODUCT WALKTHROUGH · 7 CORE ARGUMENTS</p>
+        <h2>为什么是 AInalog？七大论点，每条配真实录屏与原理拆解</h2>
+        <p>我们不做空泛的功能罗列。每一节左侧阐明<strong>传统路线的工程痛点与 AInalog 的设计原理</strong>，右侧嵌入<strong>对应的无滤镜真机实拍视频</strong>——先用同模型对照实验立证，再逐项拆解六大产品支柱。</p>
+      </div>
+
+      <nav class="so-toc" aria-label="章节快速索引">
+        <a href="#ai-benchmark" data-toc-link="ai-benchmark" class="is-current"><span>00</span>同模型实测对比</a>
+        <a href="#video-01" data-toc-link="video-01"><span>01</span>灵动面板</a>
+        <a href="#video-02" data-toc-link="video-02"><span>02</span>脱离 Virtuoso</a>
+        <a href="#video-03" data-toc-link="video-03"><span>03</span>自主选机与值守</a>
+        <a href="#video-04" data-toc-link="video-04"><span>04</span>AI 选波同频</a>
+        <a href="#video-05" data-toc-link="video-05"><span>05</span>13 秒极速出报</a>
+        <a href="#video-06" data-toc-link="video-06"><span>06</span>轨迹回档与 PR</a>
+      </nav>
+
+      <p class="sr-only" id="demo-live-status" aria-live="polite"></p>
+
+      <!-- CHAPTER 00: HEAD-TO-HEAD BENCHMARK & CRITIQUE OF TRADITIONAL ROUTE -->
+      <section class="so-chapter-benchmark" id="ai-benchmark" aria-label="同模型 5 分钟实测对比">
+        <article class="so-chapter" id="video-00">
+          <div class="so-chapter-text">
+            <div class="so-chapter-meta">
+              <span class="so-ch-num">00</span>
+              <span class="so-ch-kicker">SAME-MODEL BENCHMARK · GPT-6-ASTRA</span>
+              <span class="so-ch-metric">快 2.32× · 省 68.5% Token</span>
+            </div>
+            <h3>同样用 gpt-6-astra 做 T28 五管 OTA：传统 SSH + Virtuoso 路线为什么又慢、又贵、质量更差？</h3>
+            <p class="so-ch-lead">很多人以为“把最强代码大模型通过 SSH 连到 EDA 服务器”就能做模拟芯片设计。为了用真实数据回答这个问题，我们用<strong>完全相同的 <code>gpt-6-astra</code> 模型、完全相同的 T28 28nm 五管 OTA 五工艺角指标</strong>，对照实测了两条技术路线——差异不是 10%，而是量级上的代差。</p>
+            <div class="so-philosophy">
+              <p class="so-phil-label">传统“通用 Agent + SSH / Virtuoso”路线的四大硬伤</p>
+              <ul>
+                <li><strong>Token 巨额空转（24.76M vs 7.80M，多烧 3.17×）：</strong>传统路线走了整整 <strong>115 步</strong>，上下文峰值冲到 <strong>306.2k</strong>。大量预算并非花在电路设计上，而是消耗在拼写脆弱的 SKILL 脚本、排查 Maestro 视图锁死、手写 Ocean/Python 抽数据与吞吐冗长仿真日志。</li>
+                <li><strong>端到端耗时成倍拖长（37 分 56 秒 vs 16 分 19 秒，慢 2.32×）：</strong>单是最后手工写脚本凑出一份验证报告，传统路线就耗掉了约 <strong>14 分钟</strong>——几乎等于 AInalog 走完整个“设计 + 迭代 + 五角验收 + 出报”全流程的总时间。</li>
+                <li><strong>电路指标明显落于下风：</strong>精力与上下文被环境排错榨干后，传统路线“勉强压线即交卷”——TT 直流增益仅 <strong>31.54 dB</strong>（AInalog 达 <strong>47.03 dB</strong>，高出 +15.5 dB）；五角最坏 1 MHz 噪声 <strong>2.540 nV/√Hz</strong>（AInalog 压低 14.4% 至 <strong>2.174 nV/√Hz</strong>）；五角静态电流漂移高达 <strong>69%</strong>（AInalog 稳定在 <strong>0.6%</strong> 以内）。</li>
+                <li><strong>长达 38 分钟的“黑箱纯文本盲跑”体验：</strong>全程只有命令行滚动输出，工程师看不到原理图、看不到工作点、看不到建立波形，中途几乎无法自然介入纠偏；最终交付也只是不可缩放测点的静态 PDF。</li>
+              </ul>
+            </div>
+            <div class="so-tags">
+              <span>同模型严格对照</span>
+              <span>3.17× Token 节省</span>
+              <span>+15.5 dB 环路增益优势</span>
+              <span>38 分钟盲盒 → 四窗实时掌控</span>
+            </div>
+          </div>
+
+          <div class="so-chapter-media">
+            <div class="so-frame">
+              <div class="so-frame-bar">
+                <div class="so-frame-title"><i class="so-dots" aria-hidden="true"></i><span>00 双屏对照成片 · AInalog vs 本地 Codex 直连 Virtuoso</span></div>
+                <div class="so-frame-ctrl">
+                  <span class="so-dur">5:16</span>
+                  <button type="button" class="so-play-chip" data-play-trigger>▶ 播放 5 分钟对比</button>
+                </div>
+              </div>
+              <div class="so-demo-stage" data-video-file="AInalog_vs_Codex_Comparison.mp4" data-video-poster="./demo-poster-cmp.webp" data-video-title="00 · 同模型 5 分钟实测对比片：AInalog vs 本地 Codex 直连 Virtuoso">
+                <button type="button" class="so-poster-btn" aria-label="播放实测对比视频：AInalog vs 本地 Codex 直连 Virtuoso (5分16秒)">
+                  <img src="./demo-poster-cmp.webp" width="1280" height="690" alt="双屏实测对比预览：同款 gpt-6-astra 模型在 AInalog 与传统 SSH/Virtuoso 路线上的耗时、Token 与电路质量对比">
+                  <span class="so-play-fab" aria-hidden="true"><span>▶</span></span>
+                </button>
+              </div>
+              <div class="so-frame-foot">
+                <p><strong>实拍看点：</strong>五幕真双屏同步实录（左屏传统 Codex 命令行盲跑，右屏 AInalog 四窗协同），逐项验证耗时、Token 账单、出报速度、五角电路品质与人机掌控体验。</p>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- INLINE QUANTITATIVE BENCHMARK SCOREBOARD -->
+        <div class="ai-bench-board" aria-label="同模型实测数据对比总表">
+          <div class="ai-bench-head">
+            <h4>同模型实测对比总表 · T28 28nm 五管 OTA 五工艺角设计验收</h4>
+            <p>控制变量：相同模型 <code>gpt-6-astra</code> · 相同远端 T28 PDK &amp; Spectre · 相同 0.9 V / 1 pF / TT·SS·FF·SF·FS 五角规格</p>
+          </div>
+
+          <div class="ai-bench-bars">
+            <div class="ai-bar-card">
+              <div class="ai-bar-top"><span>端到端总耗时</span><b>2.32× 更快</b></div>
+              <div class="ai-bar-row"><label>AInalog</label><div class="ai-bar-track"><i class="ai-bar-fill is-ainalog w-43"></i></div><em>16m 19s</em></div>
+              <div class="ai-bar-row"><label>传统路线</label><div class="ai-bar-track"><i class="ai-bar-fill is-trad w-100"></i></div><em>37m 56s</em></div>
+            </div>
+            <div class="ai-bar-card">
+              <div class="ai-bar-top"><span>总 Token 消耗</span><b>省 68.5%</b></div>
+              <div class="ai-bar-row"><label>AInalog</label><div class="ai-bar-track"><i class="ai-bar-fill is-ainalog w-32"></i></div><em>7.80M</em></div>
+              <div class="ai-bar-row"><label>传统路线</label><div class="ai-bar-track"><i class="ai-bar-fill is-trad w-100"></i></div><em>24.76M</em></div>
+            </div>
+            <div class="ai-bar-card">
+              <div class="ai-bar-top"><span>验证报告生成</span><b>~64× 更快</b></div>
+              <div class="ai-bar-row"><label>AInalog</label><div class="ai-bar-track"><i class="ai-bar-fill is-ainalog w-12"></i></div><em>~13 秒</em></div>
+              <div class="ai-bar-row"><label>传统路线</label><div class="ai-bar-track"><i class="ai-bar-fill is-trad w-100"></i></div><em>~14 分钟</em></div>
+            </div>
+          </div>
+
+          <div class="ai-table-wrap">
+            <table class="ai-bench-table">
+              <thead>
+                <tr>
+                  <th>核心评测维度</th>
+                  <th>AInalog + SpiceOwl 路线</th>
+                  <th>传统 Codex 直连 SSH / Virtuoso / Maestro</th>
+                  <th>实测优势</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>端到端总耗时</td>
+                  <td class="col-ainalog">16 分 19 秒（含设计迭代、五角仿真与交互报告）</td>
+                  <td class="col-trad">37 分 56 秒（环境排错与脚本拼装占去大半）</td>
+                  <td class="col-delta">快 2.32×（-57.0%）</td>
+                </tr>
+                <tr>
+                  <td>总 Token / 交互步数</td>
+                  <td class="col-ainalog">7.80M Token · 58 步 · 上下文峰值 204.8k</td>
+                  <td class="col-trad">24.76M Token · 115 步 · 上下文峰值 306.2k</td>
+                  <td class="col-delta">省 68.5%（3.17×）</td>
+                </tr>
+                <tr>
+                  <td>验证报告生成</td>
+                  <td class="col-ainalog">~13 秒 · 确定性 Skill 引擎生成可交互矢量 HTML</td>
+                  <td class="col-trad">~14 分钟 · 手写 Python/Ocean 脚本反复试错拼静态 PDF</td>
+                  <td class="col-delta">快 ~64× · 可交互</td>
+                </tr>
+                <tr>
+                  <td>TT 直流环路增益</td>
+                  <td class="col-ainalog">47.03 dB（五角范围 42.3 – 48.9 dB，裕量充沛）</td>
+                  <td class="col-trad">31.54 dB（最坏角 30.89 dB，低频误差明显放大）</td>
+                  <td class="col-delta">高 +15.5 dB（~6×）</td>
+                </tr>
+                <tr>
+                  <td>1 MHz 输入等效噪声</td>
+                  <td class="col-ainalog">TT 2.094 nV/√Hz · 五角最坏 2.174 nV/√Hz</td>
+                  <td class="col-trad">TT 2.342 nV/√Hz · 五角最坏 2.540 nV/√Hz</td>
+                  <td class="col-delta">最坏角低 14.4%</td>
+                </tr>
+                <tr>
+                  <td>五角电流一致性</td>
+                  <td class="col-ainalog">760.6 – 765.5 µA（跨五工艺角漂移仅 0.6%）</td>
+                  <td class="col-trad">501.2 – 847.9 µA（跨五工艺角漂移高达 69%）</td>
+                  <td class="col-delta">稳定性提升 &gt;100×</td>
+                </tr>
+                <tr>
+                  <td>单位增益闭环精度</td>
+                  <td class="col-ainalog">高环路增益 + 60°+ 相位裕度，闭环增益误差小 4×</td>
+                  <td class="col-trad">31 dB 环路增益导致闭环跟踪残差显著偏大</td>
+                  <td class="col-delta">精度提升 ~4×</td>
+                </tr>
+                <tr>
+                  <td>交互透明与可恢复性</td>
+                  <td class="col-ainalog">原理图/仿真/波形/AI 四窗实时同频 + 轨迹一键回档 + PR</td>
+                  <td class="col-trad">38 分钟纯文本滚动黑箱，无法直观审图或按节点回档</td>
+                  <td class="col-delta">所见即所得 · 全程可控</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="ai-bench-note">注：以上数据均提取自两条路线真实执行的完整 Codex Session Telemetry 日志与远端 T28 Spectre 原始仿真验收结果。相同大模型能力下，决定工程效率与最终电路品质的，是专面向模拟 IC 打造的 AI-Native 工具基座。</p>
+        </div>
+      </section>
+
+      <!-- CHAPTER 01 -->
+      <article class="so-chapter" id="video-01">
+        <div class="so-chapter-text">
+          <div class="so-chapter-meta">
+            <span class="so-ch-num">01</span>
+            <span class="so-ch-kicker">DYNAMIC AGENT-FIRST WORKSPACE</span>
+            <span class="so-ch-metric">0 窗口配置 · 四窗自动联动</span>
+          </div>
+          <h3>告别开局塞满菜单与面板，让 AI 随任务进度“动态长出”工作台</h3>
+          <p class="so-ch-lead">传统 EDA 一打开就是密密麻麻的工具栏和数十层对话框；而把 Agent 关进纯命令行终端里，工程师又像蒙着眼睛等开奖。AInalog 重新定义了模拟设计的桌面形态：<strong>起手极简，按需展开，步步可见。</strong></p>
+          <div class="so-philosophy">
+            <p class="so-phil-label">设计理念与底层原理</p>
+            <ul>
+              <li><strong>Agent-First 灵动唤起协议：</strong>初始界面只保留一个清爽的 AI 对话栏；输入中文规格后，Agent 会按设计阶段主动通过布局控制接口依次打开原理图面板、触发自动排版刷新，再随仿真与分析进展自动唤出 SpiceOwl 仿真面板与交互波形窗口。</li>
+              <li><strong>所做即所见，彻底终结“盲盒刷屏”：</strong>无论是新建五管 OTA 拓扑、调整长宽比，还是提交五角仿真、实时刷新 DC 工作点 / 瞬态建立 / AC Bode 曲线，所有关键证据都会同步呈现到工程师眼前。</li>
+              <li><strong>可拖拽自由停靠引擎：</strong>所有面板均可随时最大化精查、拖出浮动或一键收起，兼顾“一句话托管”的轻量体验与“资深设计师深度介入”的精细控制。</li>
+            </ul>
+          </div>
+          <div class="so-tags">
+            <span>Agent-First 灵动面板</span>
+            <span>原理图/仿真/波形动态联动</span>
+            <span>实时可视化人机协同</span>
+          </div>
+        </div>
+
+        <div class="so-chapter-media">
+          <div class="so-frame">
+            <div class="so-frame-bar">
+              <div class="so-frame-title"><i class="so-dots" aria-hidden="true"></i><span>01 实拍演示 · 空白对话起步，动态唤起原理图、仿真与波形</span></div>
+              <div class="so-frame-ctrl">
+                <span class="so-dur">1:00</span>
+                <button type="button" class="so-play-chip" data-play-trigger>▶ 播放演示</button>
+              </div>
+            </div>
+            <div class="so-demo-stage" data-video-file="01_dynamic_agent_first.mp4" data-video-poster="./demo-poster-01.webp" data-video-title="01 · 灵动面板：Agent-First 动态唤起原理图、仿真与波形">
+              <button type="button" class="so-poster-btn" aria-label="播放实拍演示：灵动面板动态唤起原理图、仿真与波形 (1分00秒)">
+                <img src="./demo-poster-01.webp" width="1280" height="690" loading="lazy" alt="实拍演示预览：从极简对话起步，AI 自动打开并刷新原理图、SpiceOwl 仿真与交互波形面板">
+                <span class="so-play-fab" aria-hidden="true"><span>▶</span></span>
+              </button>
+            </div>
+            <div class="so-frame-foot">
+              <p><strong>实拍看点：</strong>一句中文下达 T28 五管 OTA 设计任务 → 观看 AI 自动拉起原理图面板并完成自动排版刷新 → 继而自动展开 SpiceOwl 仿真与多条实时波形视图，全程零手工切窗。</p>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- CHAPTER 02 -->
+      <article class="so-chapter" id="video-02">
+        <div class="so-chapter-text">
+          <div class="so-chapter-meta">
+            <span class="so-ch-num">02</span>
+            <span class="so-ch-kicker">ZERO-VIRTUOSO RNL &amp; SPECTRE</span>
+            <span class="so-ch-metric">零 Virtuoso 交互 · 毫秒级排版</span>
+          </div>
+          <h3>彻底摆脱 Virtuoso / OA 黑箱数据库：文本网表即原理图，改即所见</h3>
+          <p class="so-ch-lead">为什么通用代码 Agent 在传统模拟 EDA 里举步维艰？核心矛盾在于 <strong>Virtuoso OA 是面向鼠标点击的二进制数据库</strong>——AI 必须绕远路写 SKILL、调 CDF 回调、等 GUI 校验存盘，随便一个语法或库锁错误就会白烧几百万 Token。</p>
+          <div class="so-philosophy">
+            <p class="so-phil-label">设计理念与底层原理</p>
+            <ul>
+              <li><strong>RNL（Rich Netlist）单一真相源：</strong>将电路连接关系、器件尺寸参数与原理图布局几何统一保存在可读文本（<code>.scs</code> / <code>@RNL</code>）中。大模型最擅长的就是精准读写结构化文本，从此彻底告别 SKILL 胶水调试。</li>
+              <li><strong>浏览器原生 WebAssembly 自动排版与渲染：</strong>Agent 每次生成或改写拓扑与尺寸，前端 RNL 引擎立即在本地完成器件摆放、正交布线与高清原理图刷新，无需手工连线，也无需挂起任何远端 Virtuoso CIW 进程。</li>
+              <li><strong>冻结网表直驱独立 Spectre：</strong>用于仿真的网表直接从当前可读源码编译冻结，保证“你看到的原理图 = 远端跑的网表”，彻底杜绝版本错配。</li>
+            </ul>
+          </div>
+          <div class="so-tags">
+            <span>零 Virtuoso 依赖</span>
+            <span>RNL 文本即原理图</span>
+            <span>Wasm 自动排版刷新</span>
+          </div>
+        </div>
+
+        <div class="so-chapter-media">
+          <div class="so-frame">
+            <div class="so-frame-bar">
+              <div class="so-frame-title"><i class="so-dots" aria-hidden="true"></i><span>02 实拍演示 · 零 Virtuoso 直接编辑 RNL 原理图并直驱 Spectre</span></div>
+              <div class="so-frame-ctrl">
+                <span class="so-dur">0:54</span>
+                <button type="button" class="so-play-chip" data-play-trigger>▶ 播放演示</button>
+              </div>
+            </div>
+            <div class="so-demo-stage" data-video-file="02_zero_virtuoso_rnl_spectre.mp4" data-video-poster="./demo-poster-02.webp" data-video-title="02 · 脱离 Virtuoso：RNL 文本网表即原理图并直驱独立 Spectre">
+              <button type="button" class="so-poster-btn" aria-label="播放实拍演示：脱离 Virtuoso，RNL 文本网表即原理图并直驱独立 Spectre (0分54秒)">
+                <img src="./demo-poster-02.webp" width="1280" height="690" loading="lazy" alt="实拍演示预览：脱离 Virtuoso 数据库，AI 直接修改 RNL 源码并在浏览器实时自动排版刷新原理图">
+                <span class="so-play-fab" aria-hidden="true"><span>▶</span></span>
+              </button>
+            </div>
+            <div class="so-frame-foot">
+              <p><strong>实拍看点：</strong>AI 直接编写五管 OTA 与自偏置支路 RNL 源码 → 浏览器原生引擎毫秒级更新器件连线与参数标注 → 无须打开 Virtuoso 或手写 SKILL，一键生成冻结网表直跑远端 Spectre。</p>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- CHAPTER 03 -->
+      <article class="so-chapter" id="video-03">
+        <div class="so-chapter-text">
+          <div class="so-chapter-meta">
+            <span class="so-ch-num">03</span>
+            <span class="so-ch-kicker">SPICEOWL SMART DISPATCH &amp; NIGHT WATCH</span>
+            <span class="so-ch-metric">自主选空闲机 · 轮询零 Token</span>
+          </div>
+          <h3>多台 EDA 服务器自主挑空闲机，后台值守恢复绝不烧大模型 Token</h3>
+          <p class="so-ch-lead">集群里哪台机器正被同事跑满？仿真半夜撞上 License 排队或 SSH 闪断怎么办？传统做法要么人工挑机熬夜盯屏，要么放任 Agent 用 <code>sleep</code> 和循环查询把上下文彻底打爆。AInalog 原生集成 <strong>SpiceOwl 确定性执行层</strong>，把算力调度与异常处理做成真正的工业基础设施。</p>
+          <div class="so-philosophy">
+            <p class="so-phil-label">设计理念与底层原理</p>
+            <ul>
+              <li><strong>多机实时负载探测与自主选空闲服务器：</strong>提交五工艺角（TT / SS / FF / SF / FS）任务前，SpiceOwl 实时采集候选 EDA 服务器的 CPU、Load 与可用内存，自动避开过载和过期节点，挑出最空闲算力秒级并发派发。</li>
+              <li><strong>零 Token 后台静默值守：</strong>仿真运行期间由本机确定性守护进程自动轮询进度，<strong>不消耗大模型 1 个 Token</strong>；直到全部 Corner 跑完并回收无损波形数据，才精准回调唤醒 Agent 进入下一轮优化。</li>
+              <li><strong>可编程夜间值守 + 严守科学红线：</strong>支持用自然语言编写透明可读的恢复规则应对 License 排队与瞬时故障，同时以硬红线禁止擅改电路网表或伪造验收结果。</li>
+            </ul>
+          </div>
+          <div class="so-tags">
+            <span>SpiceOwl 自主选空闲机</span>
+            <span>五工艺角并发调度</span>
+            <span>零 Token 后台值守</span>
+          </div>
+        </div>
+
+        <div class="so-chapter-media">
+          <div class="so-frame">
+            <div class="so-frame-bar">
+              <div class="so-frame-title"><i class="so-dots" aria-hidden="true"></i><span>03 实拍演示 · SpiceOwl 自主探测负载选机与五角并发值守</span></div>
+              <div class="so-frame-ctrl">
+                <span class="so-dur">0:53</span>
+                <button type="button" class="so-play-chip" data-play-trigger>▶ 播放演示</button>
+              </div>
+            </div>
+            <div class="so-demo-stage" data-video-file="03_smart_dispatch_night_watch.mp4" data-video-poster="./demo-poster-03.webp" data-video-title="03 · SpiceOwl 自主选空闲服务器与零 Token 后台值守">
+              <button type="button" class="so-poster-btn" aria-label="播放实拍演示：SpiceOwl 自主选空闲服务器与零 Token 后台值守 (0分53秒)">
+                <img src="./demo-poster-03.webp" width="1280" height="690" loading="lazy" alt="实拍演示预览：SpiceOwl 实时巡检多台 EDA 服务器负载，自动选中空闲主机运行五工艺角 Spectre 仿真">
+                <span class="so-play-fab" aria-hidden="true"><span>▶</span></span>
+              </button>
+            </div>
+            <div class="so-frame-foot">
+              <p><strong>实拍看点：</strong>SpiceOwl 面板实时展示多台 EDA 主机负载 → 自动锁定空闲服务器并发提交 TT/SS/FF/SF/FS 五角仿真 → 后台零 Token 自动盯进度直至全角绿灯回收。</p>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- CHAPTER 04 -->
+      <article class="so-chapter" id="video-04">
+        <div class="so-chapter-text">
+          <div class="so-chapter-meta">
+            <span class="so-ch-num">04</span>
+            <span class="so-ch-kicker">AI-CURATED WAVEFORMS &amp; LIVE SYNC</span>
+            <span class="so-ch-metric">自动策展曲线 · 原理图探针联动</span>
+          </div>
+          <h3>仿真刚结束，AI 就把最关键的波形摆在你面前，人机同频审图</h3>
+          <p class="so-ch-lead">每次改完一版尺寸，工程师都要在波形器里从几百条信号名里手动翻找 <code>vout</code>、环路增益、相位裕度和噪声谱；而传统 Agent 只能打印干巴巴的文本汇总，根本无法一眼看出瞬态过冲或次极点相移。AInalog 让波形阅读成为<strong>AI 与人类共享的视觉画布</strong>。</p>
+          <div class="so-philosophy">
+            <p class="so-phil-label">设计理念与底层原理</p>
+            <ul>
+              <li><strong>AI 自主选波与智能分轨呈现：</strong>仿真回收瞬间，Agent 结合当前验证目的自动挑选最具诊断价值的曲线（如五工艺角 AC Bode 增益/相位、1 MHz 输入等效噪声谱、单位增益阶跃建立响应与偏置电流），直接推送至工作台多轨交互波形区。</li>
+              <li><strong>网页无损交互与原理图探针联动：</strong>工程师可随时缩放细节、光标读数、叠加比较不同工艺角，也可以直接在原理图上点选任意节点或器件探针，即时追加对应的电压或电流波形。</li>
+              <li><strong>设计与物理波形零延迟闭环：</strong>AI 提出的每一轮调优判断，都能立刻在眼前真实波形上交叉验证，把“盲信 AI 输出”升级为“高带宽人机联合审图”。</li>
+            </ul>
+          </div>
+          <div class="so-tags">
+            <span>AI 自动选波挂载</span>
+            <span>多角交互缩放读数</span>
+            <span>原理图点击探针</span>
+          </div>
+        </div>
+
+        <div class="so-chapter-media">
+          <div class="so-frame">
+            <div class="so-frame-bar">
+              <div class="so-frame-title"><i class="so-dots" aria-hidden="true"></i><span>04 实拍演示 · AI 自主筛选关键验收波形与原理图同频交互</span></div>
+              <div class="so-frame-ctrl">
+                <span class="so-dur">1:01</span>
+                <button type="button" class="so-play-chip" data-play-trigger>▶ 播放演示</button>
+              </div>
+            </div>
+            <div class="so-demo-stage" data-video-file="04_ai_curated_waveforms_sync.mp4" data-video-poster="./demo-poster-04.webp" data-video-title="04 · AI 自主选波与实时同频审图">
+              <button type="button" class="so-poster-btn" aria-label="播放实拍演示：AI 自主选波与实时同频审图 (1分01秒)">
+                <img src="./demo-poster-04.webp" width="1280" height="690" loading="lazy" alt="实拍演示预览：AI 自动筛选并同步推送 AC 增益相位、输入等效噪声与瞬态响应波形到交互面板">
+                <span class="so-play-fab" aria-hidden="true"><span>▶</span></span>
+              </button>
+            </div>
+            <div class="so-frame-foot">
+              <p><strong>实拍看点：</strong>无需人工在信号树中大海捞针 → AI 主动挂载 AC Bode、输入噪声与瞬态建立曲线 → 工程师在网页内直接缩放核验五工艺角包络与裕量。</p>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- CHAPTER 05 -->
+      <article class="so-chapter" id="video-05">
+        <div class="so-chapter-text">
+          <div class="so-chapter-meta">
+            <span class="so-ch-num">05</span>
+            <span class="so-ch-kicker">SKILL-POWERED 13-SECOND REPORTS</span>
+            <span class="so-ch-metric">14 分钟 → ~13 秒（提速 ~64×）</span>
+          </div>
+          <h3>确定性 Skill 引擎 13 秒直出交互式验证报告，告别手写脚本拼静态 PDF</h3>
+          <p class="so-ch-lead">在同模型对比实测中，传统 Codex 路线跑完仿真后，单是为了把结果整理成一份 PDF，就花了将近 <strong>14 分钟</strong>反复写 Python/matplotlib、修中文乱码与调页边距——即便如此，产出的仍是死板不可缩放的静态图。</p>
+          <div class="so-philosophy">
+            <p class="so-phil-label">设计理念与底层原理</p>
+            <ul>
+              <li><strong>“工程洞察”与“矢量出图”彻底解耦：</strong>AInalog 专用极速出报 Skill 严禁模型手搓冗长 HTML/matplotlib 胶水脚本；AI 只需提炼核心设计结论，底层确定性引擎 1 次调用即可从原始无损 PSF 自动提取全套指标并渲染高清交互矢量波形，全程仅需约 <strong>13 秒</strong>。</li>
+              <li><strong>五维科学验收，拒绝带病过关：</strong>严格分离执行状态、测量有效性、性能规格、工作区 SOA 与依赖溯源，避免退出码为 0 就被误判通过。</li>
+              <li><strong>单文件离线交互交付：</strong>导出的独立 HTML 报告零外部依赖，发给导师或评审同事断网双击即可悬停读数、放大波形与开关五工艺角对比曲线。</li>
+            </ul>
+          </div>
+          <div class="so-tags">
+            <span>~13 秒确定性出报</span>
+            <span>原始无损 PSF 核验</span>
+            <span>单文件离线交互报告</span>
+          </div>
+        </div>
+
+        <div class="so-chapter-media">
+          <div class="so-frame">
+            <div class="so-frame-bar">
+              <div class="so-frame-title"><i class="so-dots" aria-hidden="true"></i><span>05 实拍演示 · Skill 引擎 13 秒自动生成交互式五角验收报告</span></div>
+              <div class="so-frame-ctrl">
+                <span class="so-dur">0:57</span>
+                <button type="button" class="so-play-chip" data-play-trigger>▶ 播放演示</button>
+              </div>
+            </div>
+            <div class="so-demo-stage" data-video-file="05_skill_powered_fast_report.mp4" data-video-poster="./demo-poster-05.webp" data-video-title="05 · Skill 驱动 13 秒极速生成交互式验证报告">
+              <button type="button" class="so-poster-btn" aria-label="播放实拍演示：Skill 驱动 13 秒极速生成交互式验证报告 (0分57秒)">
+                <img src="./demo-poster-05.webp" width="1280" height="690" loading="lazy" alt="实拍演示预览：确定性 Skill 引擎 13 秒生成包含五工艺角 KPI 卡片与可交互矢量波形的独立验证报告">
+                <span class="so-play-fab" aria-hidden="true"><span>▶</span></span>
+              </button>
+            </div>
+            <div class="so-frame-foot">
+              <p><strong>实拍看点：</strong>五工艺角验收完成后自动触发极速出报 Skill → 约 13 秒内渲染出完整 KPI 对比表与可缩放交互矢量曲线 → 支持一键导出单文件离线评审。</p>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- CHAPTER 06 (FINALE) -->
+      <article class="so-chapter so-chapter-finale" id="video-06">
+        <div class="so-chapter-text">
+          <div class="so-chapter-meta">
+            <span class="so-ch-num">06</span>
+            <span class="so-ch-kicker">压轴闭环 · TRAJECTORY, ROLLBACK &amp; GITHUB PR</span>
+            <span class="so-ch-metric">步步留痕 · 一键回档 · PR 原生闭环</span>
+          </div>
+          <h3>把模拟设计历程变成可回放轨迹、任意节点一键回档与 GitHub PR</h3>
+          <p class="so-ch-lead">模拟电路调优从来是在增益、噪声、功耗与裕度之间的多目标权衡——改到第 5 版忽然发现第 3 版的折中更优雅，怎么办？在传统 OA 库或命令行脚本里，回退不仅容易覆盖丢失历史，团队审阅也只能靠口头解释和发压缩包。</p>
+          <div class="so-philosophy">
+            <p class="so-phil-label">把现代软件工程的确定性协作引入模拟 IC</p>
+            <ul>
+              <li><strong>半透明浮窗“设计轨迹列车图”：</strong>点击工作台顶栏状态条即可展开不遮挡原理图的磨砂轨迹浮窗，清晰列出每一轮设计主站台——未达标原因、拓扑/尺寸改动要点与实测指标演进一目了然。</li>
+              <li><strong>任意设计节点一键回档，永不抹除后续历史：</strong>想回到某个历史版本做新分支对比？一键回档立即恢复对应网表与原理图视图，同时完整保留全部后续探索记录。</li>
+              <li><strong>原生电路 Diff、GitHub PR 与 Testbench CI：</strong>直接逐行审阅电路源码差异，一键发起携带完整实测数据与验证报告的 GitHub Pull Request，并可将核心 Testbench 沉淀为团队自动化回归门禁。</li>
+            </ul>
+          </div>
+          <div class="so-tags">
+            <span>半透明设计轨迹浮窗</span>
+            <span>任意检查点一键回档</span>
+            <span>电路 Diff / GitHub PR / CI</span>
+          </div>
+        </div>
+
+        <div class="so-chapter-media">
+          <div class="so-frame so-frame-finale">
+            <div class="so-frame-bar">
+              <div class="so-frame-title"><i class="so-dots" aria-hidden="true"></i><span>06 压轴实拍 · 设计轨迹浮窗、一键回档与 GitHub PR 闭环</span></div>
+              <div class="so-frame-ctrl">
+                <span class="so-dur">1:11</span>
+                <button type="button" class="so-play-chip" data-play-trigger>▶ 播放压轴实拍</button>
+              </div>
+            </div>
+            <div class="so-demo-stage" data-video-file="06_trajectory_github_pr_rollback.mp4" data-video-poster="./demo-poster-06.webp" data-video-title="06 · 设计轨迹可视化、任意节点一键回档与 GitHub PR">
+              <button type="button" class="so-poster-btn" aria-label="播放压轴实拍演示：设计轨迹可视化、任意节点一键回档与 GitHub PR (1分11秒)">
+                <img src="./demo-poster-06.webp" width="1280" height="690" loading="lazy" alt="压轴实拍预览：展开半透明磨砂设计轨迹浮窗查看每轮迭代，一键回档历史节点并提交 GitHub PR">
+                <span class="so-play-fab" aria-hidden="true"><span>▶</span></span>
+              </button>
+            </div>
+            <div class="so-frame-foot">
+              <p><strong>实拍看点：</strong>展开顶栏半透明设计轨迹核对各版迭代指标 → 演示任意历史站台一键无损回档并实时刷新原理图 → 检视代码级 Diff 并一键提交 GitHub PR 完成工程交付。</p>
+            </div>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <!-- 5. CLOSING CTA -->
+    <section class="so-closing" aria-label="开始使用 AInalog">
+      <div>
+        <p class="g-kicker">AI-NATIVE ANALOG DESIGN, UNDER YOUR CONTROL</p>
+        <h2>看得见、控得住，把时间还给真正的电路创新。</h2>
+        <p>直接在浏览器进入 AInalog 在线工作台体验交互式 5T-OTA 原理图与波形，或连接本机 SpiceOwl Connector 接入你的远端 EDA 服务器；也可以前往 <a href="https://spiceowl-dev.github.io/spiceowl/workflow.html" target="_blank" rel="noopener noreferrer" style="color:#157461;font-weight:650;text-decoration:underline">SpiceOwl 导览页 ↗</a> 深入了解底层仿真与夜间值守引擎。</p>
+      </div>
+      <div class="g-actions">
+        <a class="primary" href="../">打开 AInalog 工作台 →</a>
+        <a data-github-link>前往 GitHub 仓库 ↗</a>
+        <a href="#ai-overview">回到顶部 ↑</a>
+      </div>
+    </section>
+  </main>
+
+  <!-- PRESERVED COLLAPSIBLE TECHNICAL REFERENCE & PUBLIC EVIDENCE -->
+  <details class="sc-legacy" id="sc-reference">
+    <summary>深入查看：十阶段工程契约、能力边界与历史公开电路源码参考</summary>
+    <p>下面保留的是先前发布的十阶段向导快照、工具数据契约与公开电路源码参考，便于核对架构分层与只读证据边界。</p>
+    <main id="app" aria-busy="true"><p class="loading" role="status">正在读取公开流程证据…</p></main>
+  </details>
+
+  <noscript>
+    <p class="noscript">文字论述、同模型对比数据表与架构总览可直接阅读；在线点播 GitHub Releases 演示录像需要开启 JavaScript。</p>
+  </noscript>
+
+  <footer class="site-footer">
+    <div class="footer-links">
+      <a href="../">← 进入 AInalog 工作台</a>
+      <a data-github-link>GitHub 开源仓库 ↗</a>
+      <a href="https://spiceowl-dev.github.io/spiceowl/workflow.html" target="_blank" rel="noopener noreferrer">SpiceOwl 仿真引擎导览 ↗</a>
+    </div>
+    <span>AInalog · AI 原生模拟芯片工作台 · 静态演示（无模型调用 · 无仿真提交）</span>
+  </footer>
 </body>
 </html>

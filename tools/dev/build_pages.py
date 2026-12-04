@@ -52,6 +52,16 @@ def stamp_pages_cache_buster(output, rev):
         )
         studio_html.write_text(html, encoding='utf-8')
 
+    workflow_html = output / 'workflow/index.html'
+    if workflow_html.is_file():
+        html = workflow_html.read_text(encoding='utf-8')
+        html = re.sub(
+            r'((?:href|src)=")(\./[^"?]+\.(?:js|css))(")',
+            rf'\1\2?v={rev}\3',
+            html,
+        )
+        workflow_html.write_text(html, encoding='utf-8')
+
 
 def main():
     result = build('web', OUTPUT)
