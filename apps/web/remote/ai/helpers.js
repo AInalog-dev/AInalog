@@ -21,9 +21,10 @@ export const EFFORT_LABELS = {
   high: '高',
   xhigh: '很高',
   max: '极高',
+  ultra: '超高',
 };
 
-export const VALID_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+export const VALID_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
 
 export const PERMISSION_META = {
   safe: { label: '安全托管', short: '安全', desc: '仅读查库与对话，远端仿真变更与写入需人工批准。' },
