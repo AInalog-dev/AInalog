@@ -30,7 +30,7 @@ function makePopupFixture({ baseUrl = SPICEOWL_DEFAULT_BASE, blocked = false } =
   let nextId = 0;
   const popup = { closed: false, close() { this.closed = true; } };
   const win = {
-    location: { origin: 'https://chipdock-dev.github.io' },
+    location: { origin: 'https://ainalog-dev.github.io' },
     addEventListener(type, fn) { if (type === 'message') listener = fn; },
     removeEventListener(type, fn) { if (type === 'message' && listener === fn) listener = null; },
     open(url) { win.opened = url; return blocked ? null : popup; },
@@ -121,7 +121,7 @@ test('wakeSpiceOwlConnector triggers spiceowl://start and polls cleanly', async 
 test('pairSpiceOwlConnector enforces exact popup origin/source and resolves token', async () => {
   const f = makePopupFixture();
   const flow = pairSpiceOwlConnector({ win: f.win, baseUrl: SPICEOWL_DEFAULT_BASE });
-  assert.equal(f.win.opened, 'http://127.0.0.1:8765/connect?origin=https%3A%2F%2Fchipdock-dev.github.io');
+  assert.equal(f.win.opened, 'http://127.0.0.1:8765/connect?origin=https%3A%2F%2Fainalog-dev.github.io');
 
   // Untrusted origin / wrong source are ignored
   f.send({ type: 'spiceowl.connector.authorized', token: 'evil_token_1234567890123456' }, { origin: 'https://evil.example' });
@@ -215,7 +215,7 @@ test('createSpiceOwlConnectorManager and createSpiceOwlAdapter route simulation,
   assert.equal(summary.watch.rules_count, 1);
   assert.equal(summary.watch.unread_events, 1);
   assert.equal(summary.standalone_url, 'http://127.0.0.1:8765');
-  assert.match(summary.url, /^http:\/\/127\.0\.0\.1:8765\/\?embed=1&source=circuitgit&parent_origin=https%3A%2F%2Fchipdock-dev\.github\.io#direct$/);
+  assert.match(summary.url, /^http:\/\/127\.0\.0\.1:8765\/\?embed=1&source=circuitgit&parent_origin=https%3A%2F%2Fainalog-dev\.github\.io#direct$/);
 
   const synced = await adapter.syncCircuit({ file_name: 'five-t-ota.scs', netlist_text: 'simulator lang=spectre\n' });
   assert.equal(synced.active, true);
@@ -342,7 +342,7 @@ test('mountSpiceOwlAiPanel offers ACP/MCP mode toggle without standalone MCP ins
     };
     return n;
   }
-  const win = { location: { origin: 'https://chipdock-dev.github.io' } };
+  const win = { location: { origin: 'https://ainalog-dev.github.io' } };
   const doc = {
     defaultView: win,
     createElement(tag) { return makeNode(tag, doc); },
@@ -689,7 +689,7 @@ test('spiceowlConnector.listSshAliases returns hosts array compatible with proje
     throw Error('unexpected ' + url);
   };
   saveSpiceOwlSession({ baseUrl: SPICEOWL_DEFAULT_BASE, token: 'tok_' + 'x'.repeat(32), version: '0.3.0a1', capabilities: { ssh_setup: true, embed: true } }, storage);
-  const mgr = createSpiceOwlConnectorManager({ fetcher, storage, win: { location: { origin: 'https://chipdock-dev.github.io' } } });
+  const mgr = createSpiceOwlConnectorManager({ fetcher, storage, win: { location: { origin: 'https://ainalog-dev.github.io' } } });
   await mgr.tryRestoreSession();
   const res = await mgr.listSshAliases();
   assert.deepEqual(res.hosts.map(h => h.alias), ['thu-qing', 'thu-ming']);
@@ -757,7 +757,7 @@ test('new_project chipdock_action preserves revision, formats schematicStatus in
     }),
     subscribe: () => () => {},
   };
-  const adapter = createSpiceOwlAdapter({ spiceowlConnector: fakeConnector, win: { location: { origin: 'https://chipdock-dev.github.io' } } });
+  const adapter = createSpiceOwlAdapter({ spiceowlConnector: fakeConnector, win: { location: { origin: 'https://ainalog-dev.github.io' } } });
   const res = await adapter.reportSchematicStatus({ status: 'ready', revision: 7, file_name: 'ldo_core.scs', error_count: 0 });
   assert.equal(res?.ok, true);
   assert.equal(sent.length, 1);
@@ -806,7 +806,7 @@ test('mountSpiceOwlAiPanel renders recovery banner when recovery_required is tru
     };
     return n;
   }
-  const win = { location: { origin: 'https://chipdock-dev.github.io' } };
+  const win = { location: { origin: 'https://ainalog-dev.github.io' } };
   const doc = { defaultView: win, createElement(tag) { return makeNode(tag, doc); } };
   const container = doc.createElement('div');
   const calls = [];
@@ -937,7 +937,7 @@ test('mountSpiceOwlAiPanel morphs circular send/stop icon button during active t
     close() {}
   }
 
-  const win = { location: { origin: 'https://chipdock-dev.github.io' }, EventSource: FakeEventSource };
+  const win = { location: { origin: 'https://ainalog-dev.github.io' }, EventSource: FakeEventSource };
   const doc = { defaultView: win, createElement(tag) { return makeNode(tag, doc); } };
   const container = doc.createElement('div');
   const calls = [];
@@ -1100,4 +1100,42 @@ test('manage_panels protocol mapping, live panel context prefix, and legacy stat
   assert.equal(bodies.length, 2);
   assert.ok('panels' in bodies[0].body);
   assert.ok(!('panels' in bodies[1].body));
+});
+
+test('normalizeSpiceOwlWaveformCatalog reads sweep bounds, complex AC dB, and dcOpInfo params cleanly', () => {
+  const cat = normalizeSpiceOwlWaveformCatalog('ota5t_top-01', {
+    datasets: [
+      {
+        dataset: 'acSim.ac',
+        analysis: 'ac',
+        sweep: { name: 'freq', unit: 'Hz', count: 321, min: 10, max: 1e9 },
+        signals: [{ name: 'vout', kind: 'complex', unit: 'V' }],
+      },
+      {
+        dataset: 'dcOp.dc',
+        analysis: 'dc',
+        sweep: { name: 'dcOp', unit: '', count: 1, min: 0, max: 0 },
+        signals: [{ name: 'vout', kind: 'real', unit: 'V' }],
+      },
+      {
+        dataset: 'dcOpInfo.info',
+        analysis: 'dc_op',
+        sweep: { name: 'dcOpInfo', unit: '', count: 1, min: 0, max: 0 },
+        signals: [{ name: 'M1:gm', kind: 'real', unit: 'S' }, { name: 'M1:region', kind: 'integer', unit: null }],
+      },
+    ],
+  });
+  const acSig = cat.signals.find(s => s.dataset === 'acSim.ac');
+  assert.deepEqual(acSig.domain, [10, 1e9]);
+  assert.equal(acSig.unit, 'dB');
+  assert.equal(acSig.label, '|V(vout)|');
+  assert.equal(acSig.sweep_unit, 'Hz');
+
+  const dcSig = cat.signals.find(s => s.dataset === 'dcOp.dc');
+  assert.equal(dcSig.analysis, 'dc_op');
+  assert.equal(dcSig.domain, null);
+
+  const gmSig = cat.signals.find(s => s.psf_name === 'M1:gm');
+  assert.equal(gmSig.label, 'M1:gm');
+  assert.equal(gmSig.unit, 'S');
 });

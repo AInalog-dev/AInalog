@@ -820,6 +820,7 @@ export function mountSchematicEditor({
 
     dialog.addEventListener('keydown',e=>{
       e.stopPropagation();
+      if(e.isComposing||e.keyCode===229)return;
       if(e.key==='Enter'&&e.target.tagName!=='BUTTON'&&!e.target.closest('.cg-ed-custom-fold')){e.preventDefault();dialog.querySelector('.cg-ed-btn-primary')?.click();}
     });
     dialog.addEventListener('close',()=>dialog.remove());
@@ -942,6 +943,7 @@ export function mountSchematicEditor({
     dialog.append(head,body,actions);
     dialog.addEventListener('keydown',e=>{
       e.stopPropagation();
+      if(e.isComposing||e.keyCode===229)return;
       if(e.key==='Enter'){e.preventDefault();void submit();}
     });
     dialog.addEventListener('close',()=>dialog.remove());

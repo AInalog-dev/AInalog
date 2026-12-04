@@ -181,7 +181,7 @@ export function mountSpiceOwlPanel(container, {
       left.append(closeBtn);
     }
     const title = el('strong', '', 'SpiceOwl');
-    const agentBadge = el('span', 'cg-so-pill is-ok', 'Agent: ChipDock');
+    const agentBadge = el('span', 'cg-so-pill is-ok', 'Agent: AInalog');
     left.append(title, agentBadge);
 
     const tabs = el('nav', 'cg-so-overlay-tabs');
@@ -357,7 +357,7 @@ export function mountSpiceOwlPanel(container, {
     state.togglingWatch = true;
     render();
     try {
-      const res = await adapter.watchToggle(next, next ? 'ChipDock 一键开启夜间值守' : 'ChipDock 一键关闭夜间值守');
+      const res = await adapter.watchToggle(next, next ? 'AInalog 一键开启夜间值守' : 'AInalog 一键关闭夜间值守');
       if (disposed) return;
       const confirmed = typeof res?.enabled === 'boolean' ? res.enabled : next;
       if (state.summary) {
@@ -460,7 +460,7 @@ export function mountSpiceOwlPanel(container, {
           scope: msg.scope || null,
           project: msg.project || null,
           testbench: msg.testbench || null,
-        })).catch(err => notify('转交 ChipDock AI 失败：' + (err?.message || err), { kind: 'error' }));
+        })).catch(err => notify('转交 AInalog AI 失败：' + (err?.message || err), { kind: 'error' }));
       } else {
         notify('当前窗口未启用 AI 面板。', { kind: 'warning' });
       }

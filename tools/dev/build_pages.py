@@ -55,24 +55,24 @@ def stamp_pages_cache_buster(output, rev):
 
 def main():
     result = build('web', OUTPUT)
-    rev = subprocess.check_output(['git', 'rev-parse', '--short=8', 'HEAD'], cwd=ROOT, text=True).strip()
+    rev = subprocess.check_output(['git', 'rev-parse', '--short=8', 'HEAD'], cwd=ROOT, text=True, encoding='utf-8', errors='replace').strip()
     stamp_pages_cache_buster(OUTPUT, rev)
-    (OUTPUT / '.nojekyll').write_text('')
-    (OUTPUT / 'index.html').write_text(f'''<!doctype html><html lang="en"><head>
+    (OUTPUT / '.nojekyll').write_bytes(b'')
+    (OUTPUT / 'index.html').write_bytes(f'''<!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="ChipDock: The Git-native, AI-ready IC schematic, waveform, and simulation workbench.">
-<title>ChipDock · Interactive IC Workbench</title><link rel="icon" href="branding/chipdock-small.svg">
+<meta name="description" content="AInalog: AI-native, agent-orchestrated analog IC schematic, waveform, and simulation workbench.">
+<title>AInalog · AI-Native Analog IC Workbench</title><link rel="icon" href="branding/ainalog-small.svg">
 <script src="pages-redirect.js?v={rev}" defer></script></head><body>
-<h1>ChipDock</h1><p>The Git-native, AI-ready IC schematic, waveform, and simulation workbench.</p>
+<h1>AInalog</h1><p>AI-native, agent-orchestrated analog IC schematic, waveform, and simulation workbench.</p>
 <a href="studio/index.html?layout=dockview&amp;demo=1&amp;native=1&amp;studio=1&amp;v={rev}">Open interactive demo</a>
 <a href="workflow/index.html">Explore the real-circuit workflow and capability boundaries</a>
-</body></html>''')
-    (OUTPUT / 'pages-redirect.js').write_text(f"location.replace(new URL('studio/index.html?layout=dockview&demo=1&native=1&studio=1&v={rev}',location.href));\n")
+</body></html>'''.encode('utf-8'))
+    (OUTPUT / 'pages-redirect.js').write_bytes(f"location.replace(new URL('studio/index.html?layout=dockview&demo=1&native=1&studio=1&v={rev}',location.href));\n".encode('utf-8'))
     commits=[]
-    output=subprocess.check_output(['git','log','-8','--format=%H%x09%s'],cwd=ROOT,text=True)
+    output=subprocess.check_output(['git','log','-8','--format=%H%x09%s'],cwd=ROOT,text=True,encoding='utf-8',errors='replace')
     for line in output.splitlines():
         sha,subject=line.split('\t',1);commits.append({'sha':sha,'subject':subject})
-    (OUTPUT / 'demo/release.json').write_text(json.dumps({'repository':'ChipDock-dev/ChipDock','commits':commits},indent=2)+'\n')
+    (OUTPUT / 'demo/release.json').write_bytes((json.dumps({'repository':'AInalog-dev/AInalog','commits':commits},indent=2)+'\n').encode('utf-8'))
     library = publish_library(ROOT, OUTPUT)
     published_library_files = {item['path'] for item in library['files']}
     history = publish_library_history(ROOT, OUTPUT)

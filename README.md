@@ -1,16 +1,16 @@
-<p align="center"><img src="docs/assets/chipdock.svg" width="128" alt="ChipDock: IC chip with MOSFET and revision branches seated in a dock cradle"></p>
+<p align="center"><img src="docs/assets/ainalog.svg" width="128" alt="AInalog: emerald Wave-A analog circuit workbench icon"></p>
 
-<h1 align="center">ChipDock</h1>
-<p align="center"><strong>The Git-native, AI-ready IC schematic &amp; simulation workbench.</strong></p>
-<p align="center"><a href="https://chipdock-dev.github.io/ChipDock/workflow/index.html"><strong>Explore the product showcase</strong></a> · <a href="https://chipdock-dev.github.io/ChipDock/">Open workbench</a> · <a href="docs/open-source-simulation.md">Local open-source simulation</a> · <a href="docs/cross-platform-testing.md">Windows / macOS &amp; Testing</a> · <a href="docs/remote-node.md">Connect your AI / MCP node</a> · <a href="README.zh-CN.md">中文介绍</a></p>
+<h1 align="center">AInalog</h1>
+<p align="center"><strong>AI-native, agent-orchestrated analog IC schematic, waveform &amp; simulation workbench.</strong></p>
+<p align="center"><a href="https://ainalog-dev.github.io/AInalog/workflow/index.html"><strong>Explore the product showcase</strong></a> · <a href="https://ainalog-dev.github.io/AInalog/">Open workbench</a> · <a href="docs/open-source-simulation.md">Local open-source simulation</a> · <a href="docs/cross-platform-testing.md">Windows / macOS &amp; Testing</a> · <a href="docs/remote-node.md">Connect your AI / MCP node</a> · <a href="README.zh-CN.md">中文介绍</a></p>
 
-ChipDock *(formerly CircuitGit)* is an AI-native IC workbench for schematic design, waveform probing, simulation, and Git-based circuit versioning on **macOS, Windows 10/11, and Linux**. Agents read and edit circuit source directly in a local checkout, RNL renders the schematic, local `ngspice`/`Xyce` (with optional open PDKs) or remote Spectre (via [SpiceOwl](https://spiceowl-dev.github.io/spiceowl/workflow.html)) runs simulations, and Git records reviewable design changes. Everyday source editing, schematic viewing, and local open-source simulation do not require an online Virtuoso session or commercial licenses; SpiceOwl provides tools for remote licensed simulation preparation, supervision and analysis.
+AInalog *(formerly ChipDock / CircuitGit)* is an AI-native analog &amp; mixed-signal IC workbench where Agents dynamically compose and orchestrate schematic, waveform, simulation, and version-control panels across **macOS, Windows 10/11, and Linux**. Agents read and edit circuit source directly in a local checkout, RNL renders symmetrical schematics, local `ngspice`/`Xyce` (with optional open PDKs) or remote Spectre (via [SpiceOwl](https://spiceowl-dev.github.io/spiceowl/workflow.html)) runs simulations, and Git records reviewable design changes. Everyday source editing, schematic viewing, and local open-source simulation do not require an online Virtuoso session or commercial licenses; SpiceOwl provides tools for remote licensed simulation preparation, supervision and analysis.
 
 ## Highlights & New Capabilities
 
-- **Web-First workbench (`chipdock-dev.github.io/ChipDock`) + one-line installer & `circuitgit://` wakeup**: Use the web workbench directly for schematics, circuit libraries, waveforms, remote SSH simulation (SpiceOwl), AI (Codex), and Git branches/PRs. No ZIP extraction or macOS Gatekeeper / Windows SmartScreen popups—run the official one-line installer once (choose your install folder, set up SpiceOwl, register `circuitgit://`, and start the connector automatically):
-  - **macOS / Linux**: `curl -fsSL https://chipdock-dev.github.io/ChipDock/install.sh | bash`
-  - **Windows (PowerShell)**: `irm https://chipdock-dev.github.io/ChipDock/install.ps1 | iex`
+- **Web-First workbench (`ainalog-dev.github.io/AInalog`) + one-line installer & `circuitgit://` wakeup**: Use the web workbench directly for schematics, circuit libraries, waveforms, remote SSH simulation (SpiceOwl), AI (Codex), and Git branches/PRs. No ZIP extraction or macOS Gatekeeper / Windows SmartScreen popups—run the official one-line installer once (choose your install folder, set up SpiceOwl, register `circuitgit://`, and start the connector automatically):
+  - **macOS / Linux**: `curl -fsSL https://ainalog-dev.github.io/AInalog/install.sh | bash`
+  - **Windows (PowerShell)**: `irm https://ainalog-dev.github.io/AInalog/install.ps1 | iex`
   After that, click **连接本机 (SSH / AI)** in the browser every day ([guide](docs/cross-platform-testing.md)).
 - **Local open-source SPICE & open PDKs in the Web UI**: Run **`ngspice`** or **`Xyce`** locally without SSH or commercial licenses, with built-in PDK-free models (`rc-smoke`, `open-cmos-inverter` TRAN/DC/AC) or local **`SKY130` / `GF180MCU` / `IHP SG13G2`** PDK profiles—auto-detected and configurable directly in **Simulation → 环境与PDK** ([guide](docs/open-source-simulation.md)).
 - **Unified workspace connection hub & bidirectional AI + SpiceOwl scheduling**: A single topbar connection hub coordinates Codex AI, remote Spectre/PDK onboarding (SpiceOwl), and local library/Git access from one pairing flow—with unified simulation run tracking, saved non-secret remote host/PDK hint presets, and cross-panel Agent assistance drafts.
@@ -20,15 +20,15 @@ ChipDock *(formerly CircuitGit)* is an AI-native IC workbench for schematic desi
 
 ## Product showcase
 
-**[Explore ChipDock: local AI design and Git circuit management](https://chipdock-dev.github.io/ChipDock/workflow/index.html)**
+**[Explore AInalog: local AI design and Git circuit management](https://ainalog-dev.github.io/AInalog/workflow/index.html)**
 
 - Explore the six-part architecture connecting libraries, RNL, Agent, Git, testbench CI and SpiceOwl.
 - Inspect a real inverter-to-buffer topology edit, native RNL rendering, and recorded Git save, commit and restore operations.
-- Compare the local design workflow with Virtuoso Bridge, configure an Agent, and see how developer mode lets the web chat develop ChipDock itself.
+- Compare the local design workflow with Virtuoso Bridge, configure an Agent, and see how developer mode lets the web chat develop AInalog itself.
 
 The guide uses diagrams, circuits and saved simulation results to explain the benefits and engineering behind the workbench. The Bridge comparison describes workflows; it is not a timed benchmark.
 
-**Related project:** [SpiceOwl — independent simulation management for engineers and Agents](https://spiceowl-dev.github.io/spiceowl/workflow.html). Use its own console, CLI and SDK for server capacity, PDK setup, run supervision and result diagnosis, or integrate its tools into ChipDock.
+**Related project:** [SpiceOwl — independent simulation management for engineers and Agents](https://spiceowl-dev.github.io/spiceowl/workflow.html). Use its own console, CLI and SDK for server capacity, PDK setup, run supervision and result diagnosis, or integrate its tools into AInalog.
 
 ## Simulation integration
 
@@ -42,23 +42,23 @@ The interface builds on [Rich Netlist](https://github.com/rich-netlist/rnl), wit
 
 ## Try it
 
-**[chipdock-dev.github.io/ChipDock](https://chipdock-dev.github.io/ChipDock/)**
+**[ainalog-dev.github.io/AInalog](https://ainalog-dev.github.io/AInalog/)**
 
 The GitHub Pages demo runs entirely in your browser. Drag panel tabs, float and return windows, inspect a fixed-layout RC schematic, select voltage/current probes, pan and zoom waveforms, and export a simulation configuration with its netlist.
 
 The demo waveforms are explicitly labeled **analytical RC references**, calculated in the browser. Opening the website does not contact your local machine or start an AI model or Spectre job.
 
-The [product showcase](https://chipdock-dev.github.io/ChipDock/workflow/index.html) also includes saved native Spectre waveforms and independently recomputed metrics from separate Bootstrap and inverter runs. The earlier ten-stage onboarding snapshot remains available as a historical reference; those later runs do not complete its pending review.
+The [product showcase](https://ainalog-dev.github.io/AInalog/workflow/index.html) also includes saved native Spectre waveforms and independently recomputed metrics from separate Bootstrap and inverter runs. The earlier ten-stage onboarding snapshot remains available as a historical reference; those later runs do not complete its pending review.
 
 Open **Libraries / 电路库** to browse library → cell → view. The published ADC snapshots preserve the exported Virtuoso component positions, wires and symbols. Their documentation identifies missing device models and replay inputs; browsing a snapshot does not register it as a runnable project. Selecting an ADC view clears the RC reference waveforms. See the [circuit library guide](docs/circuit-libraries.md) and [library catalog](lib/README.md).
 
 For real AI conversations, choose **连接本机 Codex** in the AI panel and approve the local connection window. The connector checks Codex's existing login and reports the account/plan only when Codex supplies it. If Codex requires sign-in, a separate button opens the official login URL returned by Codex. No address or access code is needed in this flow.
 
-Start the local helper once per computer session: double-click **Start ChipDock.bat** on Windows or **Start ChipDock.command** on macOS in the downloaded repository (requires Python 3.11+, Git, and optional `ngspice` / Codex). On first use, the launcher installs the repository-pinned SpiceOwl dependency with its `adctools` extra (NumPy, SciPy and ADCToolbox 0.9.3) into a project-local Python environment; it does not change your global Python packages. The helper stays on your computer while you use the lightweight website, with zero terminal commands needed for everyday work. Self-hosted server URL/code entry remains under **Advanced**. See [connection setup](docs/remote-node.md) and [cross-platform compatibility & testing](docs/cross-platform-testing.md).
+Start the local helper once per computer session: double-click **Start AInalog.bat** on Windows or **Start AInalog.command** on macOS in the downloaded repository (requires Python 3.11+, Git, and optional `ngspice` / Codex). On first use, the launcher installs the repository-pinned SpiceOwl dependency with its `adctools` extra (NumPy, SciPy and ADCToolbox 0.9.3) into a project-local Python environment; it does not change your global Python packages. The helper stays on your computer while you use the lightweight website, with zero terminal commands needed for everyday work. Self-hosted server URL/code entry remains under **Advanced**. See [connection setup](docs/remote-node.md) and [cross-platform compatibility & testing](docs/cross-platform-testing.md).
 
 Connection, account, project and model controls are grouped in the chat's **settings gear**. Choose **当前网表** to share the imported source and simulation intake with AI; results refresh that exact intake in the Simulation panel. Other selected node projects retain their own identities. This release does not import desktop windows, offer public subscription OAuth, or grant model access independently of the node. Existing circuit and manual simulation requests retain their human-review workflow; the optional standalone runtime requires a separately installed connection grant.
 
-![ChipDock workbench](docs/assets/workbench.png)
+![AInalog workbench](docs/assets/workbench.png)
 
 ## What is included
 
@@ -69,7 +69,7 @@ Connection, account, project and model controls are grouped in the chat's **sett
 | Remote commercial simulation | Versioned configuration → reviewed changes → plan/preflight → Spectre submission via SSH/SpiceOwl → result collection → GitHub archive |
 | Waveform analysis | Saved TRAN/DC/AC voltage & current signals, exact probe mappings, cursors, smooth pan/zoom, and display decimation |
 | Circuit version control | Library/cell CRUD (`create_library`, `create_cell`, `clone_cell`), Git branch create/switch, source diffs, checkpoints, scoped commits, single/multi-cell PRs, TB CI, and restore |
-| Cross-platform runtime & CI | Native macOS (`Start ChipDock.command`), Windows (`Start ChipDock.bat`), and Linux support with unified `platform_compat.py`, static guards, local `run_tests.py`, and 3-OS GitHub Actions matrix |
+| Cross-platform runtime & CI | Native macOS (`Start AInalog.command`), Windows (`Start AInalog.bat`), and Linux support with unified `platform_compat.py`, static guards, local `run_tests.py`, and 3-OS GitHub Actions matrix |
 | AI integration | MCP tools and interactive resources; web chat through an explicitly authorized owner node, with models, settings, images and sessions |
 | Workspace | Rearrangeable, closable, floating panels with layout persistence |
 
@@ -78,8 +78,8 @@ Connection, account, project and model controls are grouped in the chat's **sett
 Requires Python **3.11+** and Git. The basic web/gateway build uses Python's standard library; Node **22+** is used for JavaScript tests. Simulation onboarding uses the exact SpiceOwl commit recorded in the integration lock. The optional SDK MCP adapter has its own dependency file.
 
 ```bash
-git clone https://github.com/ChipDock-dev/ChipDock.git
-cd ChipDock
+git clone https://github.com/AInalog-dev/AInalog.git
+cd AInalog
 python3 -B tools/workbench/launch.py
 ```
 
@@ -115,7 +115,7 @@ Application source was extracted from the working IC on GitHub project. Reviewed
 
 ## Development & Cross-Platform Testing
 
-ChipDock natively supports **macOS, Windows 10/11, and Linux** through a shared zero-dependency OS compatibility layer (`platform_compat.py`) enforced by `tools/dev/check_structure.py` and verified by [Cross-Platform CI](.github/workflows/cross-platform-ci.yml).
+AInalog natively supports **macOS, Windows 10/11, and Linux** through a shared zero-dependency OS compatibility layer (`platform_compat.py`) enforced by `tools/dev/check_structure.py` and verified by [Cross-Platform CI](.github/workflows/cross-platform-ci.yml).
 
 On macOS or Linux, prepare the project Python environment, build the web/plugin and Pages packages, and run offline health checks with one command:
 
@@ -150,4 +150,4 @@ Edit source under `apps/` and `modules/`; `web/`, `site/`, and `dist/` are gener
 
 ## Credits and license
 
-ChipDock is MIT licensed. Third-party components retain their original licenses and attribution, including **Rich Netlist**, **Dockview**, and bundled fonts. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). ChipDock is an independent project and is not affiliated with Cadence, GitHub, or OpenAI.
+AInalog is MIT licensed. Third-party components retain their original licenses and attribution, including **Rich Netlist**, **Dockview**, and bundled fonts. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). AInalog is an independent project and is not affiliated with Cadence, GitHub, or OpenAI.

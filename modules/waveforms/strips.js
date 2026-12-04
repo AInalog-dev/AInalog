@@ -135,12 +135,13 @@ export function fmtEng(value, unit = '', sig = 4) {
 export function fmtAxisTick(value, unit = '', isLog = false) {
   if (!Number.isFinite(value)) return '';
   if (isLog) {
-    const exp = Math.round(Math.log10(value));
+    const exp = Math.round(Math.log10(Math.abs(value)));
     const labels = {
       0: '1', 1: '10', 2: '100', 3: '1k', 4: '10k', 5: '100k',
       6: '1M', 7: '10M', 8: '100M', 9: '1G', 10: '10G',
     };
-    return (labels[exp] || fmtEng(value, '', 2)) + (unit === 'Hz' ? '' : unit);
+    if (labels[exp]) return labels[exp] + (unit === 'Hz' ? '' : '');
+    return fmtEng(value, '', 2);
   }
   if (unit === 'dB' || unit === '°') return `${Number(value.toFixed(1))}`;
   return fmtEng(value, '', 3);
@@ -175,6 +176,7 @@ export function mountMultiStripView(container, {
   initialDcConfig = null,
   onViewChange = null,
   onToggleProbe = null,
+  onOpenRawCatalog = null,
 } = {}) {
   const doc = container.ownerDocument;
   const win = doc.defaultView || globalThis.window;
@@ -197,6 +199,9 @@ export function mountMultiStripView(container, {
   let dcConfig = initialDcConfig ? { ...initialDcConfig } : createDcAnnotationConfig('compact');
   let cursorA = null;
   let cursorB = null;
+  let zoomX = null;
+  let dragOverlay = null;
+  let suppressNextClick = false;
   let plotMode = 'none';
   let probedNode = '';
   let probedDevice = '';
@@ -207,6 +212,7 @@ export function mountMultiStripView(container, {
   let inspectorBody = null;
   let inspectorBtn = null;
   let clearBBtn = null;
+  let resetZoomBtn = null;
   let vProbeBtn = null;
   let iProbeBtn = null;
   let dcControl = null;
@@ -317,21 +323,35 @@ export function mountMultiStripView(container, {
     });
   }
 
-  function drawStrip(canvas, strip, view, prevTraces = []) {
-    const width = canvas.clientWidth || 640;
-    const height = canvas.clientHeight || 112;
-    const dpr = win?.devicePixelRatio || 1;
+  const MAX_CANVAS_DIM = 8192;
+  const MAX_CANVAS_AREA = 16_777_216;
+
+  function drawStrip(canvas, strip, view, prevTraces = [], canvasWrap = null) {
+    // Measure the layout-isolated wrapper (never the replaced <canvas> itself) so setting
+    // HiDPI/Retina backing dimensions cannot feed back into CSS flex/grid sizing and exceed
+    // Chromium's canvas buffer limit (which displays the broken-canvas [x_x] icon).
+    const host = canvasWrap || (canvas.parentElement?.classList?.contains('cd-ms-canvas-wrap') ? canvas.parentElement : null);
+    const hasRealBox = host && typeof host.clientWidth === 'number' && typeof host.clientHeight === 'number';
+    if (hasRealBox && (host.clientWidth < 1 || host.clientHeight < 1)) return;
+    const width = Math.max(1, Math.min(MAX_CANVAS_DIM, host?.clientWidth || canvas.clientWidth || 640));
+    const height = Math.max(1, Math.min(MAX_CANVAS_DIM, host?.clientHeight || canvas.clientHeight || 112));
+    let dpr = Math.max(1, Math.min(3, Number(win?.devicePixelRatio) || 1));
+    if (width * dpr > MAX_CANVAS_DIM) dpr = Math.min(dpr, MAX_CANVAS_DIM / width);
+    if (height * dpr > MAX_CANVAS_DIM) dpr = Math.min(dpr, MAX_CANVAS_DIM / height);
+    const area = (width * dpr) * (height * dpr);
+    if (area > MAX_CANVAS_AREA) dpr *= Math.sqrt(MAX_CANVAS_AREA / area);
     const pw = Math.max(1, Math.round(width * dpr));
     const ph = Math.max(1, Math.round(height * dpr));
     if (canvas.width !== pw) canvas.width = pw;
     if (canvas.height !== ph) canvas.height = ph;
     const c = canvas.getContext?.('2d');
     if (!c) return;
-    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.setTransform(pw / width, 0, 0, ph / height, 0, 0);
 
     const isLog = view.x_scale === 'log';
+    const isLogY = strip.y_scale === 'log';
     const compactH = height < 140;
-    const left = compactH ? 46 : 52;
+    const left = compactH ? 48 : 54;
     const right = Math.max(left + 30, width - 10);
     const top = compactH ? 5 : 8;
     const bottom = Math.max(top + 22, height - (compactH ? 17 : 20));
@@ -383,28 +403,64 @@ export function mountMultiStripView(container, {
     let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity;
     const allTraces = [...(strip.traces || [])];
     if (prevTraces.length) allTraces.push(...prevTraces.map(item => item.trace));
+    const clampRange = (Array.isArray(zoomX) && zoomX.length === 2 && zoomX[1] > zoomX[0])
+      ? zoomX
+      : (Array.isArray(view.x_range) && view.x_range.length === 2 && view.x_range[1] > view.x_range[0] ? view.x_range : null);
     for (const tr of allTraces) {
       for (const pt of tr.points || []) {
         if (!Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) continue;
         if (isLog && pt[0] <= 0) continue;
+        if (isLogY && pt[1] <= 0) continue;
+        if (clampRange && (pt[0] < clampRange[0] || pt[0] > clampRange[1])) continue;
         if (pt[0] < xMin) xMin = pt[0];
         if (pt[0] > xMax) xMax = pt[0];
         if (pt[1] < yMin) yMin = pt[1];
         if (pt[1] > yMax) yMax = pt[1];
       }
     }
+    if (clampRange) {
+      xMin = clampRange[0];
+      xMax = clampRange[1];
+    }
+    if (!Number.isFinite(yMin) || !Number.isFinite(yMax)) {
+      // Fallback to un-clamped Y domain if zoom window had no interior vertices
+      for (const tr of allTraces) {
+        for (const pt of tr.points || []) {
+          if (!Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) continue;
+          if (isLog && pt[0] <= 0) continue;
+          if (isLogY && pt[1] <= 0) continue;
+          if (pt[1] < yMin) yMin = pt[1];
+          if (pt[1] > yMax) yMax = pt[1];
+        }
+      }
+    }
     if (!Number.isFinite(xMin) || !Number.isFinite(yMin)) return;
     if (Array.isArray(strip.y_range) && strip.y_range.length === 2) {
-      yMin = Math.min(yMin, strip.y_range[0]);
-      yMax = Math.max(yMax, strip.y_range[1]);
+      if (!isLogY || (strip.y_range[0] > 0 && strip.y_range[1] > 0)) {
+        yMin = Math.min(yMin, strip.y_range[0]);
+        yMax = Math.max(yMax, strip.y_range[1]);
+      }
     }
-    const ySpan = yMax - yMin;
-    const yPad = (ySpan || Math.abs(yMax) * 0.12 || 1) * 0.12;
-    const dYMin = yMin - yPad;
-    const dYMax = yMax + yPad;
+    let dYMin = yMin, dYMax = yMax;
+    let dLYMin = 0, dLYMax = 1;
+    if (isLogY) {
+      const ly0 = Math.log10(Math.max(1e-30, yMin));
+      const ly1 = Math.log10(Math.max(1e-30, yMax));
+      const lySpan = (ly1 - ly0) || 1;
+      const lyPad = lySpan * 0.1;
+      dLYMin = ly0 - lyPad;
+      dLYMax = ly1 + lyPad;
+      dYMin = 10 ** dLYMin;
+      dYMax = 10 ** dLYMax;
+    } else {
+      const ySpan = yMax - yMin;
+      const yPad = (ySpan || Math.abs(yMax) * 0.12 || 1) * 0.12;
+      dYMin = yMin - yPad;
+      dYMax = yMax + yPad;
+    }
 
-    const lxMin = isLog ? Math.log10(xMin) : xMin;
-    const lxMax = isLog ? Math.log10(xMax) : xMax;
+    const lxMin = isLog ? Math.log10(Math.max(1e-30, xMin)) : xMin;
+    const lxMax = isLog ? Math.log10(Math.max(1e-30, xMax)) : xMax;
     const xMap = vx => {
       const val = isLog ? Math.log10(Math.max(1e-30, vx)) : vx;
       return left + ((val - lxMin) / Math.max(1e-30, lxMax - lxMin)) * plotW;
@@ -414,7 +470,13 @@ export function mountMultiStripView(container, {
       const val = lxMin + frac * (lxMax - lxMin);
       return isLog ? (10 ** val) : val;
     };
-    const yMap = vy => bottom - ((vy - dYMin) / Math.max(1e-30, dYMax - dYMin)) * plotH;
+    const yMap = vy => {
+      if (isLogY) {
+        const ly = Math.log10(Math.max(1e-30, vy));
+        return bottom - ((ly - dLYMin) / Math.max(1e-30, dLYMax - dLYMin)) * plotH;
+      }
+      return bottom - ((vy - dYMin) / Math.max(1e-30, dYMax - dYMin)) * plotH;
+    };
 
     canvas._xInv = xInv;
     canvas._plotBounds = { left, right };
@@ -434,19 +496,56 @@ export function mountMultiStripView(container, {
       }
     }
 
+    // Active drag-to-zoom selection band
+    if (dragOverlay && Number.isFinite(dragOverlay.px0) && Number.isFinite(dragOverlay.px1)) {
+      const zx0 = Math.max(left + 1, Math.min(right - 1, Math.min(dragOverlay.px0, dragOverlay.px1)));
+      const zx1 = Math.max(left + 1, Math.min(right - 1, Math.max(dragOverlay.px0, dragOverlay.px1)));
+      if (zx1 - zx0 >= 3) {
+        c.fillStyle = dark ? 'rgba(96, 165, 250, 0.16)' : 'rgba(23, 136, 104, 0.12)';
+        c.fillRect(zx0, top + 1, zx1 - zx0, plotH - 2);
+        c.strokeStyle = dark ? '#60a5fa' : '#178868';
+        c.lineWidth = 1;
+        c.strokeRect(zx0 + 0.5, top + 1, zx1 - zx0 - 1, plotH - 2);
+      }
+    }
+
     // Horizontal Y gridlines & tabular ticks
-    const yTicks = niceTicks(dYMin, dYMax, plotH < 84 ? 3 : 4);
     c.font = '10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     c.textAlign = 'right';
     c.textBaseline = 'middle';
-    for (const yv of yTicks) {
-      const py = Math.round(yMap(yv)) + 0.5;
-      if (py < top + 4 || py > bottom - 4) continue;
-      c.strokeStyle = yv === 0 ? theme.zero : theme.grid;
+    if (isLogY) {
+      const { major, minor } = logTicks(dYMin, dYMax);
+      c.strokeStyle = theme.gridMinor;
       c.lineWidth = 1;
-      c.beginPath(); c.moveTo(left + 1, py); c.lineTo(right - 1, py); c.stroke();
-      c.fillStyle = theme.axis;
-      c.fillText(fmtAxisTick(yv, strip.y_unit || '', false), left - 6, py);
+      for (const mv of minor) {
+        const py = Math.round(yMap(mv)) + 0.5;
+        if (py <= top + 2 || py >= bottom - 2) continue;
+        c.beginPath(); c.moveTo(left + 1, py); c.lineTo(right - 1, py); c.stroke();
+      }
+      let lastPy = Infinity;
+      for (const yv of major) {
+        const py = Math.round(yMap(yv)) + 0.5;
+        if (py < top + 4 || py > bottom - 4) continue;
+        c.strokeStyle = theme.gridMajor;
+        c.lineWidth = 1;
+        c.beginPath(); c.moveTo(left + 1, py); c.lineTo(right - 1, py); c.stroke();
+        if (Math.abs(lastPy - py) > 13) {
+          c.fillStyle = theme.axis;
+          c.fillText(fmtAxisTick(yv, '', true), left - 6, py);
+          lastPy = py;
+        }
+      }
+    } else {
+      const yTicks = niceTicks(dYMin, dYMax, plotH < 84 ? 3 : 4);
+      for (const yv of yTicks) {
+        const py = Math.round(yMap(yv)) + 0.5;
+        if (py < top + 4 || py > bottom - 4) continue;
+        c.strokeStyle = yv === 0 ? theme.zero : theme.grid;
+        c.lineWidth = 1;
+        c.beginPath(); c.moveTo(left + 1, py); c.lineTo(right - 1, py); c.stroke();
+        c.fillStyle = theme.axis;
+        c.fillText(fmtAxisTick(yv, strip.y_unit || '', false), left - 6, py);
+      }
     }
 
     // Unit tag top-left inside margin (just like reference image `V` / `dB`)
@@ -516,19 +615,50 @@ export function mountMultiStripView(container, {
 
     // Reference threshold dashed lines (e.g. 0 dB, -180 deg)
     for (const ref of strip.ref_lines || []) {
+      if (isLogY && ref.y <= 0) continue;
       const ry = Math.round(yMap(ref.y)) + 0.5;
       if (ry < top + 2 || ry > bottom - 2) continue;
       c.save();
       c.setLineDash([4, 4]);
-      c.strokeStyle = ref.color || '#94a3b8';
+      c.strokeStyle = resolveTraceColor(ref.color || theme.refDefault, dark);
       c.lineWidth = 1;
       c.beginPath(); c.moveTo(left + 1, ry); c.lineTo(right - 1, ry); c.stroke();
       if (ref.label) {
-        c.fillStyle = ref.color || '#64748b';
+        c.fillStyle = resolveTraceColor(ref.color || '#64748b', dark);
         c.font = '600 9.5px ui-monospace, monospace';
         c.textAlign = 'right';
         c.textBaseline = 'bottom';
         c.fillText(ref.label, right - 6, ry - 2);
+      }
+      c.restore();
+    }
+
+    // Vertical reference dashed lines (e.g. UGBW, 1 MHz spot noise, t_settle)
+    for (const vl of strip.v_lines || []) {
+      if (!Number.isFinite(vl.x) || (isLog && vl.x <= 0)) continue;
+      const vx = Math.round(xMap(vl.x)) + 0.5;
+      if (vx < left + 2 || vx > right - 2) continue;
+      const vColor = resolveTraceColor(vl.color || '#0f7a54', dark);
+      c.save();
+      c.setLineDash([4, 3]);
+      c.strokeStyle = vColor;
+      c.lineWidth = 1.1;
+      c.beginPath(); c.moveTo(vx, top + 1); c.lineTo(vx, bottom - 1); c.stroke();
+      c.setLineDash([]);
+      if (vl.label) {
+        c.font = '600 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+        const tw = c.measureText(vl.label).width;
+        const bx = Math.max(left + 4, Math.min(right - tw - 10, vx + 4));
+        const by = top + 4;
+        c.fillStyle = theme.markerBg;
+        c.strokeStyle = theme.markerBorder;
+        c.lineWidth = 1;
+        c.fillRect(bx, by, tw + 7, 14);
+        c.strokeRect(bx, by, tw + 7, 14);
+        c.fillStyle = vColor;
+        c.textAlign = 'left';
+        c.textBaseline = 'middle';
+        c.fillText(vl.label, bx + 3.5, by + 7);
       }
       c.restore();
     }
@@ -564,9 +694,13 @@ export function mountMultiStripView(container, {
       c.lineJoin = 'round';
       c.lineCap = 'round';
       c.beginPath();
-      tr.points.forEach((pt, pi) => {
+      let started = false;
+      tr.points.forEach(pt => {
+        if (!Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) return;
+        if (isLog && pt[0] <= 0) return;
+        if (isLogY && pt[1] <= 0) return;
         const px = xMap(pt[0]), py = yMap(pt[1]);
-        if (pi === 0) c.moveTo(px, py); else c.lineTo(px, py);
+        if (!started) { c.moveTo(px, py); started = true; } else c.lineTo(px, py);
       });
       c.stroke();
       c.restore();
@@ -575,6 +709,7 @@ export function mountMultiStripView(container, {
     // Annotated performance markers (e.g., UGBW, PM, SR+)
     for (const mk of strip.markers || []) {
       if (!Number.isFinite(mk.x) || !Number.isFinite(mk.y)) continue;
+      if ((isLog && mk.x <= 0) || (isLogY && mk.y <= 0)) continue;
       const mx = xMap(mk.x), my = yMap(mk.y);
       if (mx < left || mx > right) continue;
       const mkColor = resolveTraceColor(mk.color || '#1d5fa7', dark);
@@ -828,7 +963,7 @@ export function mountMultiStripView(container, {
     }
 
     for (const item of stripCanvases) {
-      const { canvas, strip, prevTraces, valueNodes, prevValueNodes } = item;
+      const { canvas, canvasWrap, strip, prevTraces, valueNodes, prevValueNodes } = item;
       (strip.traces || []).forEach((tr, idx) => {
         const node = valueNodes[idx];
         if (!node) return;
@@ -841,7 +976,7 @@ export function mountMultiStripView(container, {
         const yv = Number.isFinite(xA) ? sampleSeries(pItem.trace.points, xA, isLog) : null;
         node.textContent = fmtEng(yv, pItem.unit, 4);
       });
-      drawStrip(canvas, strip, view, prevTraces);
+      drawStrip(canvas, strip, view, prevTraces, canvasWrap);
     }
     updateInspector(view, xA);
   }
@@ -879,6 +1014,7 @@ export function mountMultiStripView(container, {
         activeViewId = v.id;
         cursorA = defaultCursorFor(v);
         cursorB = null;
+        zoomX = null;
         onViewChange?.(v.id);
         render();
         emitCursorAnnotation();
@@ -982,8 +1118,48 @@ export function mountMultiStripView(container, {
     rail.append(railFoot);
     root.append(rail);
 
-    // 2. Main Area: Specs ribbon (expanded only when inspector closed) + Full-height Plots + Optional Right Inspector
+    // 2. Main Area: Live Agent Stage Context Bar + Specs ribbon + Full-height Plots + Optional Right Inspector
     const mainCol = el('div', 'cd-ms-main');
+    const stageInfo = data.agent_stage && typeof data.agent_stage === 'object' ? data.agent_stage : null;
+    resetZoomBtn = null;
+    if (stageInfo) {
+      const bar = el('div', 'cd-ms-agent-bar');
+      bar.dataset.stageMode = stageInfo.mode || 'debug';
+      const isGallery = stageInfo.mode === 'gallery';
+      const pill = el('span', 'cd-ms-agent-pill ' + (isGallery ? 'is-gallery' : 'is-debug'));
+      const dot = el('span', 'cd-ms-agent-dot');
+      pill.append(dot, doc.createTextNode(isGallery ? `AI 精选 · ${data.views.length} 组` : 'AI 实时排查'));
+
+      const titleTxt = String(view.title || stageInfo.title || view.label || '').trim();
+      const reasonTxt = String(view.focus_reason || stageInfo.focus_reason || '').trim();
+      const summaryLine = reasonTxt && reasonTxt !== titleTxt ? `${titleTxt} — ${reasonTxt}` : (titleTxt || reasonTxt);
+      const textEl = el('span', 'cd-ms-agent-text', summaryLine);
+      textEl.title = summaryLine;
+
+      const actionsEl = el('div', 'cd-ms-agent-actions');
+      resetZoomBtn = el('button', 'cd-ms-agent-btn', '重置缩放');
+      resetZoomBtn.type = 'button';
+      resetZoomBtn.dataset.action = 'reset-zoom';
+      resetZoomBtn.hidden = !zoomX;
+      resetZoomBtn.onclick = () => {
+        zoomX = null;
+        if (resetZoomBtn) resetZoomBtn.hidden = true;
+        updateStripReadouts();
+      };
+      actionsEl.append(resetZoomBtn);
+
+      const rawRunId = view.run_id || data.primary_run_id || stageInfo.primary_run_id || '';
+      if (typeof onOpenRawCatalog === 'function' && rawRunId) {
+        const rawBtn = el('button', 'cd-ms-agent-btn is-primary', '全部原始信号');
+        rawBtn.type = 'button';
+        rawBtn.dataset.action = 'open-raw-catalog';
+        rawBtn.title = `切到 ${rawRunId} 的完整原始信号目录与原理图探针`;
+        rawBtn.onclick = () => onOpenRawCatalog(rawRunId);
+        actionsEl.append(rawBtn);
+      }
+      bar.append(pill, textEl, actionsEl);
+      mainCol.append(bar);
+    }
     if (Array.isArray(data.specs) && data.specs.length) {
       const specsBar = el('div', 'cd-ms-specs');
       for (const sp of data.specs) {
@@ -1110,10 +1286,12 @@ export function mountMultiStripView(container, {
       }
       stripEl.append(head);
 
+      const canvasWrap = el('div', 'cd-ms-canvas-wrap');
       const canvas = doc.createElement('canvas');
       canvas.className = 'cd-ms-canvas';
       canvas.setAttribute('aria-label', strip.title || view.label);
       canvas.addEventListener('click', event => {
+        if (suppressNextClick) { suppressNextClick = false; return; }
         if (!canvas._xInv || !canvas._plotBounds) return;
         const rect = canvas.getBoundingClientRect();
         const px = event.clientX - rect.left;
@@ -1124,9 +1302,52 @@ export function mountMultiStripView(container, {
         updateStripReadouts();
         emitCursorAnnotation();
       });
-      stripEl.append(canvas);
+      canvas.addEventListener('dblclick', () => {
+        if (!zoomX) return;
+        zoomX = null;
+        if (resetZoomBtn) resetZoomBtn.hidden = true;
+        updateStripReadouts();
+      });
+      canvas.addEventListener('pointerdown', event => {
+        if (event.button !== 0 || event.shiftKey || !canvas._xInv || !canvas._plotBounds) return;
+        const rect = canvas.getBoundingClientRect();
+        const startPx = event.clientX - rect.left;
+        if (startPx < canvas._plotBounds.left || startPx > canvas._plotBounds.right) return;
+        const startX = canvas._xInv(startPx);
+        let moved = false;
+        const onMove = mv => {
+          const curPx = mv.clientX - rect.left;
+          if (!moved && Math.abs(curPx - startPx) >= 8) moved = true;
+          if (!moved) return;
+          dragOverlay = { px0: startPx, px1: curPx };
+          updateStripReadouts();
+        };
+        const onUp = up => {
+          win?.removeEventListener?.('pointermove', onMove);
+          win?.removeEventListener?.('pointerup', onUp);
+          win?.removeEventListener?.('pointercancel', onUp);
+          const endPx = up.clientX - rect.left;
+          dragOverlay = null;
+          if (moved && Math.abs(endPx - startPx) >= 10 && canvas._xInv) {
+            const endX = canvas._xInv(Math.max(canvas._plotBounds.left, Math.min(canvas._plotBounds.right, endPx)));
+            const lo = Math.min(startX, endX);
+            const hi = Math.max(startX, endX);
+            if (Number.isFinite(lo) && Number.isFinite(hi) && hi > lo) {
+              zoomX = [lo, hi];
+              if (resetZoomBtn) resetZoomBtn.hidden = false;
+              suppressNextClick = true;
+            }
+          }
+          updateStripReadouts();
+        };
+        win?.addEventListener?.('pointermove', onMove);
+        win?.addEventListener?.('pointerup', onUp);
+        win?.addEventListener?.('pointercancel', onUp);
+      });
+      canvasWrap.append(canvas);
+      stripEl.append(canvasWrap);
       stripsWrap.append(stripEl);
-      stripCanvases.push({ canvas, strip, prevTraces, valueNodes, prevValueNodes });
+      stripCanvases.push({ canvas, canvasWrap, strip, prevTraces, valueNodes, prevValueNodes });
     });
 
     body.append(stripsWrap);
@@ -1138,6 +1359,26 @@ export function mountMultiStripView(container, {
     updateStripReadouts();
     emitCursorAnnotation();
   }
+
+  let resizeRaf = 0;
+  const scheduleResizePaint = () => {
+    if (disposed) return;
+    const raf = win?.requestAnimationFrame || globalThis.requestAnimationFrame;
+    if (typeof raf !== 'function') {
+      syncInspectorVisibility();
+      syncHorizontalLayout();
+      updateStripReadouts();
+      return;
+    }
+    if (resizeRaf) return;
+    resizeRaf = raf(() => {
+      resizeRaf = 0;
+      if (disposed) return;
+      syncInspectorVisibility();
+      syncHorizontalLayout();
+      updateStripReadouts();
+    });
+  };
 
   const densityTarget = container.closest?.('.studio-panel-waveforms') || container;
   densityObserver = observePanelDensity(densityTarget, {
@@ -1158,11 +1399,7 @@ export function mountMultiStripView(container, {
   if (typeof ResizeObs === 'function') {
     try {
       resizeObserver = new ResizeObs(() => {
-        if (!disposed) {
-          syncInspectorVisibility();
-          syncHorizontalLayout();
-          updateStripReadouts();
-        }
+        scheduleResizePaint();
       });
       resizeObserver.observe(root);
     } catch {}
@@ -1184,14 +1421,24 @@ export function mountMultiStripView(container, {
   return Object.freeze({
     setDataset(nextData, { viewId = null, compare = null } = {}) {
       data = nextData;
-      dcData = extractDcAnnotationData(nextData);
+      const extracted = extractDcAnnotationData(nextData);
+      if (extracted || !nextData?.agent_stage) dcData = extracted;
       if (viewId) activeViewId = viewId;
-      else if (!data?.views?.some(v => v.id === activeViewId)) {
+      else if (nextData?.agent_stage && nextData?.default_view && nextData?.views?.some(v => v.id === nextData.default_view)) {
+        activeViewId = nextData.default_view;
+      } else if (!data?.views?.some(v => v.id === activeViewId)) {
         activeViewId = data?.default_view || data?.views?.[0]?.id || '';
       }
       if (typeof compare === 'boolean') comparePrev = compare;
       cursorA = null;
       cursorB = null;
+      zoomX = null;
+      render();
+      emitDcAnnotation();
+    },
+    setDcData(nextDc) {
+      if (!nextDc) return;
+      dcData = nextDc;
       render();
       emitDcAnnotation();
     },
@@ -1311,6 +1558,11 @@ export function mountMultiStripView(container, {
     paint: () => updateStripReadouts(),
     destroy() {
       disposed = true;
+      if (resizeRaf) {
+        const caf = win?.cancelAnimationFrame || globalThis.cancelAnimationFrame;
+        caf?.(resizeRaf);
+        resizeRaf = 0;
+      }
       dcControl?.destroy?.();
       dcControl = null;
       densityObserver?.destroy?.();

@@ -115,7 +115,7 @@ jobs:
       - name: Configure Git test identity
         shell: bash
         run: |
-          git config --global user.name "ChipDock CI"
+          git config --global user.name "AInalog CI"
           git config --global user.email "ci@circuitgit.invalid"
           git config --global init.defaultBranch main
           git config --global core.autocrlf false
@@ -149,7 +149,7 @@ jobs:
       - name: Configure Git test identity
         shell: bash
         run: |
-          git config --global user.name "ChipDock CI"
+          git config --global user.name "AInalog CI"
           git config --global user.email "ci@circuitgit.invalid"
           git config --global init.defaultBranch main
           git config --global core.autocrlf false
@@ -157,15 +157,25 @@ jobs:
         shell: bash
         run: |
           if [ "${{ runner.os }}" = "Windows" ]; then
-            test -f "Start ChipDock.bat"
+            test -f "Start AInalog.bat"
             test -f "Preview Local.bat"
+            powershell -NoProfile -Command '$err = $null; [System.Management.Automation.Language.Parser]::ParseFile("apps/web/install.ps1", [ref]$null, [ref]$err) | Out-Null; if ($err -and $err.Count -gt 0) { $err | ForEach-Object { Write-Error $_.Message }; exit 1 }'
           else
-            test -x "Start ChipDock.command"
-            bash -n "Start ChipDock.command"
+            test -x "Start AInalog.command"
+            bash -n "Start AInalog.command"
+            bash -n "apps/web/install.sh"
           fi
           python -B tools/dev/launch_connector.py --help
           python -B tools/dev/check_structure.py
           python -B tests/architecture/test_cross_platform.py
+      - name: Verify Windows UTF-8 safety with PYTHONUTF8=0
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          PYTHONUTF8: '0'
+        run: |
+          python -B tools/dev/check_structure.py
+          python -B tools/dev/build_pages.py
       - name: Run routed cross-platform suites
         shell: bash
         run: |

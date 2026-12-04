@@ -24,7 +24,9 @@ FRONTEND_RE = re.compile(
 
 ARCH_RE = re.compile(
     r'^(?:tools/dev/(?:build|check_structure|check_links|launch_connector|platform_compat|upstream_sources|route_ci|run_tests)\.py$|'
-    r'Start ChipDock\.(?:bat|command)$|Preview Local\.bat$|'
+    r'tools/dev/run_py\.mjs$|'
+    r'apps/web/install\.(?:ps1|sh)$|'
+    r'Start AInalog\.(?:bat|command)$|Preview Local\.bat$|'
     r'tests/architecture/[^/]+\.py$|tests/workflow/test_evidence\.py$|'
     r'contracts/modules\.v1\.json$)'
 )
@@ -114,7 +116,7 @@ def _changed_paths_from_git(before, head, base_ref):
         cmd = ['git', 'diff', '--name-only', before, head or 'HEAD']
     else:
         return []
-    proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding='utf-8', errors='replace')
     if proc.returncode != 0:
         return []
     return [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]

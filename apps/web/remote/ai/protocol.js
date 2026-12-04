@@ -9,7 +9,7 @@ export function mapSpiceOwlEventToCoDesign(ev) {
       const rawChanges = Array.isArray(item.changes) ? item.changes : [];
       const changes = rawChanges.slice(0, 6).map(ch => ({
         action: ch?.kind === 'add' || ch?.kind === 'create' ? 'added' : ch?.kind === 'delete' ? 'removed' : 'modified',
-        target: String(ch?.path || ch?.file || 'netlist').split('/').pop(),
+        target: String(ch?.path || ch?.file || 'netlist').split(/[\\/]/).pop(),
       }));
       return {
         actor: 'ai',
@@ -24,19 +24,37 @@ export function mapSpiceOwlEventToCoDesign(ev) {
     const res = params.result && typeof params.result === 'object' ? params.result : {};
     if (tool === 'spiceowl_library_open') {
       const target = res.cell_name || res.file_name || 'circuit';
+      const hasScope = Boolean(res.lib_name || res.cell_name || res.remote_path || res.file_name);
       return {
         actor: 'ai',
         kind: 'step_note',
         title: `AI 已导出远端电路 (${target})`,
         changes: [{ action: 'modified', target }],
+        ...(hasScope ? {
+          meta: {
+            target_scope: {
+              origin: 'ssh',
+              ssh_target: res.ssh_target || res.host_id || '',
+              lib_name: res.lib_name || '',
+              cell_name: res.cell_name || '',
+              file_name: res.file_name || '',
+              remote_path: res.remote_path || '',
+            },
+          },
+        } : {}),
       };
     }
     if (tool === 'chipdock_workbench') {
-      const op = String(res.operation || 'workbench');
+      const op = String(res.operation || '');
+      // Structured workbench actions already emit clean ui_patch records (new_project, load_rnl,
+      // edit_design_vars, manage_panels, open_waveforms, log_milestone, etc.) — skip noisy duplicates.
+      if (['read_state', 'new_project', 'switch_project', 'load_rnl', 'edit_design_vars', 'sync_to_sim', 'open_waveforms', 'set_dc_annotation', 'focus_panel', 'manage_panels', 'log_milestone', 'submit_pr', 'list_versions', 'rollback_version', 'save_tb_ci', 'run_tb_ci'].includes(op)) {
+        return null;
+      }
       return {
         actor: 'ai',
         kind: 'step_note',
-        title: `AI 执行了 ChipDock 工作台操作 (${op})`,
+        title: `AI 执行了 AInalog 工作台操作 (${op || 'workbench'})`,
       };
     }
     if (tool.includes('circuitgit')) {
@@ -180,15 +198,74 @@ export function mapSpiceOwlUiPatchToCoDesign(patch) {
       };
     }
     if (op === 'open_waveforms') {
+      const wfMode = String(data.mode || '').trim().toLowerCase();
+      const stageRev = Number(data.stage_revision) || 0;
+      const wfTitle = String(data.title || '').trim();
+      const wfReason = String(data.focus_reason || '').trim();
+      const wfCount = Number(data.view_count) || 0;
+      let label = data.run_id ? `AI 打开仿真波形 (${data.run_id})` : `AI 切换波形视图 (${data.view_id || 'waveforms'})`;
+      if (wfMode === 'gallery') {
+        label = wfTitle ? `AI 挂出终版精选波形：${wfTitle}` : `AI 挂出终版精选波形（${wfCount || 1} 组）`;
+      } else if (wfMode === 'debug' || stageRev > 0) {
+        label = wfTitle ? `AI 实时排查波形：${wfTitle}` : `AI 实时排查波形 (${data.run_id || data.active_view_id || 'live'})`;
+      }
       return {
         actor: 'ai',
         kind: 'waveform_focus',
-        title: data.run_id ? `AI 打开仿真波形 (${data.run_id})` : `AI 切换波形视图 (${data.view_id || 'waveforms'})`,
+        title: label,
         waveforms: {
           run_id: data.run_id || null,
-          view_id: data.view_id || null,
+          view_id: data.active_view_id || data.view_id || null,
+          ...(wfMode ? { mode: wfMode } : {}),
+          ...(stageRev > 0 ? { stage_revision: stageRev } : {}),
+          ...(wfTitle ? { title: wfTitle } : {}),
+          ...(wfReason ? { focus_reason: wfReason } : {}),
+          ...(wfCount > 0 ? { view_count: wfCount } : {}),
           ...(typeof data.compare_prev === 'boolean' ? { compare_prev: data.compare_prev } : {}),
         },
+        meta: { chipdock_action: actionWithRev },
+      };
+    }
+    if (op === 'log_milestone') {
+      const version = String(data.version || '').trim();
+      const title = String(data.title || '设计迭代节点').trim();
+      const status = String(data.status || 'in_progress').trim().toLowerCase();
+      const runId = data.run_id ? String(data.run_id).trim() : null;
+      const metrics = data.metrics && typeof data.metrics === 'object' ? data.metrics : {};
+      const steps = Array.isArray(data.steps) ? data.steps.map(s => String(s || '').trim()).filter(Boolean) : [];
+      return {
+        actor: 'ai',
+        kind: 'workflow_milestone',
+        title: version ? `${version} · ${title}` : title,
+        milestone: {
+          version,
+          title,
+          status,
+          reason_unmet: String(data.reason_unmet || '').trim(),
+          circuit_changes: String(data.circuit_changes || '').trim(),
+          metrics,
+          run_id: runId,
+          steps,
+          logged_at: data.logged_at || null,
+        },
+        ...(runId ? { sim: { backend: 'spiceowl', run_id: runId, status, metrics } } : {}),
+      };
+    }
+    if (op === 'rollback_version') {
+      const ver = String(data.target_version || data.target_rev_id || '历史版本').trim();
+      return {
+        actor: 'ai',
+        kind: 'schematic_edit',
+        title: data.title ? String(data.title) : `AI 回档电路至 ${ver}`,
+        changes: [{ action: 'modified', target: String(data.payload?.cell_name || data.cell_key || ver) }],
+        meta: { chipdock_action: actionWithRev },
+      };
+    }
+    if (op === 'vcs_updated') {
+      return {
+        actor: 'ai',
+        kind: 'workbench_action',
+        title: String(data.title || 'AI 更新了电路版本 / PR / Testbench CI'),
         meta: { chipdock_action: actionWithRev },
       };
     }
@@ -273,9 +350,9 @@ export function buildChipDockContextPrefix(active, wbCtx = null) {
   const lines = [];
   if (label || fileName) {
     const bits = [label, fileName && fileName !== label ? `file=${fileName}` : '', origin ? `origin=${origin}` : '', meta].filter(Boolean);
-    lines.push(`[ChipDock 工作台上下文] 当前原理图：${bits.join(' · ')}`);
+    lines.push(`[AInalog 工作台上下文] 当前原理图：${bits.join(' · ')}`);
   } else {
-    lines.push('[ChipDock 工作台上下文]');
+    lines.push('[AInalog 工作台上下文]');
   }
   const vars = Array.isArray(wbCtx?.designVariables) ? wbCtx.designVariables.slice(0, 10) : [];
   if (vars.length) {
@@ -312,7 +389,7 @@ export function buildChipDockContextPrefix(active, wbCtx = null) {
     ? wbCtx.builtinProjects.map(p => `${p.project}(${p.label})`).join(' / ')
     : '5t-ota(5T-OTA) / 1g-adc(1G 12-bit ADC) / rc-smoke(RC)';
   lines.push(`内置库快捷项：${builtins}`);
-  lines.push('提示：从零新建电路项目请调 chipdock_workbench(operation="new_project")，局部修改/重绘调 load_rnl，改变量调 edit_design_vars，按阶段打开/关闭/预设调度窗口调 manage_panels，切项目/开波形/DC标注均走 chipdock_workbench（含自动 RNL 编译布局回执）；打开远端 Virtuoso/SSH 电路请调 spiceowl_library_browse + spiceowl_library_open（详见 skill: chipdock-workbench-ops / chipdock-window-orchestration / chipdock-rnl-design）；切勿用 shell 探测网页状态。');
+  lines.push('提示：新建电路调 chipdock_workbench(operation="new_project")，改图调 load_rnl，改变量调 edit_design_vars，窗口调度调 manage_panels，每次改版/提交仿真/验收指标请调 log_milestone 记录大节点并用 submit_pr（或 log_milestone(..., submit_pr=true)）提交同名 PR；搭完首版 TB 请用 save_tb_ci 写成 Testbench CI 并每轮用 run_tb_ci 验收；指标退化或用户要求回退时调 list_versions / rollback_version 一键无损回档；交付报告一律输出自包含 HTML 并附上工具返回的 markdown_link（详见 skill: spiceowl-circuit-vcs-ci / chipdock-workbench-ops / chipdock-window-orchestration / chipdock-live-waveform-story / spiceowl-analog-design-loop）；切勿用 shell 探测网页状态。');
   return lines.join('\n') + '\n';
 }
 

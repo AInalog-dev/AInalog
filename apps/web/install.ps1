@@ -1,74 +1,111 @@
-﻿# ChipDock local connector one-line installer for Windows (PowerShell).
+﻿# AInalog / SpiceOwl Connector one-line installer for Windows (PowerShell 5.1 & 7+).
 # Usage:
-#   irm https://chipdock-dev.github.io/ChipDock/install.ps1 | iex
+#   irm https://ainalog-dev.github.io/AInalog/install.ps1 | iex
 # Optional env vars:
-#   $env:CHIPDOCK_DIR = "$env:USERPROFILE\ChipDock"
-#   $env:CHIPDOCK_AUTOSTART = "1"
+#   $env:AINALOG_AUTOSTART = "0"   # Disable silent login autostart (enabled by default)
+#   $env:SPICEOWL_SOURCE   = "..." # Override SpiceOwl package source URL or local path
 $ErrorActionPreference = 'Stop'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$RepoUrl = 'https://github.com/ChipDock-dev/ChipDock.git'
-$DefaultDir = Join-Path $env:USERPROFILE 'ChipDock'
+$AInalogUrl = 'https://ainalog-dev.github.io/AInalog/'
+$SpiceOwlSource = if (-not [string]::IsNullOrWhiteSpace($env:SPICEOWL_SOURCE)) {
+  $env:SPICEOWL_SOURCE.Trim().Trim('"', "'")
+} else {
+  'https://github.com/spiceowl-dev/spiceowl/archive/refs/heads/main.zip'
+}
+$LocalApp = if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) { $env:LOCALAPPDATA } else { Join-Path $HOME 'AppData\Local' }
+$AppHome = Join-Path $LocalApp 'SpiceOwl'
+$VenvDir = Join-Path $AppHome 'venv'
+$VenvPy = Join-Path $VenvDir 'Scripts\python.exe'
+$UvDir = Join-Path $AppHome 'bin'
+$UvExe = Join-Path $UvDir 'uv.exe'
 
-Write-Host ''
-Write-Host '=========================================='
-Write-Host '  ChipDock 本机连接器 · 一键安装 (Windows)'
-Write-Host '=========================================='
-Write-Host ''
-
-# 1. Choose install directory
-$InstallDir = if (-not [string]::IsNullOrWhiteSpace($env:CHIPDOCK_DIR)) { $env:CHIPDOCK_DIR } else { $env:CIRCUITGIT_DIR }
-if ([string]::IsNullOrWhiteSpace($InstallDir)) {
+function Invoke-NativeProbe {
+  param(
+    [Parameter(Mandatory = $true)][string]$Exe,
+    [string[]]$Arguments = @()
+  )
+  $prev = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
   try {
-    $UserInput = Read-Host "安装目录 [默认 $DefaultDir，直接回车确认，或输入自定义路径]"
-    if ([string]::IsNullOrWhiteSpace($UserInput)) {
-      $InstallDir = $DefaultDir
-    } else {
-      $InstallDir = $UserInput.Trim()
-    }
+    $null = & $Exe @Arguments 2>&1
+    return ($LASTEXITCODE -eq 0)
   } catch {
-    $InstallDir = $DefaultDir
+    return $false
+  } finally {
+    $ErrorActionPreference = $prev
   }
 }
-$InstallDir = [Environment]::ExpandEnvironmentVariables($InstallDir)
-if ($InstallDir.StartsWith('~/') -or $InstallDir.StartsWith('~\')) {
-  $InstallDir = Join-Path $env:USERPROFILE $InstallDir.Substring(2)
-}
-Write-Host "[1/4] 安装目录：$InstallDir"
 
-# 2. Check Git & Python 3.11+
-if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
-  Write-Error "未检测到 Git。请先运行：winget install Git.Git （或从 https://git-scm.com/download/win 安装）后重试。"
-  exit 1
+function Test-Python311 {
+  param(
+    [Parameter(Mandatory = $true)][string]$Exe,
+    [string[]]$PrefixArgs = @()
+  )
+  if ($Exe -match '(?i)[\\/]WindowsApps[\\/]python') { return $false }
+  $argsList = @()
+  $argsList += $PrefixArgs
+  $argsList += @('-X', 'utf8', '-c', 'import ssl, sqlite3, sys, venv; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)')
+  return Invoke-NativeProbe -Exe $Exe -Arguments $argsList
+}
+
+Write-Host ''
+Write-Host '============================================================'
+Write-Host '  AInalog Local Connector Installer (Windows / SpiceOwl)'
+Write-Host '============================================================'
+Write-Host ''
+
+New-Item -ItemType Directory -Force -Path $AppHome | Out-Null
+
+# Stop any running Connector before upgrading site-packages on Windows.
+if (Test-Path $VenvPy) {
+  $null = Invoke-NativeProbe -Exe $VenvPy -Arguments @('-X', 'utf8', '-m', 'spiceowl', 'connector', 'stop')
 }
 
 $PyCmd = $null
 $PyArgs = @()
-if (Get-Command py -ErrorAction SilentlyContinue) {
-  foreach ($ver in @('-3.14', '-3.13', '-3.12', '-3.11', '-3')) {
-    & py $ver -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" *> $null
-    if ($LASTEXITCODE -eq 0) {
-      $PyCmd = 'py'
-      $PyArgs = @($ver)
-      break
-    }
-  }
+$ReuseVenv = $false
+$UseUv = $null
+
+Write-Host '[1/4] Checking Python 3.11+ runtime...'
+if ((Test-Path $VenvPy) -and (Invoke-NativeProbe -Exe $VenvPy -Arguments @('-X', 'utf8', '-c', 'import ssl, sqlite3, sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)'))) {
+  $PyCmd = $VenvPy
+  $ReuseVenv = $true
 }
+
 if (-not $PyCmd) {
-  foreach ($cand in @('python3', 'python')) {
-    $found = Get-Command $cand -ErrorAction SilentlyContinue
-    if ($found) {
-      & $found.Source -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" *> $null
-      if ($LASTEXITCODE -eq 0) {
-        $PyCmd = $found.Source
+  $pyLauncher = Get-Command py -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($pyLauncher) {
+    foreach ($ver in @('-3.15', '-3.14', '-3.13', '-3.12', '-3.11', '-3')) {
+      if (Test-Python311 -Exe $pyLauncher.Source -PrefixArgs @($ver)) {
+        $PyCmd = $pyLauncher.Source
+        $PyArgs = @($ver)
         break
       }
     }
   }
 }
+
 if (-not $PyCmd) {
-  foreach ($minor in @('314', '313', '312', '311')) {
-    foreach ($base in @("$env:LOCALAPPDATA\Programs\Python\Python$minor\python.exe", "$env:ProgramFiles\Python$minor\python.exe")) {
-      if (Test-Path $base) {
+  foreach ($cand in @('python3.exe', 'python.exe')) {
+    $matches = @(Get-Command $cand -All -ErrorAction SilentlyContinue)
+    foreach ($item in $matches) {
+      if ($item.Source -and (Test-Python311 -Exe $item.Source)) {
+        $PyCmd = $item.Source
+        break
+      }
+    }
+    if ($PyCmd) { break }
+  }
+}
+
+if (-not $PyCmd) {
+  foreach ($minor in @('315', '314', '313', '312', '311')) {
+    foreach ($base in @(
+      (Join-Path $LocalApp "Programs\Python\Python$minor\python.exe"),
+      (Join-Path $env:ProgramFiles "Python$minor\python.exe")
+    )) {
+      if ($base -and (Test-Path $base) -and (Test-Python311 -Exe $base)) {
         $PyCmd = $base
         break
       }
@@ -76,74 +113,85 @@ if (-not $PyCmd) {
     if ($PyCmd) { break }
   }
 }
+
 if (-not $PyCmd) {
-  Write-Error "需要 Python 3.11+。请先运行：winget install Python.Python.3.12 （或从 https://www.python.org/downloads/windows/ 安装）后重试。"
-  exit 1
-}
-$PyVer = & $PyCmd @PyArgs --version 2>&1
-Write-Host "[2/4] 环境就绪：Git + $PyVer"
-
-# 3. Clone or fast-forward update repository
-if (Test-Path (Join-Path $InstallDir '.git')) {
-  Write-Host '[3/4] 检测到已有安装，检查更新…'
-  $Dirty = & git -C $InstallDir status --porcelain 2>$null
-  if ([string]::IsNullOrWhiteSpace(($Dirty -join ''))) {
-    & git -C $InstallDir pull --ff-only origin main
+  Write-Host '  No system Python 3.11+ found; bootstrapping standalone uv runtime (no admin required)...'
+  New-Item -ItemType Directory -Force -Path $UvDir | Out-Null
+  if (Test-Path $UvExe) {
+    $UseUv = $UvExe
   } else {
-    Write-Host '  (检测到本地改动，已保留现有目录内容)'
+    $uvFound = Get-Command uv -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($uvFound) {
+      $UseUv = $uvFound.Source
+    } else {
+      $env:UV_UNMANAGED_INSTALL = $UvDir
+      Invoke-RestMethod 'https://astral.sh/uv/install.ps1' | Invoke-Expression
+      if (Test-Path $UvExe) {
+        $UseUv = $UvExe
+      } else {
+        throw 'Failed to bootstrap Python 3.12. Install Python 3.12 from https://www.python.org/downloads/windows/ and retry.'
+      }
+    }
   }
-} elseif ((Test-Path $InstallDir) -and ((Get-ChildItem -Force $InstallDir | Measure-Object).Count -gt 0)) {
-  Write-Error "目标目录非空且不是 ChipDock 仓库：$InstallDir 。请重新运行并选择新的文件夹。"
-  exit 1
-} else {
-  Write-Host "[3/4] 正在下载 ChipDock 到 $InstallDir …"
-  $ParentDir = Split-Path -Parent $InstallDir
-  if ($ParentDir -and -not (Test-Path $ParentDir)) {
-    New-Item -ItemType Directory -Path $ParentDir -Force | Out-Null
+  Write-Host "[2/4] Creating isolated virtualenv at $VenvDir..."
+  & $UseUv python install 3.12
+  if ($LASTEXITCODE -ne 0) { throw 'uv failed to install Python 3.12.' }
+  $null = Invoke-NativeProbe -Exe $UseUv -Arguments @('venv', '--python', '3.12', '--seed', '--clear', $VenvDir)
+  if (-not (Test-Path $VenvPy)) {
+    & $UseUv venv --python 3.12 --clear $VenvDir
+    if ($LASTEXITCODE -ne 0) { throw "Failed to create virtualenv at $VenvDir." }
   }
-  & git clone --depth 1 --branch main $RepoUrl $InstallDir
-  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-}
-
-# 4. Setup isolated SpiceOwl Python environment + register circuitgit:// + start connector
-Write-Host '[4/4] 初始化项目专用 Python 与 SpiceOwl 环境（首次约 1–2 分钟，不改动全局 Python）…'
-$BootstrapScript = Join-Path $InstallDir 'tools\workbench\bootstrap_python.py'
-$InstallerScript = Join-Path $InstallDir 'tools\workbench\connector_install.py'
-
-& $PyCmd @PyArgs -E -s -B $BootstrapScript --setup-only | Out-Null
-if ($LASTEXITCODE -ne 0) {
-  Write-Error '初始化 Python / SpiceOwl 环境失败，请检查网络或上方错误提示。'
-  exit $LASTEXITCODE
-}
-
-if (($env:CHIPDOCK_AUTOSTART -eq '1') -or ($env:CIRCUITGIT_AUTOSTART -eq '1')) {
-  & $PyCmd @PyArgs -E -s -B $InstallerScript install --autostart | Out-Null
+  & $UseUv pip install --python $VenvPy --upgrade --no-deps $SpiceOwlSource
+  if ($LASTEXITCODE -ne 0) { throw "Failed to install SpiceOwl from $SpiceOwlSource." }
 } else {
-  & $PyCmd @PyArgs -E -s -B $InstallerScript install | Out-Null
+  Write-Host "[2/4] Installing SpiceOwl Connector into $VenvDir..."
+  if (-not $ReuseVenv) {
+    $venvArgs = @()
+    $venvArgs += $PyArgs
+    $venvArgs += @('-m', 'venv', '--clear', $VenvDir)
+    & $PyCmd @venvArgs
+    if ($LASTEXITCODE -ne 0) { throw "Failed to create virtualenv at $VenvDir." }
+  }
+  & $VenvPy -X utf8 -m pip install --upgrade --no-deps --quiet $SpiceOwlSource
+  if ($LASTEXITCODE -ne 0) {
+    & $VenvPy -X utf8 -m pip install --upgrade --no-deps $SpiceOwlSource
+    if ($LASTEXITCODE -ne 0) { throw "Failed to install SpiceOwl from $SpiceOwlSource." }
+  }
 }
 
-Write-Host '正在后台启动本机连接器…'
-& $PyCmd @PyArgs -E -s -B $InstallerScript handle-uri 'circuitgit://start' | Out-Null
+Write-Host '[3/4] Registering spiceowl:// protocol and starting headless Connector...'
+$autostartDisabled = ($env:AINALOG_AUTOSTART -eq '0') -or ($env:CHIPDOCK_AUTOSTART -eq '0')
+$installArgs = @('-X', 'utf8', '-m', 'spiceowl', 'connector', 'install', '--restart')
+if ($autostartDisabled) { $installArgs += '--no-autostart' }
+& $VenvPy @installArgs
+if ($LASTEXITCODE -ne 0) { throw 'SpiceOwl Connector registration/start failed.' }
 
-$Ready = $false
-for ($i = 0; $i -lt 20; $i++) {
-  try {
-    $resp = Invoke-RestMethod -Uri 'http://127.0.0.1:8767/health' -Headers @{ Origin = 'https://chipdock-dev.github.io' } -TimeoutSec 1
-    if ($resp.ok -eq $true) { $Ready = $true; break }
-  } catch {}
-  Start-Sleep -Milliseconds 500
+Write-Host '[4/4] Verifying local Connector health across loopback ports...'
+$ReadyUrl = $null
+$Ports = @(8765, 18765, 28765, 38765, 48765)
+for ($attempt = 0; $attempt -lt 15 -and (-not $ReadyUrl); $attempt++) {
+  foreach ($port in $Ports) {
+    try {
+      $resp = Invoke-RestMethod -Uri "http://127.0.0.1:$port/health" -Headers @{ Origin = 'https://ainalog-dev.github.io' } -TimeoutSec 1
+      if ($resp -and $resp.ok -eq $true -and $resp.product -eq 'spiceowl') {
+        $ReadyUrl = "http://127.0.0.1:$port"
+        break
+      }
+    } catch {}
+  }
+  if (-not $ReadyUrl) { Start-Sleep -Milliseconds 400 }
 }
 
 Write-Host ''
-Write-Host '=========================================='
-if ($Ready) {
-  Write-Host '  ✓ 安装完成！ChipDock 本机连接器已在后台运行。'
+Write-Host '============================================================'
+if ($ReadyUrl) {
+  Write-Host "  [OK] AInalog / SpiceOwl Connector is ready at $ReadyUrl/health"
 } else {
-  Write-Host '  ✓ 安装完成！连接器正在后台启动。'
+  Write-Host '  [INFO] Connector installed; starting in background.'
+  Write-Host "  Log: $LocalApp\spiceowl\connector.log"
 }
-Write-Host "  安装路径：$InstallDir"
-Write-Host '  已注册本地唤醒协议，以后可直接在网页点击连接。'
-Write-Host '  请切回浏览器：https://chipdock-dev.github.io/ChipDock/'
-Write-Host '  点击弹窗中的「我已启动，重新连接」或「立即授权并连接」即可开始使用！'
-Write-Host '=========================================='
+Write-Host "  Install dir : $AppHome"
+Write-Host '  Protocol    : spiceowl://start registered'
+Write-Host "  Open AInalog: $AInalogUrl"
+Write-Host '============================================================'
 Write-Host ''

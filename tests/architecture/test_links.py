@@ -40,12 +40,12 @@ class LinkTests(unittest.TestCase):
         result=self.audit();self.assertEqual(result['status'],'failed')
         self.assertEqual([(row['line'],row['code']) for row in result['findings'] if row['source']=='README.md'],[(1,'missing_local_target'),(2,'missing_local_anchor'),(3,'missing_reference_definition')])
     def test_current_clone_examples_flag_migrated_first_party_but_keep_unrelated_sources(self):
-        self.write('README.md','```sh\ngit clone https://github.com/analog-topology-synth/CircuitGit.git\ngit clone https://github.com/CircuitGit-dev/ChipDock.git\n```\n[old pages](https://circuitgit-dev.github.io/ChipDock/)\n[original](https://github.com/analog-topology-synth/IC_on_Github)\n[upstream](https://github.com/rich-netlist/rnl)\n')
+        self.write('README.md','```sh\ngit clone https://github.com/analog-topology-synth/CircuitGit.git\ngit clone https://github.com/ChipDock-dev/ChipDock.git\n```\n[old pages](https://chipdock-dev.github.io/ChipDock/)\n[original](https://github.com/analog-topology-synth/IC_on_Github)\n[upstream](https://github.com/rich-netlist/rnl)\n')
         result=self.audit();outdated=[row for row in result['findings'] if row['code']=='outdated_first_party_url']
         self.assertEqual([(row['line'],row['suggested']) for row in outdated],[
-            (2,'https://github.com/ChipDock-dev/ChipDock.git'),
-            (3,'https://github.com/ChipDock-dev/ChipDock.git'),
-            (5,'https://chipdock-dev.github.io/ChipDock/'),
+            (2,'https://github.com/AInalog-dev/AInalog.git'),
+            (3,'https://github.com/AInalog-dev/AInalog.git'),
+            (5,'https://ainalog-dev.github.io/AInalog/'),
         ])
     def test_historical_evidence_is_reported_without_rewriting_and_vendor_is_excluded(self):
         original='[archive](missing.md)\nhttps://github.com/analog-topology-synth/CircuitGit\n'
@@ -106,8 +106,12 @@ class LinkTests(unittest.TestCase):
                 result=links.online_probe('https://github.com/a',1)
             self.assertEqual(result['status'],'warning');self.assertEqual(result['code'],code)
     def test_repository_escape_and_symlink_target_fail_closed(self):
-        outside=self.root.parent/'outside-link-test.md';outside.write_text('# outside');self.addCleanup(outside.unlink)
-        (self.root/'alias.md').symlink_to(outside);self.write('README.md','[outside](../outside-link-test.md)\n[alias](alias.md)')
+        outside=self.root.parent/'outside-link-test.md';outside.write_text('# outside',encoding='utf-8');self.addCleanup(outside.unlink)
+        try:(self.root/'alias.md').symlink_to(outside)
+        except OSError as error:
+            if getattr(error,'winerror',None)==1314:self.skipTest('Windows non-admin environment lacks SeCreateSymbolicLinkPrivilege')
+            raise
+        self.write('README.md','[outside](../outside-link-test.md)\n[alias](alias.md)')
         result=self.audit();self.assertEqual(result['status'],'failed');self.assertEqual(sum(row['code']=='outside_repository' for row in result['findings']),2)
     def test_source_line_links_are_checked_without_running_the_file(self):
         self.write('script.py','raise AssertionError("never import")\n# second line\n');self.write('README.md','[code](script.py#L1-L2)\n[bad](script.py#L3)')

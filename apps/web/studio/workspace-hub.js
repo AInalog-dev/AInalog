@@ -5,15 +5,15 @@ import {
   SPICEOWL_GUIDE_URL,
 } from '../remote/spiceowl-connector.js';
 
-const REPO_URL = 'https://github.com/ChipDock-dev/ChipDock';
-const PAGES_BASE = 'https://chipdock-dev.github.io/ChipDock';
+const REPO_URL = 'https://github.com/AInalog-dev/AInalog';
+const PAGES_BASE = 'https://ainalog-dev.github.io/AInalog';
 const SPICEOWL_CLI_SH = 'curl -fsSL https://raw.githubusercontent.com/spiceowl-dev/spiceowl/main/scripts/install-cli.sh | sh';
 const SPICEOWL_CLI_PS1 = 'irm https://raw.githubusercontent.com/spiceowl-dev/spiceowl/main/scripts/install-cli.ps1 | iex';
 
 const UNSAFE_PATH_CHARS = /[\r\n\0`$|;&<>'"]/;
 
 export function sanitizeInstallDir(value, isWindows = false) {
-  const fallback = isWindows ? '%USERPROFILE%\\ChipDock' : '~/ChipDock';
+  const fallback = isWindows ? '%USERPROFILE%\\AInalog' : '~/AInalog';
   if (typeof value !== 'string') return fallback;
   const trimmed = value.trim();
   if (!trimmed || trimmed.length > 260 || UNSAFE_PATH_CHARS.test(trimmed)) return fallback;
@@ -22,7 +22,7 @@ export function sanitizeInstallDir(value, isWindows = false) {
 
 export function buildInstallCommand({ isWindows = false, dir = '', autostart = true } = {}) {
   const cleanDir = sanitizeInstallDir(dir, isWindows);
-  const defaultDir = isWindows ? '%USERPROFILE%\\ChipDock' : '~/ChipDock';
+  const defaultDir = isWindows ? '%USERPROFILE%\\AInalog' : '~/AInalog';
   const customDir = cleanDir !== defaultDir;
   if (isWindows) {
     const parts = [];
@@ -53,7 +53,7 @@ export function mountWorkspaceHub({
 } = {}) {
   if (!toolbar) return { update() {}, open() {}, requireConnector() {}, destroy() {} };
   const doc = toolbar.ownerDocument, win = doc.defaultView || window;
-  const isWindows = /win/i.test(String(win.navigator?.userAgentData?.platform || win.navigator?.platform || win.navigator?.userAgent || ''));
+  const isWindows = /windows|win32|win64/i.test(String(win.navigator?.userAgentData?.platform || win.navigator?.platform || win.navigator?.userAgent || ''));
   const installerName = isWindows ? 'Install SpiceOwl Connector.bat' : 'Install SpiceOwl Connector.command';
   const el = (tag, cls, text) => {
     const node = doc.createElement(tag);
@@ -103,7 +103,7 @@ export function mountWorkspaceHub({
     renderDialog();
     const res = spiceowlConnector
       ? await spiceowlConnector.wake()
-      : await wakeSpiceOwlConnector({ win, timeout: 4500, interval: 350 });
+      : await wakeSpiceOwlConnector({ win, interval: 350 });
     if (destroyed) return;
     if (res.status === 'ready') {
       connectorState = 'ready';
@@ -151,14 +151,14 @@ export function mountWorkspaceHub({
     dialog.append(head);
 
     if (requiredFeature && !anyConnected && mode === 'demo') {
-      const banner = el('p', 'cg-hub-feature-note', `继续「${requiredFeature}」需要连接本机 SpiceOwl Connector（无需额外安装 ChipDock 专用连接器）。`);
+      const banner = el('p', 'cg-hub-feature-note', `继续「${requiredFeature}」需要连接本机 SpiceOwl Connector（无需额外安装 AInalog 专用连接器）。`);
       dialog.append(banner);
     }
 
     dialog.append(el('p', 'cg-hub-desc',
       mode === 'live'
         ? '当前运行在本机工作台模式：远端仿真、Git 与原理图网关已同源连接。AI 可通过内置桥接或外部 MCP 客户端接入。'
-        : 'ChipDock 直接复用同一个本机 SpiceOwl Connector（127.0.0.1:8765 / spiceowl://start）：已装过 SpiceOwl 连接器即可直接秒连，一次授权同时解锁远端 SSH 仿真、Virtuoso 导入、波形读取与 AI Agent / MCP。'));
+        : 'AInalog 直接复用同一个本机 SpiceOwl Connector（127.0.0.1:8765 / spiceowl://start）：已装过 SpiceOwl 连接器即可直接秒连，一次授权同时解锁远端 SSH 仿真、Virtuoso 导入、波形读取与 AI Agent / MCP。'));
 
     const list = el('div', 'cg-hub-services');
     const rows = mode === 'live'
@@ -191,7 +191,7 @@ export function mountWorkspaceHub({
         const guide = el('div', 'cg-hub-install-guide');
         guide.append(
           el('strong', '', '首次使用：安装 SpiceOwl Connector（与 SpiceOwl 共用这唯一一个连接器）'),
-          el('p', '', `无需额外安装 ChipDock 连接器。下载 SpiceOwl Connector 安装包并解压后双击 ${installerName} 一次（注册 spiceowl:// 并在 127.0.0.1:8765 后台运行），装好后回本页点「我已启动，重新检测」即可同时供 SpiceOwl 与 ChipDock 复用。`),
+          el('p', '', `无需额外安装 AInalog 连接器。下载 SpiceOwl Connector 安装包并解压后双击 ${installerName} 一次（注册 spiceowl:// 并在 127.0.0.1:8765 后台运行），装好后回本页点「我已启动，重新检测」即可同时供 SpiceOwl 与 AInalog 复用。`),
         );
         const guideActions = el('div', 'cg-hub-install-actions');
         const dlBtn = el('a', 'cg-hub-download', '下载 SpiceOwl Connector (.zip) ↗');

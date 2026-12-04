@@ -28,10 +28,10 @@
   ],
   "architecture": {
     "title": "子模块分工与两种 Agent 宿主模式",
-    "summary": "ChipDock 是用户工作台与工程流程宿主。submodules/rnl 提供网表、RNL 与可读绘图；submodules/spiceowl 提供仿真环境、依赖、数据和分析能力。Standalone 与 embedded_in_circuitgit 是 Agent 宿主模式合同，不是把同一窗口重新嵌入一次。",
+    "summary": "AInalog 是用户工作台与工程流程宿主。submodules/rnl 提供网表、RNL 与可读绘图；submodules/spiceowl 提供仿真环境、依赖、数据和分析能力。Standalone 与 embedded_in_circuitgit 是 Agent 宿主模式合同，不是把同一窗口重新嵌入一次。",
     "layers": [
       {
-        "title": "ChipDock 工程宿主",
+        "title": "AInalog 工程宿主",
         "description": "统一电路源、lib、Git、窗口、对话与人工审核；组织具体 Runner 的提交和原生结果收集。",
         "items": [
           "同一个 windowAgent / chat 与 snapshot",
@@ -65,7 +65,7 @@
       },
       "embedded": {
         "title": "embedded_in_circuitgit",
-        "description": "嵌入 ChipDock 时，SpiceOwl 只注册工具并复用 ChipDock 的同一个 AI 会话、上下文 和权限通路；不创建第二个 Agent，不再启动另一个 MCP 会话服务，不维护另一套凭据。"
+        "description": "嵌入 AInalog 时，SpiceOwl 只注册工具并复用 AInalog 的同一个 AI 会话、上下文 和权限通路；不创建第二个 Agent，不再启动另一个 MCP 会话服务，不维护另一套凭据。"
       }
     }
   },
@@ -250,7 +250,7 @@
             "在 embedded_in_circuitgit 模式复用同一个 AI 会话与上下文；SpiceOwl 只注册工具，RNL 负责电路显示，不创建第二个 Agent 或 MCP 会话。",
             "用 ic_onboarding_netlist 导入字面网表，mode=agent-tb；随后用 ic_onboarding_source / ic_onboarding_session 读取精确源与 revision。",
             "列出四个外部模型要求，不借用历史项目的 PDK 或服务器设置。",
-            "ic_sim_runtime 与 ic_sim_saved_run 读取 ChipDock Runner 的缓存或精确历史记录；另行配置既有 SpiceOwl Store 后，ic_spiceowl_* 读取该 Store，二者身份保持分开。"
+            "ic_sim_runtime 与 ic_sim_saved_run 读取 AInalog Runner 的缓存或精确历史记录；另行配置既有 SpiceOwl Store 后，ic_spiceowl_* 读取该 Store，二者身份保持分开。"
           ],
           "engineChecks": [
             "检查源语法、子电路接口、外部 master 引用和每文件哈希。",
@@ -268,7 +268,7 @@
             },
             {
               "name": "Host mode / submodule contract",
-              "description": "Standalone 模式有自己的 app-server + dynamicTools + SSE；embedded_in_circuitgit 复用 ChipDock 的 Agent 通路。该模式说明不代表本页发起了任何连接。"
+              "description": "Standalone 模式有自己的 app-server + dynamicTools + SSE；embedded_in_circuitgit 复用 AInalog 的 Agent 通路。该模式说明不代表本页发起了任何连接。"
             },
             {
               "name": "spiceowl.embedded.read_tool_definitions / dispatch_read_tool",
@@ -302,7 +302,7 @@
           "boundaries": [
             "解析与导入完成不表示可仿真。",
             "模型名是依赖声明，既不是模型实现，也不是已获使用许可的证明。",
-            "未配置既有 SpiceOwl Store 时不可用，不从 ChipDock 的 Runner 或 pool 路径猜测数据库，也不启动第二个 Agent。"
+            "未配置既有 SpiceOwl Store 时不可用，不从 AInalog 的 Runner 或 pool 路径猜测数据库，也不启动第二个 Agent。"
           ],
           "recovery": [
             "端口或子电路选择错误时先修正输入并产生新的源身份。",
@@ -892,7 +892,7 @@
             "说明负载、供电及可接受指标；没有给出的条件保持待补充。"
           ],
           "agentActions": [
-            "嵌入模式复用 ChipDock 当前 Agent/chat；子模块工具注册与界面显示不另建 Agent 或 MCP 会话。",
+            "嵌入模式复用 AInalog 当前 Agent/chat；子模块工具注册与界面显示不另建 Agent 或 MCP 会话。",
             "用 ic_onboarding_netlist 导入新的字面源，确认 CMOS_INVERTER 接口。",
             "用 ic_onboarding_session / source 记录此次 source identity 与 revision。"
           ],

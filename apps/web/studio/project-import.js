@@ -11,7 +11,7 @@ const SENSITIVE_NAME=/^(?:\.|id_rsa|id_dsa|id_ecdsa|id_ed25519|authorized_keys$|
 
 export function isCircuitFileName(name){
   if(typeof name!=='string'||!name)return false;
-  const base=name.split('/').pop()||'';
+  const base=name.split(/[\\/]/).pop()||'';
   if(!base||SENSITIVE_NAME.test(base))return false;
   const dot=base.lastIndexOf('.');
   if(dot<0)return false;
@@ -158,8 +158,38 @@ export function buildSpiceOwlEntryPayload({
   };
 }
 
+const WIN_DRIVE_PATH_RE=/^[A-Za-z]:[\\/]/;
+const WIN_UNC_PATH_RE=/^\\\\[^\\/\s]+[\\/][^\\/\s]+/;
+
+function isExternalAbsolutePath(raw){
+  if(typeof raw!=='string'||!raw)return false;
+  return raw.startsWith('/')||WIN_DRIVE_PATH_RE.test(raw)||WIN_UNC_PATH_RE.test(raw);
+}
+
 function normalizePosixAbsolutePath(raw){
-  if(typeof raw!=='string'||!raw.startsWith('/'))return null;
+  if(typeof raw!=='string')return null;
+  if(WIN_DRIVE_PATH_RE.test(raw)){
+    const drive=raw[0].toUpperCase()+':';
+    const rest=raw.slice(2).replace(/\\/g,'/');
+    const parts=[];
+    for(const seg of rest.split('/')){
+      if(!seg||seg==='.')continue;
+      if(seg==='..'){if(parts.length)parts.pop();}
+      else parts.push(seg);
+    }
+    return drive+'/'+parts.join('/');
+  }
+  if(WIN_UNC_PATH_RE.test(raw)){
+    const rest=raw.replace(/^\\\\+/,'').replace(/\\/g,'/');
+    const parts=[];
+    for(const seg of rest.split('/')){
+      if(!seg||seg==='.')continue;
+      if(seg==='..'){if(parts.length>2)parts.pop();}
+      else parts.push(seg);
+    }
+    return '//'+parts.join('/');
+  }
+  if(!raw.startsWith('/'))return null;
   const parts=[];
   for(const seg of raw.split('/')){
     if(!seg||seg==='.')continue;
@@ -174,13 +204,18 @@ function buildExternalPdkStubs(text){
   const re=/^\s*(?:\.?include|\.lib)\s+(?:"([^"]+)"|'([^']+)'|([^\s;]+))(.*)$/gim;
   for(const m of String(text||'').matchAll(re)){
     const raw=(m[1]||m[2]||m[3]||'').trim();
-    if(!raw.startsWith('/'))continue;
+    if(!isExternalAbsolutePath(raw))continue;
     const rest=m[4]||'';
     const secM=/\bsection\s*=\s*([^\s;]+)/i.exec(rest);
     const sec=secM?secM[1].replace(/^["']|["']$/g,''):'';
     const keys=new Set([raw]);
+    const slashRaw=raw.replace(/\\/g,'/');
+    if(slashRaw)keys.add(slashRaw);
     const norm=normalizePosixAbsolutePath(raw);
-    if(norm)keys.add(norm);
+    if(norm){
+      keys.add(norm);
+      if(!norm.startsWith('/'))keys.add('/'+norm);
+    }
     for(const k of keys){
       if(!byPath.has(k))byPath.set(k,new Set());
       if(sec)byPath.get(k).add(sec);
@@ -225,13 +260,19 @@ export function buildImportedRnlSource({entryPath,fileName,text,supportFiles={},
     files:new Map(Object.entries(snapshot).map(([p,t])=>[p,()=>new Blob([t],{type:'text/plain'})])),
     open:async()=>({path,text:snapshot[path]}),
     read:async requested=>{
-      const norm=requested.startsWith('/')?requested:'/'+requested;
+      const reqStr=String(requested||'');
+      if(Object.hasOwn(externalStubs,reqStr))return externalStubs[reqStr];
+      const reqNorm=normalizePosixAbsolutePath(reqStr);
+      if(reqNorm&&Object.hasOwn(externalStubs,reqNorm))return externalStubs[reqNorm];
+      const norm=reqStr.startsWith('/')?reqStr:'/'+reqStr.replace(/\\/g,'/');
       if(Object.hasOwn(snapshot,norm))return snapshot[norm];
       const stripped=norm.replace(/^\/+/,'');
       if(Object.hasOwn(snapshot,'/'+stripped))return snapshot['/'+stripped];
-      if(Object.hasOwn(externalStubs,requested))return externalStubs[requested];
+      if(Object.hasOwn(externalStubs,stripped))return externalStubs[stripped];
       const normAbs=normalizePosixAbsolutePath(norm);
       if(normAbs&&Object.hasOwn(externalStubs,normAbs))return externalStubs[normAbs];
+      const normStripped=normalizePosixAbsolutePath(stripped);
+      if(normStripped&&Object.hasOwn(externalStubs,normStripped))return externalStubs[normStripped];
       throw Error('依赖文件未包含在当前导入目录中：'+requested);
     },
   };

@@ -159,7 +159,15 @@ body.ic-studio :is(button, input, select, textarea, summary, a):focus-visible {
   outline-offset: 1px;
 }
 
-/* Subtle custom scrollbars for precision tool panels */
+/* Subtle custom scrollbars for precision tool panels (Chromium/Edge + Firefox on Windows) */
+body.ic-studio * {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(96, 118, 126, 0.28) transparent;
+}
+body.ic-studio.dark *,
+body.ic-studio[data-theme="dark"] * {
+  scrollbar-color: rgba(148, 175, 188, 0.34) transparent;
+}
 body.ic-studio ::-webkit-scrollbar {
   width: 7px;
   height: 7px;
@@ -168,9 +176,13 @@ body.ic-studio ::-webkit-scrollbar-track {
   background: transparent;
 }
 body.ic-studio ::-webkit-scrollbar-thumb {
-  background: rgba(96, 118, 126, 0.22);
+  background: rgba(96, 118, 126, 0.26);
   border-radius: 999px;
 }
+body.ic-studio.dark ::-webkit-scrollbar-thumb,
+body.ic-studio[data-theme="dark"] ::-webkit-scrollbar-thumb {
+  background: rgba(148, 175, 188, 0.32);
+}
 body.ic-studio ::-webkit-scrollbar-thumb:hover {
-  background: rgba(23, 136, 104, 0.42);
+  background: rgba(23, 136, 104, 0.48);
 }

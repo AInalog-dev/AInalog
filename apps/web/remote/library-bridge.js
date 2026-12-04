@@ -34,7 +34,12 @@ export function createLibraryBridge({ prefix = '/api/library' } = {}) {
       }
       const record = {
         operation: args.operation,
-        args: { library_id: args.args.library_id || null, cell_id: args.args.cell_id || null },
+        args: {
+          library_id: args.args.library_id || null,
+          cell_id: args.args.cell_id || null,
+          ...(args.args.name ? { name: args.args.name } : {}),
+          ...(args.args.view_id ? { view_id: args.args.view_id } : {}),
+        },
         idempotency_key: args.idempotency_key,
       };
       sentKeys.set(args.idempotency_key, record);

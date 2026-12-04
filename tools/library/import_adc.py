@@ -9,7 +9,7 @@ import re
 ROOT = Path(__file__).resolve().parents[2]
 PLAN = Path(__file__).with_name('adc-import-plan.json')
 ALLOWED_SUFFIXES = {'.scs', '.rnl'}
-PRIVATE = re.compile(r'/(?:Users|home|mnt|proj|data|tmp|opt|tools)/|\b(?:ssh|scp)\s|BEGIN (?:RSA |OPENSSH )?PRIVATE KEY|(?:api[_-]?key|access_token|password)\s*[:=]', re.I)
+PRIVATE = re.compile(r'/(?:Users|home|mnt|proj|data|tmp|opt|tools)/|[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^\\/\s]+[\\/]|\b(?:ssh|scp)\s|BEGIN (?:RSA |OPENSSH )?PRIVATE KEY|(?:api[_-]?key|access_token|password)\s*[:=]', re.I)
 MODEL = re.compile(r'^\s*(?:model|\.model|library|section|ahdl_include)\s', re.M | re.I)
 EXTERNAL_DEF = re.compile(r'^\s*subckt\s+(\S*(?:BWP|CPD|trans_ulvt_mac_pcell)\S*)', re.M | re.I)
 PUBLIC_DOCS = ['lib/README.md', 'lib/INVENTORY.md', 'lib/inventory.json',

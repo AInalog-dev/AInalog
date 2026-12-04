@@ -96,7 +96,7 @@ export async function autoLayoutNetlist({
   solverOverride=null,
 }={}){
   const started=performance.now();
-  const cleanEntry=(entryPath||fileName||'circuit.scs').replace(/^\/+/,'');
+  const cleanEntry=(entryPath||fileName||'circuit.scs').replace(/\\/g,'/').replace(/^\/+/,'');
   const normEntry='/'+cleanEntry;
   const effDialect=dialect||detectNetlistDialect(fileName||cleanEntry,text);
 
@@ -112,14 +112,15 @@ export async function autoLayoutNetlist({
   if(rnlSnapshot&&typeof rnlSnapshot==='object'){
     for(const [k,v] of Object.entries(rnlSnapshot)){
       if(typeof v!=='string')continue;
-      const nk=k.startsWith('/')?k:'/'+k;
+      const slashK=String(k).replace(/\\/g,'/');
+      const nk=slashK.startsWith('/')?slashK:'/'+slashK;
       files[nk]=v;
     }
   }
   const baseDir=cleanEntry.includes('/')?cleanEntry.slice(0,cleanEntry.lastIndexOf('/')+1):'';
   for(const [rel,content] of Object.entries(supportFiles||{})){
     if(typeof content!=='string')continue;
-    const cleanRel=String(rel).replace(/^\/+/,'');
+    const cleanRel=String(rel).replace(/\\/g,'/').replace(/^\/+/,'');
     if(!cleanRel)continue;
     if(!Object.hasOwn(files,'/'+baseDir+cleanRel))files['/'+baseDir+cleanRel]=content;
     if(!Object.hasOwn(files,'/'+cleanRel))files['/'+cleanRel]=content;
@@ -129,7 +130,7 @@ export async function autoLayoutNetlist({
     if(k===normEntry||!isNetlistFile(k))continue;
     if(hasAuthoredRnlGeometry(v))continue;
     files[k]=preparePlainNetlistForSolver(v,{
-      fileName:k.split('/').pop()||k,
+      fileName:k.split(/[\\/]/).pop()||k,
       dialect:effDialect,
       injectRoutes,
       injectPdkSymbols,

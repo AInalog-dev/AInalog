@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">AInalog</title>
+  <desc id="desc">AInalog brand mark: an emerald rounded square containing a geometric letter A crossed by a smooth analog sine waveform and crowned with a warm gold AI node.</desc>
+  <defs>
+    <linearGradient id="ainalog-bg" x1="20" y1="20" x2="236" y2="236" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1AAA83"/>
+      <stop offset="100%" stop-color="#0F745A"/>
+    </linearGradient>
+  </defs>
+  <rect x="12" y="12" width="232" height="232" rx="58" fill="url(#ainalog-bg)"/>
+  <rect x="30" y="30" width="196" height="196" rx="42" fill="none" stroke="#FFFFFF" stroke-opacity="0.18" stroke-width="4"/>
+  <path d="M64 196L122 58C125 51 131 51 134 58L192 196" fill="none" stroke="#FFFFFF" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M48 144C70 144 78 112 100 112C122 112 134 166 156 166C178 166 186 138 208 138" fill="none" stroke="#BDFCE9" stroke-width="15" stroke-linecap="round"/>
+  <circle cx="128" cy="54" r="14" fill="#FDE68A"/>
+  <circle cx="208" cy="138" r="11" fill="#FFFFFF"/>
+</svg>

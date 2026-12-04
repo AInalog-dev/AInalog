@@ -63,9 +63,35 @@ def web_payload():
                 return match[1] + relative + value[len(base):] + match[1]
             data = RELATIVE.sub(replace, raw.decode('utf-8')).encode('utf-8')
         payload[dest] = data
-        rows.append({'source': str(source.relative_to(ROOT)), 'path': dest, 'source_sha256': sha(raw), 'sha256': sha(data)})
+        rows.append({'source': source.relative_to(ROOT).as_posix(), 'path': dest, 'source_sha256': sha(raw), 'sha256': sha(data)})
     payload['asset-manifest.json'] = (json.dumps({'schema': 'ic.web.assets.v1', 'files': rows}, indent=2) + '\n').encode('utf-8')
     return payload
+
+
+def _rename_with_retry(src, dst, *, attempts=8, delay=0.05):
+    import os
+    import time
+    for idx in range(attempts if os.name == 'nt' else 1):
+        try:
+            src.rename(dst)
+            return
+        except PermissionError:
+            if os.name != 'nt' or idx >= attempts - 1:
+                raise
+            time.sleep(delay * (idx + 1))
+
+
+def _rmtree_with_retry(path, *, attempts=6, delay=0.05):
+    import os
+    import time
+    for idx in range(attempts if os.name == 'nt' else 1):
+        try:
+            shutil.rmtree(path)
+            return
+        except PermissionError:
+            if os.name != 'nt' or idx >= attempts - 1:
+                raise
+            time.sleep(delay * (idx + 1))
 
 
 def build(kind='web', output=None):
@@ -85,23 +111,23 @@ def build(kind='web', output=None):
             path = stage / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
-        (stage / MARKER).write_text(json.dumps({'schema': 'ic.build.v1', 'kind': 'web', 'files': len(payload)}) + '\n', encoding='utf-8')
+        (stage / MARKER).write_bytes((json.dumps({'schema': 'ic.build.v1', 'kind': 'web', 'files': len(payload)}) + '\n').encode('utf-8'))
         if output.exists():
             backup = Path(tempfile.mkdtemp(prefix='.' + output.name + '-old-', dir=output.parent))
             backup.rmdir()
-            output.rename(backup)
+            _rename_with_retry(output, backup)
         try:
-            stage.rename(output)
+            _rename_with_retry(stage, output)
         except Exception:
-            if backup:
-                backup.rename(output)
+            if backup and backup.exists():
+                _rename_with_retry(backup, output)
                 backup = None
             raise
     finally:
         if stage.exists():
-            shutil.rmtree(stage)
+            _rmtree_with_retry(stage)
         if backup and backup.exists():
-            shutil.rmtree(backup)
+            _rmtree_with_retry(backup)
     return {'kind': 'web', 'output': str(output), 'files': len(payload)}
 
 

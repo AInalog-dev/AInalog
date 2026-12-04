@@ -1,30 +1,30 @@
 {
-  "name": "chipdock",
+  "name": "ainalog",
   "private": true,
   "type": "module",
   "version": "0.1.0",
   "scripts": {
-    "dev": "python3 -B tools/dev/dev_server.py",
-    "check": "python3 -B tools/dev/check_structure.py && npm run test:fast",
+    "dev": "node tools/dev/run_py.mjs tools/dev/dev_server.py",
+    "check": "node tools/dev/run_py.mjs tools/dev/check_structure.py && npm run test:fast",
     "test:fast": "node --test tests/demo/*.test.mjs tests/remote/*.test.mjs tests/context/*.test.mjs tests/waveforms/*.test.mjs tests/studio/*.test.mjs tests/library/*.test.mjs tests/workflow/*.test.mjs tests/viewer-vendor.test.mjs",
     "test": "npm run test:fast",
-    "test:all": "python3 -B tools/dev/run_tests.py",
-    "test:quick": "python3 -B tools/dev/run_tests.py --quick",
-    "test:architecture": "python3 -B tools/dev/run_tests.py --suite architecture",
-    "test:library": "python3 -B tools/dev/run_tests.py --suite library",
-    "build": "python3 -B tools/dev/build.py web",
-    "build:web": "python3 -B tools/dev/build.py web",
-    "build:pages": "python3 -B tools/dev/build_pages.py",
-    "check:structure": "python3 -B tools/dev/check_structure.py",
-    "serve": "python3 -B tools/dev/preview_local_pages.py --no-build"
+    "test:all": "node tools/dev/run_py.mjs tools/dev/run_tests.py",
+    "test:quick": "node tools/dev/run_py.mjs tools/dev/run_tests.py --quick",
+    "test:architecture": "node tools/dev/run_py.mjs tools/dev/run_tests.py --suite architecture",
+    "test:library": "node tools/dev/run_py.mjs tools/dev/run_tests.py --suite library",
+    "build": "node tools/dev/run_py.mjs tools/dev/build.py web",
+    "build:web": "node tools/dev/run_py.mjs tools/dev/build.py web",
+    "build:pages": "node tools/dev/run_py.mjs tools/dev/build_pages.py",
+    "check:structure": "node tools/dev/run_py.mjs tools/dev/check_structure.py",
+    "serve": "node tools/dev/run_py.mjs tools/dev/preview_local_pages.py --no-build"
   },
   "devDependencies": {
     "playwright": "1.62.1"
   },
-  "description": "ChipDock — The Git-native, AI-ready IC schematic, waveform, and simulation workbench.",
+  "description": "AInalog — AI-native, agent-orchestrated analog IC schematic, waveform, and simulation workbench.",
   "repository": {
     "type": "git",
-    "url": "https://github.com/ChipDock-dev/ChipDock.git"
+    "url": "https://github.com/AInalog-dev/AInalog.git"
   },
   "license": "MIT"
 }

@@ -595,6 +595,10 @@
   background: var(--so-wash);
   border: 1px solid var(--so-line-soft);
   overflow-x: auto;
+  scrollbar-width: none;
+}
+.cg-so-overlay-tabs::-webkit-scrollbar {
+  display: none;
 }
 .cg-so-overlay-tab {
   border-color: transparent !important;

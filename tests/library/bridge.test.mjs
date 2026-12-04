@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { createLibraryBridge } from '../../apps/web/remote/library-bridge.js';
+import { mergeLiveAndPublishedLibraries } from '../../apps/web/library/model.js';
 
 test('library bridge binds SpiceOwl transport, routes read/execute calls, and emits mutations', async () => {
   const bridge = createLibraryBridge();
@@ -40,13 +41,15 @@ test('library bridge binds SpiceOwl transport, routes read/execute calls, and em
     const key = `key-${op}-${idx}-0001`;
     const res = await bridge.request('execute', {
       operation: op,
-      args: { library_id: 'analog', cell_id: 'ota', base_commit: 'a'.repeat(40) },
+      args: { library_id: 'analog', name: 'Analog Lib', cell_id: 'ota', view_id: 'veriloga', base_commit: 'a'.repeat(40) },
       idempotency_key: key,
     });
     assert.equal(res.state, 'complete');
   }
   assert.equal(mutations.length, 4);
   assert.deepEqual(mutations.map(m => m.operation), ['create_library', 'create_cell', 'clone_cell', 'create_view']);
+  assert.equal(mutations[0].args.name, 'Analog Lib');
+  assert.equal(mutations[3].args.view_id, 'veriloga');
 
   // Duplicate idempotency key is rejected client-side
   await assert.rejects(() => bridge.request('execute', {
@@ -84,4 +87,32 @@ test('library bridge rejects stale response if transport unbinds mid-flight', as
   bridge.unbind();
   release({ state: 'complete' });
   await assert.rejects(() => pending, /连接已变化/);
+});
+
+test('mergeLiveAndPublishedLibraries preserves built-in published libraries when local workspace is empty or partial', () => {
+  const published = [
+    { id: 'basics', name: '基础电路', cells: [{ id: 'rc-smoke' }] },
+    { id: 'pipetisar-real', name: '1G 12-bit ADC', cells: [{ id: 'TB_PIPE_RS9_N06' }] },
+  ];
+
+  // Empty local SpiceOwl workspace keeps all built-in libraries marked read-only ('published')
+  const mergedEmpty = mergeLiveAndPublishedLibraries([], published);
+  assert.deepEqual(mergedEmpty.map(l => [l.id, l.origin]), [
+    ['basics', 'published'],
+    ['pipetisar-real', 'published'],
+  ]);
+
+  // Local workspace libraries come first ('working') and override same-id published entries
+  const mergedPartial = mergeLiveAndPublishedLibraries(
+    [
+      { id: 'my_analog', name: 'My Analog', cells: [] },
+      { id: 'basics', name: 'Basics Local', cells: [{ id: 'ota' }] },
+    ],
+    published,
+  );
+  assert.deepEqual(mergedPartial.map(l => [l.id, l.origin, l.name]), [
+    ['my_analog', 'working', 'My Analog'],
+    ['basics', 'working', 'Basics Local'],
+    ['pipetisar-real', 'published', '1G 12-bit ADC'],
+  ]);
 });

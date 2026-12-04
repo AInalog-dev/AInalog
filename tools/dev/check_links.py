@@ -117,14 +117,17 @@ def outdated_url(value):
     try:parsed=urlsplit(value);host=(parsed.hostname or '').lower();path=parsed.path
     except ValueError:return None
     replacements={
-        ('github.com','/analog-topology-synth/circuitgit'):('github.com','/ChipDock-dev/ChipDock'),
-        ('github.com','/circuitgit-dev/circuitgit'):('github.com','/ChipDock-dev/ChipDock'),
-        ('github.com','/circuitgit-dev/chipdock'):('github.com','/ChipDock-dev/ChipDock'),
+        ('github.com','/analog-topology-synth/circuitgit'):('github.com','/AInalog-dev/AInalog'),
+        ('github.com','/circuitgit-dev/circuitgit'):('github.com','/AInalog-dev/AInalog'),
+        ('github.com','/circuitgit-dev/chipdock'):('github.com','/AInalog-dev/AInalog'),
+        ('github.com','/chipdock-dev/chipdock'):('github.com','/AInalog-dev/AInalog'),
         ('github.com','/analog-topology-synth/spiceowl'):('github.com','/spiceowl-dev/spiceowl'),
-        ('analog-topology-synth.github.io','/circuitgit'):('chipdock-dev.github.io','/ChipDock'),
-        ('circuitgit-dev.github.io','/circuitgit'):('chipdock-dev.github.io','/ChipDock'),
-        ('circuitgit-dev.github.io','/chipdock'):('chipdock-dev.github.io','/ChipDock'),
-        ('circuitgit-dev.github.io',''):('chipdock-dev.github.io',''),
+        ('analog-topology-synth.github.io','/circuitgit'):('ainalog-dev.github.io','/AInalog'),
+        ('circuitgit-dev.github.io','/circuitgit'):('ainalog-dev.github.io','/AInalog'),
+        ('circuitgit-dev.github.io','/chipdock'):('ainalog-dev.github.io','/AInalog'),
+        ('circuitgit-dev.github.io',''):('ainalog-dev.github.io',''),
+        ('chipdock-dev.github.io','/chipdock'):('ainalog-dev.github.io','/AInalog'),
+        ('chipdock-dev.github.io',''):('ainalog-dev.github.io',''),
     }
     for (old_host,old_path),(new_host,new_path) in replacements.items():
         if host==old_host and path.lower().startswith(old_path) and path[len(old_path):len(old_path)+1] in ('','/','.'):
@@ -166,7 +169,7 @@ def local_result(root,path,target):
     if any(token in decoded for token in ('{{','${','<','>')):return 'skip','template_target','Template target cannot be resolved statically'
     location=(root/decoded.lstrip('/') if decoded.startswith('/') else path.parent/decoded if decoded else path).resolve()
     if not is_within(location,root):return 'error','outside_repository','Relative document link leaves the repository'
-    if not location.exists():return 'error','missing_local_target',str(location.relative_to(root))
+    if not location.exists():return 'error','missing_local_target',location.relative_to(root).as_posix()
     if not parsed.fragment:return 'ok','local_target_exists',None
     if location.is_dir():
         candidate=next((location/name for name in ('README.md','readme.md','index.md','index.html') if (location/name).is_file()),None)
@@ -296,6 +299,11 @@ def audit(root=ROOT, *, paths=None, online=False, max_external=50, timeout=5, pr
 
 
 def main(argv=None):
+    for stream in (sys.stdout,sys.stderr):
+        reconf=getattr(stream,'reconfigure',None)
+        if callable(reconf):
+            try:reconf(encoding='utf-8',errors='replace')
+            except (OSError,ValueError):pass
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root',type=Path,default=ROOT)
     parser.add_argument('--path',action='append',help='Limit discovery to a repository-relative document or directory')

@@ -21,9 +21,9 @@ test('importWithRetry recovers from transient dynamic module fetch errors using 
   const mod = await importWithRetry(
     async () => {
       primaryCalls += 1;
-      throw new TypeError('Failed to fetch dynamically imported module: https://chipdock-dev.github.io/ChipDock/demo/main.js?v=e50e585c');
+      throw new TypeError('Failed to fetch dynamically imported module: https://ainalog-dev.github.io/AInalog/demo/main.js?v=e50e585c');
     },
-    'https://chipdock-dev.github.io/ChipDock/demo/main.js?v=e50e585c',
+    'https://ainalog-dev.github.io/AInalog/demo/main.js?v=e50e585c',
     {
       retries: 2,
       baseDelayMs: 1,
@@ -53,7 +53,7 @@ test('importWithRetry fails fast on non-transient syntax or logic errors', async
       async () => {
         throw new SyntaxError('Unexpected token');
       },
-      'https://chipdock-dev.github.io/ChipDock/demo/main.js',
+      'https://ainalog-dev.github.io/AInalog/demo/main.js',
       {
         retries: 2,
         baseDelayMs: 1,
@@ -72,7 +72,7 @@ test('importWithRetry fails fast on non-transient syntax or logic errors', async
 
 test('fetchWithRetry retries transient network/5xx errors and stops immediately on 404', async () => {
   let calls = 0;
-  const okResp = await fetchWithRetry('https://chipdock-dev.github.io/ChipDock/vendor/rnl-viewer/index.html', {}, {
+  const okResp = await fetchWithRetry('https://ainalog-dev.github.io/AInalog/vendor/rnl-viewer/index.html', {}, {
     retries: 2,
     baseDelayMs: 1,
     fetchImpl: async () => {
@@ -85,7 +85,7 @@ test('fetchWithRetry retries transient network/5xx errors and stops immediately 
   assert.equal(calls, 2);
 
   let notFoundCalls = 0;
-  const nfResp = await fetchWithRetry('https://chipdock-dev.github.io/ChipDock/missing.html', {}, {
+  const nfResp = await fetchWithRetry('https://ainalog-dev.github.io/AInalog/missing.html', {}, {
     retries: 2,
     baseDelayMs: 1,
     fetchImpl: async () => {

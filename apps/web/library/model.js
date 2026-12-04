@@ -85,6 +85,17 @@ export function normalizeLiveCatalog(liveCatalog,fallbackLibraries=[]){
   return {baseCommit:liveCatalog?.base_commit||null,libraries};
 }
 
+export function mergeLiveAndPublishedLibraries(liveLibraries=[],publishedLibraries=[]){
+  const live=(Array.isArray(liveLibraries)?liveLibraries:[])
+    .filter(lib=>lib&&lib.id)
+    .map(lib=>({...lib,origin:'working'}));
+  const liveIds=new Set(live.map(lib=>lib.id));
+  const published=(Array.isArray(publishedLibraries)?publishedLibraries:[])
+    .filter(lib=>lib&&lib.id&&!liveIds.has(lib.id))
+    .map(lib=>({...lib,origin:'published'}));
+  return [...live,...published];
+}
+
 export function buildCreateViewArgs({libraryId,cellId,viewId,baseCommit,label='',filename='',level=''}={}){
   const lid=String(libraryId||'').trim();
   const cid=String(cellId||'').trim();

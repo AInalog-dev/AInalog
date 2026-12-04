@@ -108,6 +108,7 @@ class WorkflowEvidenceTests(unittest.TestCase):
 
     def test_publication_has_no_private_paths_credentials_or_receipt_ids(self):
         patterns = [r"/Users/", r"/home/", r"/var/folders/", r"\.local/",
+                    r"[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/]",
                     r"\bintake_[a-f0-9]{32}\b", r"\bprobe_[a-f0-9]{32}\b",
                     r"\bdiscovery_[a-f0-9]{32}\b", r"\brequest-[a-f0-9]{64}\b",
                     r"-----BEGIN .*PRIVATE KEY", r'"ssh_target"\s*:',

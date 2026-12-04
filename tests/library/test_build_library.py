@@ -233,19 +233,27 @@ class BuildLibraryTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     BUILD.collect(self.root)
 
+    def _symlink_or_skip(self, link, target, *, target_is_directory=False):
+        try:
+            link.symlink_to(target, target_is_directory=target_is_directory)
+        except OSError as error:
+            if getattr(error, "winerror", None) == 1314:
+                self.skipTest("Windows non-admin environment lacks SeCreateSymbolicLinkPrivilege")
+            raise
+
     def test_source_file_parent_and_catalog_symlinks_are_rejected(self):
         original = (self.root / self.dependency).read_bytes()
         external = self.temp / "external.scs"
         external.write_bytes(original)
         dependency = self.root / self.dependency
         dependency.unlink()
-        dependency.symlink_to(external)
+        self._symlink_or_skip(dependency, external)
         with self.assertRaisesRegex(ValueError, "symlink"):
             BUILD.collect(self.root)
         dependency.unlink()
         dependency.write_bytes(original)
         alias = self.root / "lib/fixture/gain/alias"
-        alias.symlink_to(dependency.parent, target_is_directory=True)
+        self._symlink_or_skip(alias, dependency.parent, target_is_directory=True)
         self.view["files"].append("lib/fixture/gain/alias/device.scs")
         self.save()
         with self.assertRaisesRegex(ValueError, "symlink"):
@@ -255,12 +263,12 @@ class BuildLibraryTest(unittest.TestCase):
         self.save()
         catalog = self.root / "lib/catalog.json"
         catalog.unlink()
-        catalog.symlink_to(self.temp / "absent-catalog.json")
+        self._symlink_or_skip(catalog, self.temp / "absent-catalog.json")
         with self.assertRaisesRegex(ValueError, "symlink"):
             BUILD.collect(self.root)
         dangling_root = self.temp / "dangling-library-repo"
         dangling_root.mkdir()
-        (dangling_root / "lib").symlink_to(self.temp / "absent-library", target_is_directory=True)
+        self._symlink_or_skip(dangling_root / "lib", self.temp / "absent-library", target_is_directory=True)
         with self.assertRaisesRegex(ValueError, "symlink"):
             BUILD.collect(dangling_root)
 
@@ -268,7 +276,8 @@ class BuildLibraryTest(unittest.TestCase):
         examples = ["-----BEGIN PRIVATE KEY-----\nsynthetic-only\n-----END PRIVATE KEY-----",
                     "ghp_" + "0" * 36, "github_pat_" + "0" * 40, "sk-" + "0" * 30,
                     "https://fixture:synthetic-password@example.invalid/source",
-                    "/Users/fixture/private/project/circuit.scs", "/home/fixture/private/circuit.scs"]
+                    "/Users/fixture/private/project/circuit.scs", "/home/fixture/private/circuit.scs",
+                    r"C:\Users\fixture\private\circuit.scs"]
         for value in examples:
             with self.subTest(location="source", example=value[:30]):
                 self.write(self.dependency, "// " + value + "\n")
@@ -337,7 +346,7 @@ class BuildLibraryTest(unittest.TestCase):
         external = self.temp / "external-output"
         external.mkdir()
         self.output.mkdir()
-        (self.output / "library-files").symlink_to(external, target_is_directory=True)
+        self._symlink_or_skip(self.output / "library-files", external, target_is_directory=True)
         with self.assertRaises(ValueError):
             BUILD.publish(self.root, self.output)
         self.assertEqual(self.inventory(external), {})

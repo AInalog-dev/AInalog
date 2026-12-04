@@ -1,13 +1,15 @@
-// Shared AI Co-Design History drawer renderer used inside the AI panel
-// (both connected SpiceOwl AI header and offline AI slot header).
+// Shared AI Co-Design History drawer renderer (fallback when standalone AI panel runs without the host floating workflow overlay).
 import { makeUiIcon } from './helpers.js';
+import { buildSchematicGroupedTimeline } from '../../../../modules/workspace/live-sync.js';
 
 export const CODESIGN_KIND_LABELS = Object.freeze({
+  workflow_milestone: '大节点',
   schematic_edit: '原理图',
   sim_config_edit: '仿真配置',
   sim_run_start: '运行中',
   sim_run_done: '仿真完成',
   waveform_focus: '波形',
+  workbench_action: '窗口调度',
   step_note: '协同',
 });
 
@@ -28,13 +30,19 @@ export function renderCoDesignHistoryContent(container, {
   const steps = Array.isArray(state?.steps) ? state.steps : [];
   const activeSeq = state?.activeStepSeq ?? null;
   const pendingConflict = state?.pendingConflict || null;
+  const libLabel = String(state?.libLabel || '').trim();
+  const grouped = buildSchematicGroupedTimeline(steps, activeSeq, {
+    activeSchematicKey: state?.schematicKey || '',
+    activeSchematicLabel: state?.schematicLabel || '',
+  });
 
   container.replaceChildren();
 
   const bar = el('div', 'cg-so-ai-drawer-head');
   const titleWrap = el('div', 'cg-so-ai-row');
   titleWrap.append(
-    el('strong', '', `AI 协同历史 (${steps.length})`),
+    el('strong', '', `AI 协同历史 (${grouped.totalStations} 站 · ${grouped.totalMinorSteps} 步)`),
+    ...(libLabel ? [el('span', 'cg-so-ai-history-live-tag', libLabel)] : []),
     el('span', 'cg-so-ai-history-live-tag', '实时跟随'),
   );
   bar.append(titleWrap);
@@ -71,44 +79,68 @@ export function renderCoDesignHistoryContent(container, {
   }
 
   const list = el('div', 'cg-so-ai-history-list');
-  if (!steps.length) {
-    list.append(el('div', 'cg-so-ai-empty-mini', '暂无协同步骤。AI 修改原理图、调整配置或跑完仿真后，每一步会实时记录在此，点击可回放。'));
+  if (!grouped.totalStations) {
+    list.append(el('div', 'cg-so-ai-empty-mini', '暂无协同步骤。每个项目库独立保存轨迹；AI 修改原理图、调整配置或跑完仿真后，每一步会实时记录在此，点击可回放。'));
     container.append(list);
     return;
   }
 
-  for (const item of [...steps].reverse()) {
-    const row = el('button', 'cg-so-ai-history-row' + (item.seq === activeSeq ? ' is-active' : ''));
-    row.type = 'button';
-    row.dataset.action = 'select-codesign-step';
-    row.dataset.seq = String(item.seq);
-    row.onclick = () => {
-      liveSync?.selectStep?.(item.seq);
-      onSelectStep?.(item);
-    };
-
-    const top = el('div', 'cg-so-ai-history-top');
-    top.append(
-      el('span', 'cg-so-ai-history-seq', `#${item.seq}`),
-      el('span', `cg-so-ai-history-actor is-${item.actor || 'ai'}`, item.actor === 'human' ? '人工' : 'AI'),
-      el('span', `cg-so-ai-history-kind is-${item.kind || 'step_note'}`, CODESIGN_KIND_LABELS[item.kind] || item.kind || '协同'),
-      el('span', 'cg-so-ai-history-title', item.title || item.kind || '协同步骤'),
-    );
-    row.append(top);
-
-    if (item.changes?.length) {
-      const sub = el('div', 'cg-so-ai-history-sub', item.changes.slice(0, 4).map((c) => (
-        c.before != null && c.after != null
-          ? `${c.param && c.param !== c.target ? `${c.target}.${c.param}` : c.target}: ${c.before}→${c.after}`
-          : `${c.action === 'added' ? '+' : c.action === 'removed' ? '−' : ''}${c.target}`
-      )).join('  ·  '));
-      row.append(sub);
-    } else if (item.sim?.metrics && typeof item.sim.metrics === 'object') {
-      const sub = el('div', 'cg-so-ai-history-sub', Object.entries(item.sim.metrics).slice(0, 5).map(([k, v]) => `${k}=${v}`).join('  ·  '));
-      row.append(sub);
+  const appendStations = (target, stations) => {
+    for (const st of [...stations].reverse()) {
+      const card = el('div', 'cg-so-ai-history-station');
+      const stHead = el('div', 'cg-so-ai-history-top');
+      stHead.append(
+        el('span', 'cg-so-ai-history-seq', st.version),
+        el('span', 'cg-so-ai-history-title', st.title),
+      );
+      card.append(stHead);
+      if (st.reasonUnmet) card.append(el('div', 'cg-so-ai-history-sub', `原因：${st.reasonUnmet}`));
+      if (st.circuitChanges) card.append(el('div', 'cg-so-ai-history-sub', `改动：${st.circuitChanges}`));
+      for (const m of [...st.minorSteps].reverse()) {
+        const row = el('button', 'cg-so-ai-history-row' + (m.active ? ' is-active' : ''));
+        row.type = 'button';
+        row.dataset.action = 'select-codesign-step';
+        if (m.seq != null) row.dataset.seq = String(m.seq);
+        row.onclick = () => {
+          if (m.seq != null) liveSync?.selectStep?.(m.seq);
+          onSelectStep?.(m);
+        };
+        const top = el('div', 'cg-so-ai-history-top');
+        top.append(
+          ...(m.seq != null ? [el('span', 'cg-so-ai-history-seq', `#${m.seq}`)] : []),
+          el('span', `cg-so-ai-history-kind is-${m.kind || 'step_note'}`, CODESIGN_KIND_LABELS[m.kind] || m.kind || '协同'),
+          el('span', 'cg-so-ai-history-title', m.title || m.kind || '协同步骤'),
+        );
+        row.append(top);
+        if (m.detail) row.append(el('div', 'cg-so-ai-history-sub', m.detail));
+        card.append(row);
+      }
+      target.append(card);
     }
+  };
 
-    list.append(row);
+  if (grouped.hasMultipleSchematics) {
+    // Active schematic expanded at top; previous schematics in the same lib folded cleanly below.
+    if (grouped.activeGroup) {
+      const activeBox = el('div', 'cg-so-ai-history-group is-active');
+      activeBox.append(el('div', 'cg-so-ai-history-sub', `当前原理图 · ${grouped.activeGroup.label}`));
+      if (grouped.activeGroup.totalStations > 0) {
+        appendStations(activeBox, grouped.activeGroup.timeline.stations);
+      } else {
+        activeBox.append(el('div', 'cg-so-ai-empty-mini', `当前原理图（${grouped.activeGroup.label}）暂无协同步骤，同库其他原理图轨迹已自动收起。`));
+      }
+      list.append(activeBox);
+    }
+    for (const prev of [...grouped.inactiveGroups].reverse()) {
+      const det = el('details', 'cg-so-ai-history-fold');
+      det.dataset.schematicKey = prev.key;
+      const sum = el('summary', 'cg-so-ai-history-fold-head', `▸ 历史原理图 · ${prev.label}（${prev.totalStations} 站 · ${prev.totalMinorSteps} 步）`);
+      det.append(sum);
+      appendStations(det, prev.timeline.stations);
+      list.append(det);
+    }
+  } else {
+    appendStations(list, grouped.activeGroup?.timeline?.stations || []);
   }
 
   container.append(list);

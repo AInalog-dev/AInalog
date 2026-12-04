@@ -56,7 +56,7 @@ export function mountAiSlot(host) {
 
   const desc = doc.createElement('p');
   desc.className = 'cg-ai-offline-desc';
-  desc.textContent = '复用同一个本机 SpiceOwl Connector（127.0.0.1:8765），即可在 ChipDock 内直接调用 Codex / Claude / Gemini / OpenCode 与 MCP 工具协同编辑原理图、运行仿真并回放波形。';
+  desc.textContent = '复用同一个本机 SpiceOwl Connector（127.0.0.1:8765），即可在 AInalog 内直接调用 Codex / Claude / Gemini / OpenCode 与 MCP 工具协同编辑原理图、运行仿真并回放波形。';
 
   const actions = doc.createElement('div');
   actions.className = 'cg-ai-offline-actions';
@@ -88,17 +88,19 @@ export function mountAiSlot(host) {
 
   let offlineHistoryOpen = false;
   let liveState = null;
+  const hasFloatingOverlay = Boolean(host.workflowOverlay && typeof host.workflowOverlay.toggle === 'function');
   function renderOfflineHistory() {
     const steps = Array.isArray(liveState?.steps) ? liveState.steps : [];
     const hasConflict = Boolean(liveState?.pendingConflict);
+    const isExpanded = hasFloatingOverlay ? Boolean(host.workflowOverlay.isOpen?.()) : offlineHistoryOpen;
     offlineHistoryBtn.hidden = !host.liveSync;
     offlineHistoryBadge.hidden = steps.length === 0 && !hasConflict;
     offlineHistoryBadge.textContent = hasConflict ? '!' : (steps.length > 99 ? '99+' : String(steps.length));
     offlineHistoryBtn.classList.toggle('has-conflict', hasConflict);
-    offlineHistoryBtn.classList.toggle('is-active', offlineHistoryOpen);
-    offlineHistoryBtn.setAttribute('aria-expanded', String(offlineHistoryOpen));
-    offlineHistoryDrawer.hidden = !offlineHistoryOpen;
-    if (!offlineHistoryOpen) return;
+    offlineHistoryBtn.classList.toggle('is-active', isExpanded);
+    offlineHistoryBtn.setAttribute('aria-expanded', String(isExpanded));
+    offlineHistoryDrawer.hidden = hasFloatingOverlay || !offlineHistoryOpen;
+    if (hasFloatingOverlay || !offlineHistoryOpen) return;
     renderCoDesignHistoryContent(offlineHistoryDrawer, {
       doc,
       state: liveState || { steps: [], activeStepSeq: null, pendingConflict: null },
@@ -108,9 +110,15 @@ export function mountAiSlot(host) {
     });
   }
   offlineHistoryBtn.onclick = () => {
+    if (hasFloatingOverlay) {
+      host.workflowOverlay.toggle();
+      renderOfflineHistory();
+      return;
+    }
     offlineHistoryOpen = !offlineHistoryOpen;
     renderOfflineHistory();
   };
+  const offOverlay = hasFloatingOverlay ? host.workflowOverlay.subscribe?.(() => renderOfflineHistory()) : null;
   const offLive = host.liveSync?.subscribe?.((snap) => {
     liveState = snap || null;
     renderOfflineHistory();
@@ -178,6 +186,7 @@ export function mountAiSlot(host) {
           onDisconnectConnector: () => host.spiceowlConnector.disconnect(),
           onCoDesignEvent: ev => host.onLiveCoDesignEvent?.(ev),
           liveSync: host.liveSync || null,
+          workflowOverlay: host.workflowOverlay || null,
         });
         while (pendingDrafts.length) {
           aiPanel.queueDraft(pendingDrafts.shift());
@@ -224,6 +233,7 @@ export function mountAiSlot(host) {
     destroy() {
       if (destroyed) return;
       destroyed = true;
+      offOverlay?.();
       offLive?.();
       offConn?.();
       offCmd?.();

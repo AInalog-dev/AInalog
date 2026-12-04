@@ -1,5 +1,8 @@
 import {createLayout,attachSchematicChrome} from './layout.js';
 import {fetchWithRetry,importWithRetry,isTransientModuleError} from './import-retry.js';
+import {installWorkbenchTitleGuard} from './title.js';
+
+installWorkbenchTitleGuard(document);
 
 function mark(name){performance.mark('circuitgit:'+name);}
 function hardReload(){

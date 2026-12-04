@@ -2,6 +2,7 @@
 """Build and serve the static GitHub Pages bundle locally on loopback."""
 import argparse
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import os
 from pathlib import Path
 import socketserver
 import subprocess
@@ -15,7 +16,7 @@ SITE_DIR = ROOT / 'site'
 
 class PreviewServer(ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = True
+    allow_reuse_address = os.name != 'nt'
 
     def server_bind(self):
         socketserver.TCPServer.server_bind(self)
@@ -57,14 +58,14 @@ def main(argv=None):
 
     if not args.no_build:
         subprocess.run(
-            [sys.executable, '-B', str(ROOT / 'tools/dev/build_pages.py')],
+            [sys.executable, '-X', 'utf8', '-B', str(ROOT / 'tools/dev/build_pages.py')],
             cwd=str(ROOT),
             stdin=subprocess.DEVNULL,
             check=True,
         )
     server = PreviewServer((args.host, args.port), make_handler(SITE_DIR))
     url = f'http://{args.host}:{server.server_port}/'
-    print(f'[ChipDock] Local preview -> {url} (Ctrl+C to stop)', flush=True)
+    print(f'[AInalog] Local preview -> {url} (Ctrl+C to stop)', flush=True)
     if not args.no_browser:
         threading.Timer(0.25, lambda: webbrowser.open(url)).start()
     try:
