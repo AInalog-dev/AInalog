@@ -1,6 +1,16 @@
 // Unified Pull Request submission dialog: automatically saves edits, commits to Git,
 // and creates/updates the GitHub Pull Request with structured RNL red/green diff preview.
 import {parseCircuitDiff,selectDiffSections,shortFileName} from '../../library/history-diff.js';
+import {
+  GITHUB_PAT_CREATE_URL,
+  createGitHubPullRequestDirect,
+  isOfficialAInalogRepo,
+  parseGitHubRepo,
+  readGitHubRepoConfig,
+  readStoredGitHubPat,
+  writeGitHubRepoConfig,
+  writeStoredGitHubPat,
+} from '../github-repo-config.js';
 
 function createUnifiedDiff(path,beforeText,afterText){
   const a=String(beforeText??'').split(/\r?\n/);
@@ -66,7 +76,11 @@ export function openSavePrDialog({
     ...(editSummaries.length?['','画布操作记录：',...editSummaries.slice(-8).map(s=>`- ${s}`)]:[]),
   ].join('\n');
 
+  const savedRepoCfg=readGitHubRepoConfig();
   let titleVal=defaultTitle,bodyVal=defaultBody,branchVal='';
+  let repoVal=savedRepoCfg.repo,baseBranchVal=savedRepoCfg.baseBranch||'main';
+  let patVal=readStoredGitHubPat(),rememberPat=false;
+  let submitMode=(connected()&&hasCellScope)?'bridge':'github-api';
 
   function render(){
     dialog.replaceChildren();
@@ -140,33 +154,67 @@ export function openSavePrDialog({
       body.append(el('p','当前画布尚无新增改动；如果本机已有未推提交，仍可直接提交 Pull Request。','cg-ed-muted'));
     }
 
-    const canGit=connected()&&hasCellScope;
-    if(canGit){
-      const form=el('div',undefined,'cg-ed-form');
-      const l1=el('label');l1.append(el('span','PR / 提交标题'));
-      const inpTitle=document.createElement('input');inpTitle.value=titleVal;inpTitle.maxLength=120;inpTitle.disabled=busy;
-      inpTitle.oninput=()=>{titleVal=inpTitle.value;};
-      l1.append(inpTitle);
-
-      const l2=el('label');l2.append(el('span','改动说明'));
-      const inpBody=document.createElement('textarea');inpBody.rows=3;inpBody.value=bodyVal;inpBody.disabled=busy;
-      inpBody.oninput=()=>{bodyVal=inpBody.value;};
-      l2.append(inpBody);
-
-      const l3=el('label');l3.append(el('span','目标分支（留空自动生成）'));
-      const inpBranch=document.createElement('input');inpBranch.value=branchVal;inpBranch.placeholder=`codex/library/${target.library_id}/${target.cell_id}`;inpBranch.disabled=busy;
-      inpBranch.oninput=()=>{branchVal=inpBranch.value.trim();};
-      l3.append(inpBranch);
-
-      form.append(l1,l2,l3);
-      body.append(form);
-    }else{
-      const hint=el('div',undefined,'cg-ed-connect-hint');
-      hint.append(el('p',!connected()
-        ?'当前未连接本机节点，无法直接推送 GitHub PR。可下载修改后的 .scs 文件，或先连接本机节点再提交 PR。'
-        :'当前打开的是临时/示例电路（尚未归属到可写电路库单元），可下载修改后的 .scs 文件，或从 Library Manager 打开项目单元后提交 PR。'));
-      body.append(hint);
+    const canBridge=connected()&&hasCellScope;
+    const modeSwitch=el('div',undefined,'cg-ed-diff-modes');
+    for(const [id,label,disabled] of [
+      ['bridge','本机 / 远端 Connector（复用 gh / SSH）',!canBridge],
+      ['github-api','纯网页直连 GitHub API（免装软件）',false],
+    ]){
+      const btn=el('button',label,'cg-ed-mode-btn'+(submitMode===id?' is-active':''));
+      btn.type='button';btn.disabled=disabled||busy;
+      btn.onclick=()=>{submitMode=id;render();};
+      modeSwitch.append(btn);
     }
+    body.append(modeSwitch);
+
+    const form=el('div',undefined,'cg-ed-form');
+    const lRepo=el('label');lRepo.append(el('span','目标电路 GitHub 仓库（owner/repo 或完整链接）'));
+    const inpRepo=document.createElement('input');inpRepo.value=repoVal;inpRepo.placeholder='例如 your-name/my-analog-circuits';inpRepo.disabled=busy;
+    inpRepo.oninput=()=>{repoVal=inpRepo.value.trim();writeGitHubRepoConfig({repo:repoVal,baseBranch:baseBranchVal});};
+    lRepo.append(inpRepo);
+    if(isOfficialAInalogRepo(repoVal)){
+      form.append(el('p','提醒：AInalog-dev/AInalog 是官方工具仓库，请填写你自己的电路 GitHub 仓库，避免误提 PR。','cg-ed-error'));
+    }
+
+    const lBase=el('label');lBase.append(el('span','目标基础分支'));
+    const inpBase=document.createElement('input');inpBase.value=baseBranchVal;inpBase.placeholder='main';inpBase.disabled=busy;
+    inpBase.oninput=()=>{baseBranchVal=inpBase.value.trim()||'main';writeGitHubRepoConfig({repo:repoVal,baseBranch:baseBranchVal});};
+    lBase.append(inpBase);
+
+    const l1=el('label');l1.append(el('span','PR / 提交标题'));
+    const inpTitle=document.createElement('input');inpTitle.value=titleVal;inpTitle.maxLength=120;inpTitle.disabled=busy;
+    inpTitle.oninput=()=>{titleVal=inpTitle.value;};
+    l1.append(inpTitle);
+
+    const l2=el('label');l2.append(el('span','改动说明'));
+    const inpBody=document.createElement('textarea');inpBody.rows=3;inpBody.value=bodyVal;inpBody.disabled=busy;
+    inpBody.oninput=()=>{bodyVal=inpBody.value;};
+    l2.append(inpBody);
+
+    const l3=el('label');l3.append(el('span','新建分支名（留空自动生成）'));
+    const inpBranch=document.createElement('input');inpBranch.value=branchVal;inpBranch.placeholder=hasCellScope?`codex/library/${target.library_id}/${target.cell_id}`:'ainalog/circuit-update';inpBranch.disabled=busy;
+    inpBranch.oninput=()=>{branchVal=inpBranch.value.trim();};
+    l3.append(inpBranch);
+
+    form.append(lRepo,lBase,l1,l2,l3);
+
+    if(submitMode==='github-api'){
+      const lPat=el('label');
+      const patHead=el('span','GitHub Fine-grained Token（仅存本机浏览器，不经第三方服务器） ');
+      const patLink=el('a','去生成单仓库 Token ↗','cg-ed-link');
+      patLink.href=GITHUB_PAT_CREATE_URL;patLink.target='_blank';patLink.rel='noopener noreferrer';
+      patHead.append(patLink);
+      lPat.append(patHead);
+      const inpPat=document.createElement('input');inpPat.type='password';inpPat.value=patVal;inpPat.placeholder='github_pat_...（仅需勾选单仓库 Contents 与 Pull requests 读写）';inpPat.disabled=busy;
+      inpPat.oninput=()=>{patVal=inpPat.value.trim();writeStoredGitHubPat(patVal,{persist:rememberPat});};
+      lPat.append(inpPat);
+      const remWrap=el('label',undefined,'cg-ed-muted');
+      const remChk=document.createElement('input');remChk.type='checkbox';remChk.checked=rememberPat;remChk.disabled=busy;
+      remChk.onchange=()=>{rememberPat=remChk.checked;writeStoredGitHubPat(patVal,{persist:rememberPat});};
+      remWrap.append(remChk,' 在此浏览器记住 Token');
+      form.append(lPat,remWrap);
+    }
+    body.append(form);
 
     const actions=el('footer',undefined,'cg-ed-dialog-actions');
     const dlBtn=el('button','下载 .scs','cg-ed-btn');
@@ -175,18 +223,16 @@ export function openSavePrDialog({
     actions.append(dlBtn);
 
     if(!connected()&&typeof onRequireConnector==='function'){
-      const connBtn=el('button','连接本机以提交 PR','cg-ed-btn cg-ed-btn-primary');
+      const connBtn=el('button','连接本机 / 远端','cg-ed-btn');
       connBtn.type='button';
       connBtn.onclick=()=>{dialog.close();onRequireConnector('提交 Pull Request');};
       actions.append(connBtn);
     }
 
-    if(canGit){
-      const prBtn=el('button',busy?'正在提交 PR…':'提交 Pull Request','cg-ed-btn cg-ed-btn-primary');
-      prBtn.type='button';prBtn.disabled=busy||!titleVal.trim();
-      prBtn.onclick=()=>void submitPullRequest();
-      actions.append(prBtn);
-    }
+    const prBtn=el('button',busy?'正在提交 PR…':(submitMode==='github-api'?'直连 GitHub 提交 PR':'提交 Pull Request'),'cg-ed-btn cg-ed-btn-primary');
+    prBtn.type='button';prBtn.disabled=busy||!titleVal.trim()||isOfficialAInalogRepo(repoVal);
+    prBtn.onclick=()=>void submitPullRequest();
+    actions.append(prBtn);
 
     dialog.append(body,actions);
   }
@@ -194,6 +240,39 @@ export function openSavePrDialog({
   async function submitPullRequest(){
     if(busy)return;
     if(!titleVal.trim()){errorText='请填写 PR / 提交标题。';render();return;}
+    if(isOfficialAInalogRepo(repoVal)){
+      errorText='不能向官方工具仓库 AInalog-dev/AInalog 提交个人电路 PR，请填写你自己的 GitHub 仓库。';
+      render();return;
+    }
+    writeGitHubRepoConfig({repo:repoVal,baseBranch:baseBranchVal});
+    if(submitMode==='github-api'){
+      busy=true;errorText='';statusText='正在通过 GitHub API 创建分支并提交 Pull Request…';render();
+      try{
+        writeStoredGitHubPat(patVal,{persist:rememberPat});
+        prResult=await createGitHubPullRequestDirect({
+          repo:repoVal,
+          baseBranch:baseBranchVal,
+          branch:branchVal,
+          filePath:relPath,
+          content:currentText,
+          title:titleVal.trim(),
+          body:bodyVal.trim(),
+          token:patVal,
+        });
+        baselineText=currentText;
+        onSaved?.({text:currentText,path:relPath});
+        statusText=`Pull Request 已提交到 ${prResult.repo}！`;
+        notify(`已向 ${prResult.repo} 提交 Pull Request #${prResult.number||''}。`);
+      }catch(err){
+        errorText=err?.message||String(err);
+        statusText='';
+        notify(errorText,{kind:'error'});
+      }finally{
+        busy=false;
+        render();
+      }
+      return;
+    }
     busy=true;errorText='';statusText='正在保存电路并提交到本地 Git…';render();
     const scopeArgs={library_id:target.library_id,cell_id:target.cell_id};
     try{
@@ -230,6 +309,7 @@ export function openSavePrDialog({
       }
 
       statusText='正在推送分支并提交 GitHub Pull Request…';render();
+      const parsedRepo=parseGitHubRepo(repoVal);
       const prArgs={
         ...scopeArgs,
         commit:commitSha,
@@ -237,6 +317,7 @@ export function openSavePrDialog({
         body:bodyVal.trim(),
         action:'create',
         ...(branchVal?{branch:branchVal}:{}),
+        ...(parsedRepo?{target_repo:parsedRepo.fullName,base_branch:baseBranchVal}:{}),
       };
       const prRes=await bridge.request('execute',{operation:'pr',args:prArgs,idempotency_key:'ed-pr-'+crypto.randomUUID()});
       const pState=prRes?.receipt?.state||prRes?.state||'unknown';
