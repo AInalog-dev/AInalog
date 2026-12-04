@@ -20,18 +20,14 @@ export const ONBOARDING_STEPS = Object.freeze([
     id: 'agentMode',
     stepLabel: 'Agent 入口',
     title: '你更习惯在哪里使用 AI Agent？',
-    subtitle: '决定默认启用的 Agent 连接协议，后续可随时在 AI 面板顶栏一键切换。',
+    subtitle: '选择默认 Agent 连接方式，后续可随时一键切换。',
     options: Object.freeze([
       Object.freeze({
         value: 'acp',
         badge: 'ACP · 网页端',
         recommended: true,
         title: '在网页端直接使用 Agent',
-        summary: '通过 ACP 协议在 AInalog 网页内直接对话，自动挂载原理图、仿真与波形协同工具。',
-        points: Object.freeze([
-          '开箱即用，无需切换外部终端或 IDE',
-          '实时驱动原理图高亮、仿真与波形联动',
-        ]),
+        summary: '打开网页就能聊，AI 直接帮你画图、跑仿真、看波形。',
         illustration: 'agent-acp',
       }),
       Object.freeze({
@@ -39,11 +35,7 @@ export const ONBOARDING_STEPS = Object.freeze([
         badge: 'MCP · 客户端',
         recommended: false,
         title: '在外部 Agent 客户端使用',
-        summary: '通过 MCP 协议将本机工作台暴露给 Codex、Claude Code、Cursor 等你熟悉的客户端。',
-        points: Object.freeze([
-          '保留你现有的终端 / IDE 工作流与快捷键',
-          '一键复制本机 MCP 端点配置即可接入',
-        ]),
+        summary: '留在你顺手的 Cursor / Codex 客户端，通过 MCP 遥控工作台。',
         illustration: 'agent-mcp',
       }),
     ]),
@@ -51,31 +43,23 @@ export const ONBOARDING_STEPS = Object.freeze([
   Object.freeze({
     id: 'workspaceStart',
     stepLabel: '默认窗口',
-    title: '新建项目或电路时，你希望默认打开哪些窗口？',
-    subtitle: '决定工作台初始排布与新建电路时的默认视图，随时可拖拽或从「窗口」菜单调整。',
+    title: '新建项目或电路时，你希望默认怎么开窗？',
+    subtitle: '决定每次新建电路时的默认工作台排布。',
     options: Object.freeze([
       Object.freeze({
         value: 'agent-first',
-        badge: 'AI 调度',
+        badge: '灵动面板',
         recommended: false,
         title: '从单独的 Agent 窗口开始',
-        summary: '每次新建项目先聚焦于单个 Agent 对话窗，由 Agent 按需自动打开原理图、仿真与波形窗口。',
-        points: Object.freeze([
-          '界面极简专注，从自然语言需求直接起步',
-          'Agent 自动调度并展开所需视图面板',
-        ]),
+        summary: '从清爽的 AI 对话起步，原理图、仿真、波形随用随开。',
         illustration: 'layout-agent-first',
       }),
       Object.freeze({
         value: 'full-workbench',
-        badge: '全功能工作台',
+        badge: '全窗口面板',
         recommended: true,
         title: '同时打开原理图、波形、仿真与 Agent',
-        summary: '每次进入或新建电路时，四窗并行就绪，一眼掌握电路拓扑、仿真状态、波形与 AI 建议。',
-        points: Object.freeze([
-          '经典模拟 IC 设计工作台排布',
-          '适合边看图边调参、随时点选探针看波形',
-        ]),
+        summary: '原理图、波形、仿真与 AI 一屏齐开，全局状态一眼看清。',
         illustration: 'layout-full-workbench',
       }),
     ]),
@@ -84,18 +68,14 @@ export const ONBOARDING_STEPS = Object.freeze([
     id: 'remoteMode',
     stepLabel: '远端服务器',
     title: '你希望如何连接远端仿真服务器？',
-    subtitle: '决定远端仿真与夜间值守的默认接入方式，随时可在顶栏「连接本机」中修改。',
+    subtitle: '决定远端仿真与夜间值守的默认连接方式。',
     options: Object.freeze([
       Object.freeze({
         value: 'ssh',
         badge: '本机 SSH',
         recommended: false,
         title: '通过本机 SSH 直连服务器',
-        summary: '复用本机 ~/.ssh 配置直接连接远端服务器，零远端部署门槛；但本机关机或休眠时连接会断开。',
-        points: Object.freeze([
-          '无需在远端常驻守护进程，即配即用',
-          '适合白天交互式调试与短时仿真',
-        ]),
+        summary: '复用本机 SSH 即连即用，但电脑合盖关机时连接会断开。',
         illustration: 'remote-ssh',
       }),
       Object.freeze({
@@ -103,11 +83,7 @@ export const ONBOARDING_STEPS = Object.freeze([
         badge: '夜间值守',
         recommended: true,
         title: '在远端运行 spiceowl-server',
-        summary: '在远端服务器常驻 spiceowl-server 守护服务，本机关机合盖也不中断，实现真正的夜间值守。',
-        points: Object.freeze([
-          '长时仿真与 Agent 迭代 24 小时后台续跑',
-          '次日打开浏览器即可无缝重连查看结果',
-        ]),
+        summary: '远端常驻守护进程，合盖下班也能 24 小时夜间值守续跑。',
         illustration: 'remote-spiceowl-server',
       }),
     ]),
@@ -287,12 +263,7 @@ export async function openOnboardingWizard({
       const optTitle = createEl(doc, 'strong', 'cg-onb-opt-title', opt.title);
       const optDesc = createEl(doc, 'p', 'cg-onb-opt-desc', opt.summary);
 
-      const list = createEl(doc, 'ul', 'cg-onb-points');
-      for (const pt of opt.points) {
-        list.append(createEl(doc, 'li', '', pt));
-      }
-
-      choice.append(topBar, visual, optTitle, optDesc, list);
+      choice.append(topBar, visual, optTitle, optDesc);
       choice.onclick = () => {
         draft[step.id] = opt.value;
         render();
