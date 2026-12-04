@@ -12,7 +12,7 @@ export const ONBOARDING_STORAGE_KEY = 'ainalog.onboarding.v1';
 export const DEFAULT_ONBOARDING_PREFS = Object.freeze({
   completed: false,
   agentMode: 'acp',
-  workspaceStart: 'full-workbench',
+  workspaceStart: 'agent-first',
   remoteMode: 'spiceowl-server',
   updatedAt: null,
 });

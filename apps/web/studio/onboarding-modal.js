@@ -49,7 +49,7 @@ export const ONBOARDING_STEPS = Object.freeze([
       Object.freeze({
         value: 'agent-first',
         badge: '灵动面板',
-        recommended: false,
+        recommended: true,
         title: '从单独的 Agent 窗口开始',
         summary: '从清爽的 AI 对话起步，原理图、仿真、波形随用随开。',
         illustration: 'layout-agent-first',
@@ -57,7 +57,7 @@ export const ONBOARDING_STEPS = Object.freeze([
       Object.freeze({
         value: 'full-workbench',
         badge: '全窗口面板',
-        recommended: true,
+        recommended: false,
         title: '同时打开原理图、波形、仿真与 Agent',
         summary: '原理图、波形、仿真与 AI 一屏齐开，全局状态一眼看清。',
         illustration: 'layout-full-workbench',
@@ -71,20 +71,20 @@ export const ONBOARDING_STEPS = Object.freeze([
     subtitle: '决定远端仿真与夜间值守的默认连接方式。',
     options: Object.freeze([
       Object.freeze({
-        value: 'ssh',
-        badge: '本机 SSH',
-        recommended: false,
-        title: '通过本机 SSH 直连服务器',
-        summary: '复用本机 SSH 即连即用，但电脑合盖关机时连接会断开。',
-        illustration: 'remote-ssh',
-      }),
-      Object.freeze({
         value: 'spiceowl-server',
         badge: '夜间值守',
         recommended: true,
         title: '在远端运行 spiceowl-server',
         summary: '远端常驻守护进程，合盖下班也能 24 小时夜间值守续跑。',
         illustration: 'remote-spiceowl-server',
+      }),
+      Object.freeze({
+        value: 'ssh',
+        badge: '本机 SSH',
+        recommended: false,
+        title: '通过本机 SSH 直连服务器',
+        summary: '复用本机 SSH 即连即用，但电脑合盖关机时连接会断开。',
+        illustration: 'remote-ssh',
       }),
     ]),
   }),
