@@ -11,13 +11,13 @@ import deduplicate as canonical
 class NativeImportTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.plan = json.loads(imp.PLAN.read_text())
+        cls.plan = json.loads(imp.PLAN.read_text(encoding='utf-8'))
 
     def test_public_views_match_pinned_files_except_declared_interface(self):
         changed, count = 0, 0
-        runtime = {p['id']: p for p in json.loads((imp.ROOT / 'config/workbench.projects.json').read_text())}
+        runtime = {p['id']: p for p in json.loads((imp.ROOT / 'config/workbench.projects.json').read_text(encoding='utf-8'))}
         for lib in self.plan['libraries']:
-            m = json.loads((imp.ROOT / 'lib' / lib['id'] / 'library.json').read_text())
+            m = json.loads((imp.ROOT / 'lib' / lib['id'] / 'library.json').read_text(encoding='utf-8'))
             for cell in m['cells']:
                 count += 1
                 if cell['project_id'] is not None:
@@ -27,7 +27,7 @@ class NativeImportTests(unittest.TestCase):
                     self.assertTrue(registered['configurations'])
                     for configuration in registered['configurations']:
                         self.assertTrue((imp.ROOT / configuration['canonical_bindings_path']).is_file())
-                p = json.loads((imp.ROOT / cell['directory'] / 'docs/provenance.json').read_text())
+                p = json.loads((imp.ROOT / cell['directory'] / 'docs/provenance.json').read_text(encoding='utf-8'))
                 view = next(v for v in cell['views'] if v['kind'] == 'rnl')
                 self.assertEqual(view['level'], p['native_level'])
                 snapshot = canonical.view_snapshot(imp.ROOT, view)
@@ -48,7 +48,7 @@ class NativeImportTests(unittest.TestCase):
 
     def test_spectre_and_rnl_dependency_closures(self):
         for lib in self.plan['libraries']:
-            manifest = json.loads((imp.ROOT / 'lib' / lib['id'] / 'library.json').read_text())
+            manifest = json.loads((imp.ROOT / 'lib' / lib['id'] / 'library.json').read_text(encoding='utf-8'))
             cells = {cell['id']: cell for cell in manifest['cells']}
             for c in lib['cells']:
                 view = next(v for v in cells[c['id']]['views'] if v['kind'] == 'rnl')
@@ -68,7 +68,7 @@ class NativeImportTests(unittest.TestCase):
         self.assertTrue(result['original_snapshots_identical'])
 
     def test_partial_export_and_non_runnable_status_are_explicit(self):
-        report = json.loads((imp.ROOT / 'lib/validation/native-render.json').read_text())
+        report = json.loads((imp.ROOT / 'lib/validation/native-render.json').read_text(encoding='utf-8'))
         self.assertEqual(report['checked_views'], 96)
         self.assertFalse(report['auto_layout'])
         self.assertFalse(report['simulation_performed'])
@@ -131,13 +131,13 @@ class NativeImportTests(unittest.TestCase):
     def test_single_cell_refresh_does_not_remove_other_records(self):
         with tempfile.TemporaryDirectory() as tmp:
             seed, plan, library = self.sample(tmp)
-            original = json.loads((imp.ROOT / 'lib/pipetisar-real/library.json').read_text())
+            original = json.loads((imp.ROOT / 'lib/pipetisar-real/library.json').read_text(encoding='utf-8'))
             out = Path(tmp) / 'out'
             p = out / 'lib/pipetisar-real/library.json';p.parent.mkdir(parents=True)
-            p.write_text(json.dumps(original))
+            p.write_text(json.dumps(original), encoding='utf-8')
             with patch.object(imp, 'ROOT', out):
                 imp.import_library(seed, plan, plan['libraries'][0], 'Switch', False)
-            result = json.loads(p.read_text())
+            result = json.loads(p.read_text(encoding='utf-8'))
             self.assertEqual(len(result['cells']), 22)
             self.assertEqual(result['cells'][0], original['cells'][0])
 

@@ -57,7 +57,7 @@ def main():
     parser.add_argument('--source-root', type=Path, required=True, help='Local LLM_for_IC checkout')
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
-    plan = json.loads((ROOT / 'tools/library/adc-import-plan.json').read_text())
+    plan = json.loads((ROOT / 'tools/library/adc-import-plan.json').read_text(encoding='utf-8'))
     native = [c for library in plan['libraries'] for c in library['cells']]
     published = {library['id'] + '/' + c['id'] for library in plan['libraries'] for c in library['cells']}
     variants = []
@@ -92,7 +92,7 @@ def main():
               'variants': variants, 'exclusions': excluded,
               'simulation_candidates': [{'cell': c['cell'], 'test': c['test'], 'kind': c['kind'],
                   'directory': c['destination'], 'active': False}
-                  for c in json.loads((ROOT / 'tools/library/simulation-import-plan.json').read_text())['candidates']],
+                  for c in json.loads((ROOT / 'tools/library/simulation-import-plan.json').read_text(encoding='utf-8'))['candidates']],
               'next_exports': ['Current RESEARCH2 THA geometry plus updated user testbench state',
                                '2024_Pipeline_Copy current, baseline and ideal-amplifier variants with explicit source/version binding',
                                'User-owned OA/layout archive with PDK dependencies externalized and restoration/DRC/LVS/PEX evidence',

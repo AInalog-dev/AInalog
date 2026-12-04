@@ -34,12 +34,12 @@ print(json.dumps({'external_files':rows,'implementation_transferred_to_client':F
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--config',type=Path,required=True);ap.add_argument('--receipt',type=Path,required=True)
-    a=ap.parse_args();c=json.loads(a.config.read_text())
+    a=ap.parse_args();c=json.loads(a.config.read_text(encoding='utf-8'))
     if c['ssh_target'].startswith('-') or not c['output_directory'].startswith('/'):raise ValueError('Invalid host/path')
     code=WORKER.replace('CONFIG',repr(json.dumps(c)))
     r=subprocess.run(['ssh','-o','BatchMode=yes','-o','ConnectTimeout=10',c['ssh_target'],'/usr/bin/python -'],
         input=code.encode(),capture_output=True,timeout=60)
     if r.returncode:raise RuntimeError(r.stderr.decode(errors='replace'))
-    data=json.loads(r.stdout);a.receipt.parent.mkdir(parents=True,exist_ok=True);a.receipt.write_text(json.dumps(data,indent=2)+'\n')
+    data=json.loads(r.stdout);a.receipt.parent.mkdir(parents=True,exist_ok=True);a.receipt.write_text(json.dumps(data,indent=2)+'\n', encoding='utf-8')
     print(json.dumps(data,indent=2))
 if __name__=='__main__':main()

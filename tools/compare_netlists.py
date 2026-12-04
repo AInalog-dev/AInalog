@@ -29,7 +29,7 @@ def canonical(text):
     return data
 
 def compare(a,b):
-    ac,bc=canonical(a.read_text()),canonical(b.read_text())
+    ac,bc=canonical(a.read_text(encoding='utf-8')),canonical(b.read_text(encoding='utf-8'))
     rows=[]
     for name in sorted(ac.keys()|bc.keys()):
         row={'cell':name,'equal':ac.get(name)==bc.get(name)}
@@ -49,7 +49,7 @@ def main():
     ap.add_argument('historical',type=Path);ap.add_argument('restored',type=Path);ap.add_argument('--out',type=Path)
     a=ap.parse_args();r=compare(a.historical,a.restored)
     t=json.dumps(r,indent=2)+'\n'
-    if a.out:a.out.parent.mkdir(parents=True,exist_ok=True);a.out.write_text(t)
+    if a.out:a.out.parent.mkdir(parents=True,exist_ok=True);a.out.write_text(t, encoding='utf-8')
     print(json.dumps({'all_equal':r['all_equal'],'subcircuits':r['subcircuits'],'top_instances_compared':True}))
     raise SystemExit(0 if r['all_equal'] else 1)
 

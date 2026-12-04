@@ -23,7 +23,7 @@ def load_settings(path):
     path = Path(path)
     if not is_owner_private_file(path, max_size=65536, allow_root=True, reject_mode_mask=0o022):
         raise ValueError('Runner settings must be a trusted non-writable regular file')
-    value = json.loads(path.read_text())
+    value = json.loads(path.read_text(encoding='utf-8'))
     if (not isinstance(value, dict) or value.get('schema') != 'circuitgit.spectre-ci.v1' or not isinstance(value.get('testbenches'), dict)
             or not isinstance(value.get('client_config'), str) or not Path(value['client_config']).is_absolute()):
         raise ValueError('Configure the installed runner bindings and local workbench client')
@@ -169,7 +169,7 @@ def main():
         report, code = {'schema': 'circuitgit.spectre-ci-request.v1', 'status': 'blocked', 'simulation_started': False,
                         'source_commit': args.commit, 'testbench_id': args.testbench, 'error_kind': type(error).__name__,
                         'note': 'Runner configuration, dependency, identity or gateway check failed. Inspect the trusted local operator configuration; nothing was automatically approved or retried.'}, 2
-    args.report.parent.mkdir(parents=True, exist_ok=True); args.report.write_text(json.dumps(report, indent=2) + '\n')
+    args.report.parent.mkdir(parents=True, exist_ok=True); args.report.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
     print(json.dumps(report)); return code
 
 

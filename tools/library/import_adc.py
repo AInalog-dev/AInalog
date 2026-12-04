@@ -173,7 +173,7 @@ See `docs/provenance.json` for repository-relative source identifiers and before
         imported += rows
     manifest_path = ROOT / 'lib' / library['id'] / 'library.json'
     if only_cell and manifest_path.is_file():
-        previous = json.loads(manifest_path.read_text())
+        previous = json.loads(manifest_path.read_text(encoding='utf-8'))
         by_id = {c['id']: c for c in previous['cells']}
         by_id.update({c['id']: c for c in records})
         manifest_cells = [by_id[c['id']] for c in library['cells'] if c['id'] in by_id]
@@ -193,7 +193,7 @@ def main():
     args = parser.parse_args()
     if args.cell and not args.library:
         parser.error('--cell requires --library')
-    plan = json.loads(PLAN.read_text())
+    plan = json.loads(PLAN.read_text(encoding='utf-8'))
     source_manifest = args.seed_root / relative(plan['source_manifest'])
     if digest(source_manifest.read_bytes()) != plan['source_manifest_sha256']:
         raise ValueError('Seed manifest does not match reviewed import plan')

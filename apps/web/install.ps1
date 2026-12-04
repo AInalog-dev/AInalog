@@ -152,10 +152,23 @@ if (-not $PyCmd) {
     & $PyCmd @venvArgs
     if ($LASTEXITCODE -ne 0) { throw "Failed to create virtualenv at $VenvDir." }
   }
-  & $VenvPy -X utf8 -m pip install --upgrade --no-deps --quiet $SpiceOwlSource
-  if ($LASTEXITCODE -ne 0) {
-    & $VenvPy -X utf8 -m pip install --upgrade --no-deps $SpiceOwlSource
-    if ($LASTEXITCODE -ne 0) { throw "Failed to install SpiceOwl from $SpiceOwlSource." }
+  $hasPip = Invoke-NativeProbe -Exe $VenvPy -Arguments @('-X', 'utf8', '-m', 'pip', '--version')
+  if (-not $hasPip) {
+    $uvFallback = if (Test-Path $UvExe) { $UvExe } else { (Get-Command uv -ErrorAction SilentlyContinue | Select-Object -First 1).Source }
+    if ($uvFallback) {
+      & $uvFallback pip install --python $VenvPy --upgrade --no-deps $SpiceOwlSource
+      if ($LASTEXITCODE -ne 0) { throw "Failed to install SpiceOwl from $SpiceOwlSource." }
+    } else {
+      $null = Invoke-NativeProbe -Exe $VenvPy -Arguments @('-X', 'utf8', '-m', 'ensurepip', '--upgrade')
+      & $VenvPy -X utf8 -m pip install --upgrade --no-deps $SpiceOwlSource
+      if ($LASTEXITCODE -ne 0) { throw "Failed to install SpiceOwl from $SpiceOwlSource." }
+    }
+  } else {
+    & $VenvPy -X utf8 -m pip install --upgrade --no-deps --quiet $SpiceOwlSource
+    if ($LASTEXITCODE -ne 0) {
+      & $VenvPy -X utf8 -m pip install --upgrade --no-deps $SpiceOwlSource
+      if ($LASTEXITCODE -ne 0) { throw "Failed to install SpiceOwl from $SpiceOwlSource." }
+    }
   }
 }
 

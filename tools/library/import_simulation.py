@@ -64,7 +64,7 @@ def main():
     parser.add_argument('--candidate-root', type=Path, required=True)
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
-    plan = json.loads(PLAN.read_text())
+    plan = json.loads(PLAN.read_text(encoding='utf-8'))
     prepared = []
     for c in plan['candidates']:
         data = {}

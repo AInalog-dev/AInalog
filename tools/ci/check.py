@@ -33,7 +33,7 @@ def read_json(path, limit=1024 * 1024):
         for key, value in pairs:
             require(key not in out, 'Duplicate JSON key: ' + key); out[key] = value
         return out
-    return json.loads(path.read_text(), object_pairs_hook=unique,
+    return json.loads(path.read_text(encoding='utf-8'), object_pairs_hook=unique,
                       parse_constant=lambda value: (_ for _ in ()).throw(ValueError('Nonfinite JSON')))
 
 
@@ -164,7 +164,7 @@ def closure(root, files, aliases=None, entry=None):
             path = path_at(root, name)
             if path.suffix not in ('.scs', '.va', '.v', '.rnl'):
                 references[name] = []; continue
-            text = path.read_text(); require('\x00' not in text, 'NUL in circuit source: ' + name)
+            text = path.read_text(encoding='utf-8'); require('\x00' not in text, 'NUL in circuit source: ' + name)
             refs = re.findall(r'^\s*(?:include|ahdl_include|`include)\s+"([^"\n]+)"', text, re.M)
             for declaration in re.findall(r'@USE-PACKAGE\(([^)]*)\)', text):
                 path_ref = re.search(r'\bpath\s*=\s*"([^"\n]+)"', declaration)
@@ -196,7 +196,7 @@ def closure(root, files, aliases=None, entry=None):
     for name in allowed:
         path = path_at(root, name)
         if path.suffix not in ('.scs', '.va', '.v', '.rnl'): continue
-        text = path.read_text(); require('\x00' not in text, 'NUL in circuit source: ' + name)
+        text = path.read_text(encoding='utf-8'); require('\x00' not in text, 'NUL in circuit source: ' + name)
         refs = re.findall(r'^\s*(?:include|ahdl_include|`include)\s+"([^"\n]+)"', text, re.M)
         refs += re.findall(r'@USE-PACKAGE\([^\n]*?\bpath\s*=\s*"([^"\n]+)"', text)
         for ref in refs:
@@ -298,7 +298,7 @@ def main():
     except (ValueError, OSError, KeyError, subprocess.SubprocessError) as error:
         report = {'schema': 'circuitgit.circuit-ci.v1', 'check_kind': 'source-check', 'status': 'failed',
                   'source_commit': args.head, 'simulation_started': False, 'errors': [str(error)], 'testbenches': [], 'rnl_views': []}
-    args.report.parent.mkdir(parents=True, exist_ok=True); args.report.write_text(json.dumps(report, indent=2) + '\n')
+    args.report.parent.mkdir(parents=True, exist_ok=True); args.report.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
     print(json.dumps({'status': report['status'], 'check_kind': 'source-check', 'testbenches': len(report['testbenches']), 'simulation_started': False}))
     return 0 if report['status'] == 'passed' else 1
 

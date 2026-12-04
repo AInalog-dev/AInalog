@@ -4,7 +4,7 @@ import hashlib,importlib.util,json,re,sys,tarfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
-def load(p):return json.loads(p.read_text())
+def load(p):return json.loads(p.read_text(encoding='utf-8'))
 def main():
     total=0
     for folder in ['design/native','design/original-sar-reference']:
@@ -39,7 +39,7 @@ def main():
     for p in ROOT.rglob('*'):
         if not p.is_file() or any(x in p.parts for x in ['.git','.local','runs','test-scratch','test-results','node_modules','__pycache__']):continue
         if p.suffix in ['.scs','.spi','.sp']:
-            assert not re.search(r'^\s*(?:subckt|\.subckt)\s+\S*BWP\S*',p.read_text(),re.M|re.I),'Vendor body in '+str(p)
+            assert not re.search(r'^\s*(?:subckt|\.subckt)\s+\S*BWP\S*',p.read_text(encoding='utf-8'),re.M|re.I),'Vendor body in '+str(p)
         if p.suffix in ['.json','.md','.py','.va','.scs','.yml']:
             text=p.read_text(errors='replace')
             assert not re.search(r'-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----',text),'Private key in '+str(p)

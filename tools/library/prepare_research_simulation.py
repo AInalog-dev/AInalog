@@ -41,10 +41,10 @@ def checked(seed, path, expected):
 
 
 def prepare(seed, root=ROOT):
-    manifest = json.loads((root / f'lib/{LIBRARY}/library.json').read_text())
+    manifest = json.loads((root / f'lib/{LIBRARY}/library.json').read_text(encoding='utf-8'))
     cells = {cell['id']: cell for cell in manifest['cells']}
     baseline_path = 'lib/pipetisar-real/TB_PIPE_RS9_N06/simulation/PIPE_LOW/bundle.json'
-    baseline = json.loads((root / baseline_path).read_text())
+    baseline = json.loads((root / baseline_path).read_text(encoding='utf-8'))
     inherited_pins = {r['alias']: r['sha256'] for r in baseline['external_dependencies'] if r['alias'] in ('PDK_MAIN', 'STDCELL_SVT_LVT')}
     snapshot_raw = (seed / (SNAPSHOT + '.json')).read_bytes()
     snapshots = json.loads(snapshot_raw)
@@ -54,7 +54,7 @@ def prepare(seed, root=ROOT):
         bindings = {'schema': compiler.SCHEMA, 'library_id': LIBRARY, 'cell_id': cell_id, 'targets': {}, 'subcircuits': []}
         tb_path = f'lib/{LIBRARY}/{cell_id}/schematic/research/{cell_id}.scs'
         tb_raw = (root / tb_path).read_bytes()
-        native_provenance = json.loads((root / f'lib/{LIBRARY}/{cell_id}/docs/provenance.json').read_text())
+        native_provenance = json.loads((root / f'lib/{LIBRARY}/{cell_id}/docs/provenance.json').read_text(encoding='utf-8'))
         native_record = next(row for row in native_provenance['files'] if row['path'] == tb_path)
         if compiler.digest(tb_raw) != native_record['sha256']:
             raise ValueError('Preparation requires the preserved native testbench baseline; update TB bindings/templates explicitly for edited electrical sources')

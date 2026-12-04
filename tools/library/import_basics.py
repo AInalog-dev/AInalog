@@ -23,7 +23,7 @@ def main():
         raw = path.read_bytes()
         audit(raw, name)
         rows.append({'path': name, 'sha256': digest(raw), 'bytes': len(raw)})
-    bundle = json.loads((ROOT / template).read_text())
+    bundle = json.loads((ROOT / template).read_text(encoding='utf-8'))
     if bundle['files'][0]['sha256'] != digest((ROOT / input_file).read_bytes()):
         raise ValueError('RC template pin mismatch')
     directory = 'lib/basics/rc-smoke'
@@ -46,10 +46,10 @@ Available views are source text, simulation inputs and documentation. This RC en
                 {'id': 'simulation', 'label': 'TRAN configuration', 'kind': 'json', 'entry': configuration, 'files': files},
                 {'id': 'docs', 'label': 'Evidence and dependencies', 'kind': 'markdown', 'entry': readme,
                  'files': [readme, provenance, *PUBLIC_DOCS]}]}
-    plan = json.loads((ROOT / 'tools/library/adc-import-plan.json').read_text())
+    plan = json.loads((ROOT / 'tools/library/adc-import-plan.json').read_text(encoding='utf-8'))
     info = next(x for x in plan['additional_libraries'] if x['id'] == 'basics')
     manifest_path = ROOT / 'lib/basics/library.json'
-    manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {'schema': 'circuitgit.library.v1', **info, 'cells': []}
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8')) if manifest_path.exists() else {'schema': 'circuitgit.library.v1', **info, 'cells': []}
     if manifest.get('schema') != 'circuitgit.library.v1' or manifest.get('id') != 'basics' or not isinstance(manifest.get('cells'), list):
         raise ValueError('Existing basics manifest identity or cells are invalid')
     cells = [cell if current.get('id') == cell['id'] and current != cell else current for current in manifest['cells']]
