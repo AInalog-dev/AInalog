@@ -2,6 +2,8 @@ import {
   probeSpiceOwlConnector,
   wakeSpiceOwlConnector,
   SPICEOWL_ZIP_URL,
+  SPICEOWL_SERVER_TARBALL_URL,
+  SPICEOWL_RELEASES_URL,
   SPICEOWL_GUIDE_URL,
 } from '../remote/spiceowl-connector.js';
 import { readOnboardingPrefs } from './onboarding-prefs.js';
@@ -10,7 +12,7 @@ const REPO_URL = 'https://github.com/AInalog-dev/AInalog';
 const PAGES_BASE = 'https://ainalog-dev.github.io/AInalog';
 const SPICEOWL_CLI_SH = 'curl -fsSL https://raw.githubusercontent.com/spiceowl-dev/spiceowl/main/scripts/install-cli.sh | sh';
 const SPICEOWL_CLI_PS1 = 'irm https://raw.githubusercontent.com/spiceowl-dev/spiceowl/main/scripts/install-cli.ps1 | iex';
-const SPICEOWL_SERVER_CMD = 'curl -fsSL https://ainalog-dev.github.io/AInalog/install.sh | bash && spiceowl server start --port 8765';
+const SPICEOWL_SERVER_CMD = `curl -fLO ${SPICEOWL_SERVER_TARBALL_URL} && tar -xzf spiceowl-server-lite.tar.gz && cd spiceowl-server-lite && ./start-server.sh start`;
 const REMOTE_URL_STORAGE_KEY = 'ainalog.remote-server-url.v1';
 
 const UNSAFE_PATH_CHARS = /[\r\n\0`$|;&<>'"]/;
@@ -207,8 +209,8 @@ export function mountWorkspaceHub({
       if (activeConnectTab === 'spiceowl-server') {
         const remoteBox = el('div', 'cg-hub-remote-box');
         remoteBox.append(
-          el('strong', '', '远端部署 spiceowl-server（支持 24h 夜间值守）'),
-          el('p', '', '在远端 Linux 服务器运行以下命令启动服务；终端会返回一个 6 位配对码（也可用 --pair-code 自定义 6 位密码），填到下方即可配对直连：'),
+          el('strong', '', '远端部署 spiceowl-server-lite（Linux 零依赖 · 24h 夜间值守）'),
+          el('p', '', '在远端 Linux 服务器解压运行 ./start-server.sh start（退出 SSH 不中断）；终端会显示短配对码（如 K7M9-P4QX），也可用 ./start-server.sh passwd 设置自定义密码：'),
         );
         const cmdWrap = el('div', 'cg-hub-remote-cmd-wrap');
         cmdWrap.append(el('pre', 'cg-hub-install-cmd', SPICEOWL_SERVER_CMD));
@@ -220,31 +222,30 @@ export function mountWorkspaceHub({
           setTimeout(() => { if (!destroyed) copyRemoteBtn.textContent = '复制远端命令'; }, 2800);
         };
         const rLinks = el('div', 'cg-hub-install-actions');
-        const rZip = el('a', 'cg-hub-download', '下载 SpiceOwl (.zip) ↗');
-        rZip.href = SPICEOWL_ZIP_URL; rZip.target = '_blank'; rZip.rel = 'noopener noreferrer';
-        const rDoc = el('a', 'cg-hub-doc-link', '远端部署文档 ↗');
-        rDoc.href = SPICEOWL_GUIDE_URL; rDoc.target = '_blank'; rDoc.rel = 'noopener noreferrer';
-        rLinks.append(copyRemoteBtn, rZip, rDoc);
+        const rTar = el('a', 'cg-hub-download', '下载 spiceowl-server-lite.tar.gz ↗');
+        rTar.href = SPICEOWL_SERVER_TARBALL_URL; rTar.target = '_blank'; rTar.rel = 'noopener noreferrer';
+        const rRel = el('a', 'cg-hub-doc-link', '全部版本 Releases ↗');
+        rRel.href = SPICEOWL_RELEASES_URL; rRel.target = '_blank'; rRel.rel = 'noopener noreferrer';
+        rLinks.append(copyRemoteBtn, rTar, rRel);
         cmdWrap.append(rLinks);
         remoteBox.append(cmdWrap);
 
         const form = el('form', 'cg-hub-remote-form');
         const urlLbl = el('label', 'cg-hub-field');
-        urlLbl.append(el('span', '', '远端服务器地址'));
+        urlLbl.append(el('span', '', '远端服务器地址（填 user@主机 即可免填端口）'));
         const urlInput = el('input', 'cg-hub-input');
-        urlInput.type = 'url';
-        urlInput.placeholder = '例如 http://10.0.0.5:8765 或 https://eda.example.com:8765';
+        urlInput.type = 'text';
+        urlInput.placeholder = '例如 alice@10.0.0.5（自动算端口）或 http://10.0.0.5:8765';
         urlInput.value = remoteUrlDraft;
         urlInput.oninput = () => { remoteUrlDraft = urlInput.value; };
         urlLbl.append(urlInput);
 
         const codeLbl = el('label', 'cg-hub-field');
-        codeLbl.append(el('span', '', '6 位配对码 / 配对密码'));
+        codeLbl.append(el('span', '', '配对码 / 自定义密码 / Token'));
         const codeInput = el('input', 'cg-hub-input cg-hub-code-input');
         codeInput.type = 'text';
-        codeInput.inputMode = 'numeric';
         codeInput.autocomplete = 'one-time-code';
-        codeInput.placeholder = '输入 6 位配对码（或授权 Token）';
+        codeInput.placeholder = '输入短配对码（如 K7M9-P4QX）、自定义密码或 Token';
         codeInput.value = remoteCodeDraft;
         codeInput.oninput = () => { remoteCodeDraft = codeInput.value; };
         codeLbl.append(codeInput);

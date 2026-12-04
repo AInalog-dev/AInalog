@@ -44,6 +44,8 @@ function saveRememberedPort(port) {
 
 export const SPICEOWL_REPO_URL = 'https://github.com/spiceowl-dev/spiceowl';
 export const SPICEOWL_ZIP_URL = 'https://github.com/spiceowl-dev/spiceowl/archive/refs/heads/main.zip';
+export const SPICEOWL_SERVER_TARBALL_URL = 'https://github.com/spiceowl-dev/spiceowl/releases/latest/download/spiceowl-server-lite.tar.gz';
+export const SPICEOWL_RELEASES_URL = 'https://github.com/spiceowl-dev/spiceowl/releases/latest';
 export const SPICEOWL_GUIDE_URL = 'https://spiceowl-dev.github.io/spiceowl/workflow.html';
 
 const TOKEN_RE = /^[A-Za-z0-9_.-]{16,256}$/;
@@ -74,6 +76,54 @@ export function isRemoteSpiceOwlUrl(raw) {
   } catch {
     return false;
   }
+}
+
+const MULTIUSER_PORT_BASE = 18800;
+const MULTIUSER_PORT_SPAN = 9000;
+
+function crc32Utf8(text) {
+  const bytes = new TextEncoder().encode(String(text || ''));
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) {
+    crc ^= bytes[i];
+    for (let j = 0; j < 8; j++) {
+      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+/** Deterministically match spiceowl-server's derive_user_port(username) -> 18800..27799. */
+export function deriveSpiceOwlUserPort(username) {
+  const key = String(username || '').trim() || 'user';
+  return MULTIUSER_PORT_BASE + (crc32Utf8(key) % MULTIUSER_PORT_SPAN);
+}
+
+/**
+ * Resolve flexible remote server input into a normalized http(s)://host:port URL:
+ * - "alice@10.0.0.5" -> "http://10.0.0.5:<deriveSpiceOwlUserPort('alice')>" (auto port!)
+ * - "10.0.0.5" -> "http://10.0.0.5:8765"
+ * - "http://10.0.0.5:19234" or "https://eda.example.com" -> normalized URL
+ */
+export function resolveRemoteSpiceOwlUrl(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) {
+    return isRemoteSpiceOwlUrl(trimmed) ? normalizeBaseUrl(trimmed) : '';
+  }
+  // Support "user@host" or "user@host:port"
+  const atIdx = trimmed.indexOf('@');
+  let username = '';
+  let hostPart = trimmed;
+  if (atIdx > 0) {
+    username = trimmed.slice(0, atIdx).trim();
+    hostPart = trimmed.slice(atIdx + 1).trim();
+  }
+  if (!hostPart || /\s/.test(hostPart)) return '';
+  const hasPort = /:\d+$/.test(hostPart);
+  const port = hasPort ? '' : `:${username ? deriveSpiceOwlUserPort(username) : 8765}`;
+  const candidate = `http://${hostPart}${port}`;
+  return isRemoteSpiceOwlUrl(candidate) ? normalizeBaseUrl(candidate) : '';
 }
 
 export function isAllowedSpiceOwlUrl(raw) {
@@ -368,14 +418,15 @@ export async function pairRemoteSpiceOwlServer({
   origin = globalThis.location?.origin || '',
   fetcher = globalThis.fetch,
 } = {}) {
-  if (!isAllowedSpiceOwlUrl(baseUrl)) {
-    throw Error('请输入有效的远端 spiceowl-server 地址（例如 http://server-ip:8765 或 https://...）。');
+  const resolvedBase = resolveRemoteSpiceOwlUrl(baseUrl) || (isAllowedSpiceOwlUrl(baseUrl) ? normalizeBaseUrl(baseUrl) : '');
+  if (!resolvedBase) {
+    throw Error('请输入有效的远端地址（支持 user@服务器IP 自动匹配端口，或 http(s)://IP:端口）。');
   }
   const cleanCode = String(code || '').trim();
   if (!cleanCode) {
-    throw Error('请输入远端 spiceowl-server 的 6 位配对码或授权 Token。');
+    throw Error('请输入远端 spiceowl-server 的短配对码、自定义密码或 Token。');
   }
-  const cleanBase = normalizeBaseUrl(baseUrl);
+  const cleanBase = resolvedBase;
   const health = await probeSpiceOwlUrl(cleanBase, { timeout: 3500, fetcher });
   if (!health) {
     throw Error(`无法连接到 ${cleanBase}/health，请确认远端 spiceowl-server 已启动且端口可访问。`);
@@ -397,7 +448,7 @@ export async function pairRemoteSpiceOwlServer({
         cache: 'no-store',
         credentials: 'omit',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: cleanCode, pair_code: cleanCode, origin }),
+        body: JSON.stringify({ code: cleanCode, pair_code: cleanCode, password: cleanCode, origin }),
       });
       if (res.status === 404 || res.status === 405) continue;
       const data = await res.json().catch(() => null);
