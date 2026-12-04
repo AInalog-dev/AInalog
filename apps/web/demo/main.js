@@ -15,6 +15,8 @@ import {whenVisible} from '../studio/lazy-slot.js';
 import {importWithRetry} from '../studio/import-retry.js';
 import {mountWorkflowLink} from '../studio/workflow-link.js';
 import {mountStudioMenuBar} from '../studio/menubar.js';
+import {openOnboardingWizard} from '../studio/onboarding-modal.js';
+import {readOnboardingPrefs,formatOnboardingSummary} from '../studio/onboarding-prefs.js';
 import {installWorkbenchTitleGuard} from '../studio/title.js';
 import {mountWorkflowOverlay} from '../studio/workflow-overlay.js';
 import {command,isChecked,isEnabled,registerStudioCommand} from '../studio/rnl-commands.js';
@@ -1028,6 +1030,7 @@ export async function mountStudio({ui:providedUI}={}) {
   register({id:'plot.exit',menu:'plot',label:'退出探针',enabled:()=>mode!=='none',run:()=>setMode('none')});
   register({id:'window.reset',menu:'window',label:'恢复默认布局',run:()=>ui.resetLayout()});
   register({id:'project.source',menu:'project',label:'查看 / 编辑网表源码…',run:()=>showSource()});
+  register({id:'help.onboarding',menu:'help',label:'新手偏好向导…',run:()=>launchOnboarding({force:true})});
   register({id:'window.help.demo',menu:'help',label:'关于 AInalog',run:()=>showGuide()});
   attachSchematicProbeControls({
     canvasHost:document.getElementById('canvas'),
@@ -1811,6 +1814,29 @@ export async function mountStudio({ui:providedUI}={}) {
     if(!ready()){const observer=new MutationObserver(()=>{if(ready())observer.disconnect();});referenceObserver=observer;observer.observe(ui.slots.waveforms.element,{subtree:true,childList:true});setTimeout(()=>observer.disconnect(),10000);}
   }
   if(!otaResults?.views?.length)showReferenceTraces();
-  window.CircuitGitDemo=Object.freeze({getContext:contextAdapter.getContext,get reference(){return referenceActive();},getLibrarySelection:()=>activeLibrary?{library:activeLibrary.library.id,cell:activeLibrary.cell.id,view:activeLibrary.view.id,files:[...activeLibrary.bundle.paths]}:null});
+  function applyOnboardingPreferences(prefs,{applyLayout=false,announce=false}={}){
+    if(!prefs)return;
+    document.body.dataset.agentMode=prefs.agentMode;
+    document.body.dataset.workspaceStart=prefs.workspaceStart;
+    document.body.dataset.remoteMode=prefs.remoteMode;
+    if(applyLayout&&typeof ui.applyWorkspaceStartLayout==='function'){
+      ui.applyWorkspaceStartLayout(prefs.workspaceStart);
+    }
+    if(announce){
+      ui.notify(`已保存偏好：${formatOnboardingSummary(prefs)}`);
+    }
+  }
+  function launchOnboarding({force=false}={}){
+    return openOnboardingWizard({
+      doc:document,
+      force,
+      onComplete:prefs=>applyOnboardingPreferences(prefs,{applyLayout:true,announce:true}),
+    });
+  }
+  applyOnboardingPreferences(readOnboardingPrefs(),{applyLayout:false,announce:false});
+  if(!readOnboardingPrefs().completed){
+    queueMicrotask(()=>{void launchOnboarding({force:false});});
+  }
+  window.CircuitGitDemo=Object.freeze({getContext:contextAdapter.getContext,get reference(){return referenceActive();},getLibrarySelection:()=>activeLibrary?{library:activeLibrary.library.id,cell:activeLibrary.cell.id,view:activeLibrary.view.id,files:[...activeLibrary.bundle.paths]}:null,openOnboarding:()=>launchOnboarding({force:true}),getOnboardingPrefs:()=>readOnboardingPrefs()});
   return host;
 }

@@ -2,6 +2,7 @@ import {createDockview,themeLight} from '../../vendor/dockview/dockview.js';
 import {remainingLayout,homeRelations,boundedFloat,shouldShareSchematicSidebar,panelOpenPosition} from './homes.js';
 import {stylesheet} from '../styles.js';
 import {observePanelDensity} from '../../../../modules/workspace/panel-density.js';
+import {readOnboardingPrefs} from '../onboarding-prefs.js';
 
 const TITLES={schematic:'原理图',simulation:'仿真',waveforms:'波形',ai:'AI',versions:'版本管理',veriloga:'Verilog-A'};
 const KEY='ic-studio.dockview.v1';
@@ -281,7 +282,31 @@ export async function mountDockview(ui){
   };
   const panelLayoutListeners=new Set();
   const emitPanelLayout=()=>{const st=getPanelState();for(const fn of panelLayoutListeners){try{fn(st);}catch{}}};
-  function resetLayout(){restoring=true;homes.clear();dragHomes.clear();try{clearPendingOverlayUpdates();api.clear();const s=open('schematic');api.addPanel({id:'simulation',component:'simulation',title:TITLES.simulation,renderer:'always',position:{referencePanel:s,direction:'right'},initialWidth:340,minimumWidth:260});const w=api.addPanel({id:'waveforms',component:'waveforms',title:TITLES.waveforms,renderer:'always',position:{referencePanel:s,direction:'below'},initialHeight:300});api.addPanel({id:'ai',component:'ai',title:TITLES.ai,renderer:'always',position:{referencePanel:'simulation',direction:'below'},initialHeight:300,minimumWidth:260});api.layout(area.clientWidth,area.clientHeight);api.getPanel('simulation').api.setSize({width:Math.min(360,area.clientWidth*.28)});api.getPanel('waveforms').api.setSize({height:Math.round(area.clientHeight*.40)});api.getPanel('ai').api.setSize({height:Math.round(area.clientHeight*.40)});s.api.setActive();}finally{restoring=false;}for(const id of Object.keys(roots))visibility(id,!!api.getPanel(id)?.api.isVisible);syncSharedSidebar();syncOverlaysNow();scheduleOverlaySync();save();resize();emitPanelLayout();}
+  function applyWorkspaceStartLayout(mode){
+    const targetMode=mode||readOnboardingPrefs().workspaceStart||'full-workbench';
+    restoring=true;homes.clear();dragHomes.clear();
+    try{
+      clearPendingOverlayUpdates();api.clear();
+      if(targetMode==='agent-first'){
+        const ai=open('ai');
+        api.layout(area.clientWidth,area.clientHeight);
+        ai?.api?.setActive?.();
+      }else{
+        const s=open('schematic');
+        api.addPanel({id:'simulation',component:'simulation',title:TITLES.simulation,renderer:'always',position:{referencePanel:s,direction:'right'},initialWidth:340,minimumWidth:260});
+        api.addPanel({id:'waveforms',component:'waveforms',title:TITLES.waveforms,renderer:'always',position:{referencePanel:s,direction:'below'},initialHeight:300});
+        api.addPanel({id:'ai',component:'ai',title:TITLES.ai,renderer:'always',position:{referencePanel:'simulation',direction:'below'},initialHeight:300,minimumWidth:260});
+        api.layout(area.clientWidth,area.clientHeight);
+        api.getPanel('simulation').api.setSize({width:Math.min(360,area.clientWidth*.28)});
+        api.getPanel('waveforms').api.setSize({height:Math.round(area.clientHeight*.40)});
+        api.getPanel('ai').api.setSize({height:Math.round(area.clientHeight*.40)});
+        s.api.setActive();
+      }
+    }finally{restoring=false;}
+    for(const id of Object.keys(roots))visibility(id,!!api.getPanel(id)?.api.isVisible);
+    syncSharedSidebar();syncOverlaysNow();scheduleOverlaySync();save();resize();emitPanelLayout();
+  }
+  function resetLayout(mode){applyWorkspaceStartLayout(mode);}
   function storedLayout(){return {schema:KEY,layout:api.toJSON(),homes:Object.fromEntries(homes),floatPositions:Object.fromEntries(floatPositions)};}
   function save(){if(restoring||saveFailed)return;clearTimeout(saveTimer);saveTimer=setTimeout(()=>{try{localStorage.setItem(KEY,JSON.stringify(storedLayout()));}catch{saveFailed=true;ui.notify('布局无法保存；当前排列仍保留。',{kind:'warning'});}},180);}
   api.onDidLayoutChange(()=>{syncSharedSidebar();if(restoring)return;const layout=api.toJSON();for(const [id,home] of dragHomes){if(api.getPanel(id)?.api.location.type==='floating'){home.remaining=remainingLayout(layout,home.ids);for(const member of home.ids)homes.set(member,home);dragHomes.delete(id);}}save();emitPanelLayout();});
@@ -318,7 +343,7 @@ export async function mountDockview(ui){
   for(const id of Object.keys(roots))visibility(id,!!api.getPanel(id)?.api.isVisible);
   window.addEventListener('beforeunload',()=>{clearTimeout(saveTimer);try{localStorage.setItem(KEY,JSON.stringify(storedLayout()));}catch{}});
   // Read-only handle for integration checks and controlled Window actions.
-  Object.defineProperty(window,'ICStudioDock',{value:Object.freeze({api,open,close:closePanel,reset:resetLayout,getPanelState,setPanelMaximized,exitMaximized}),writable:false});
+  Object.defineProperty(window,'ICStudioDock',{value:Object.freeze({api,open,close:closePanel,reset:resetLayout,applyWorkspaceStartLayout,getPanelState,setPanelMaximized,exitMaximized}),writable:false});
   const onPanelLayoutChange=fn=>{if(typeof fn!=='function')return()=>{};panelLayoutListeners.add(fn);return()=>panelLayoutListeners.delete(fn);};
-  return {...ui,resetLayout,getPanelState,closePanel,setPanelMaximized,exitMaximized,onPanelLayoutChange};
+  return {...ui,resetLayout,applyWorkspaceStartLayout,getPanelState,closePanel,setPanelMaximized,exitMaximized,onPanelLayoutChange};
 }
