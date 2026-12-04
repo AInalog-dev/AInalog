@@ -4,11 +4,14 @@ import {
   SPICEOWL_ZIP_URL,
   SPICEOWL_GUIDE_URL,
 } from '../remote/spiceowl-connector.js';
+import { readOnboardingPrefs } from './onboarding-prefs.js';
 
 const REPO_URL = 'https://github.com/AInalog-dev/AInalog';
 const PAGES_BASE = 'https://ainalog-dev.github.io/AInalog';
 const SPICEOWL_CLI_SH = 'curl -fsSL https://raw.githubusercontent.com/spiceowl-dev/spiceowl/main/scripts/install-cli.sh | sh';
 const SPICEOWL_CLI_PS1 = 'irm https://raw.githubusercontent.com/spiceowl-dev/spiceowl/main/scripts/install-cli.ps1 | iex';
+const SPICEOWL_SERVER_CMD = 'curl -fsSL https://ainalog-dev.github.io/AInalog/install.sh | bash && spiceowl server start --port 8765';
+const REMOTE_URL_STORAGE_KEY = 'ainalog.remote-server-url.v1';
 
 const UNSAFE_PATH_CHARS = /[\r\n\0`$|;&<>'"]/;
 
@@ -63,6 +66,11 @@ export function mountWorkspaceHub({
   };
   let destroyed = false, dialog = null;
   let connectorState = 'unknown'; // 'unknown' | 'ready' | 'waking' | 'missing'
+  let activeConnectTab = readOnboardingPrefs().remoteMode === 'spiceowl-server' ? 'spiceowl-server' : 'ssh';
+  let remoteUrlDraft = (() => { try { return win.localStorage?.getItem?.(REMOTE_URL_STORAGE_KEY) || ''; } catch { return ''; } })();
+  let remoteCodeDraft = '';
+  let remoteBusy = false;
+  let remoteError = '';
   let detectedEndpoint = '';
   let detectedKind = 'spiceowl'; // 'spiceowl' | 'legacy'
   let requiredFeature = '';
@@ -180,7 +188,103 @@ export function mountWorkspaceHub({
     dialog.append(list);
 
     if (mode === 'demo' && !anyConnected) {
-      if (connectorState === 'waking') {
+      const tabBar = el('div', 'cg-hub-mode-tabs');
+      tabBar.setAttribute('role', 'tablist');
+      const tabLocal = el('button', 'cg-hub-mode-tab' + (activeConnectTab === 'ssh' ? ' is-active' : ''), '本机 Connector（SSH 直连）');
+      tabLocal.type = 'button';
+      tabLocal.setAttribute('role', 'tab');
+      tabLocal.setAttribute('aria-selected', String(activeConnectTab === 'ssh'));
+      tabLocal.onclick = () => { activeConnectTab = 'ssh'; renderDialog(); };
+
+      const tabRemote = el('button', 'cg-hub-mode-tab' + (activeConnectTab === 'spiceowl-server' ? ' is-active' : ''), '远端 spiceowl-server（夜间值守）');
+      tabRemote.type = 'button';
+      tabRemote.setAttribute('role', 'tab');
+      tabRemote.setAttribute('aria-selected', String(activeConnectTab === 'spiceowl-server'));
+      tabRemote.onclick = () => { activeConnectTab = 'spiceowl-server'; renderDialog(); };
+      tabBar.append(tabLocal, tabRemote);
+      dialog.append(tabBar);
+
+      if (activeConnectTab === 'spiceowl-server') {
+        const remoteBox = el('div', 'cg-hub-remote-box');
+        remoteBox.append(
+          el('strong', '', '远端部署 spiceowl-server（支持 24h 夜间值守）'),
+          el('p', '', '在远端 Linux 服务器运行以下命令启动服务；终端会返回一个 6 位配对码（也可用 --pair-code 自定义 6 位密码），填到下方即可配对直连：'),
+        );
+        const cmdWrap = el('div', 'cg-hub-remote-cmd-wrap');
+        cmdWrap.append(el('pre', 'cg-hub-install-cmd', SPICEOWL_SERVER_CMD));
+        const copyRemoteBtn = el('button', '', '复制远端命令');
+        copyRemoteBtn.type = 'button';
+        copyRemoteBtn.onclick = async () => {
+          try { await win.navigator?.clipboard?.writeText?.(SPICEOWL_SERVER_CMD); copyRemoteBtn.textContent = '✓ 已复制'; }
+          catch { copyRemoteBtn.textContent = '请手动复制'; }
+          setTimeout(() => { if (!destroyed) copyRemoteBtn.textContent = '复制远端命令'; }, 2800);
+        };
+        const rLinks = el('div', 'cg-hub-install-actions');
+        const rZip = el('a', 'cg-hub-download', '下载 SpiceOwl (.zip) ↗');
+        rZip.href = SPICEOWL_ZIP_URL; rZip.target = '_blank'; rZip.rel = 'noopener noreferrer';
+        const rDoc = el('a', 'cg-hub-doc-link', '远端部署文档 ↗');
+        rDoc.href = SPICEOWL_GUIDE_URL; rDoc.target = '_blank'; rDoc.rel = 'noopener noreferrer';
+        rLinks.append(copyRemoteBtn, rZip, rDoc);
+        cmdWrap.append(rLinks);
+        remoteBox.append(cmdWrap);
+
+        const form = el('form', 'cg-hub-remote-form');
+        const urlLbl = el('label', 'cg-hub-field');
+        urlLbl.append(el('span', '', '远端服务器地址'));
+        const urlInput = el('input', 'cg-hub-input');
+        urlInput.type = 'url';
+        urlInput.placeholder = '例如 http://10.0.0.5:8765 或 https://eda.example.com:8765';
+        urlInput.value = remoteUrlDraft;
+        urlInput.oninput = () => { remoteUrlDraft = urlInput.value; };
+        urlLbl.append(urlInput);
+
+        const codeLbl = el('label', 'cg-hub-field');
+        codeLbl.append(el('span', '', '6 位配对码 / 配对密码'));
+        const codeInput = el('input', 'cg-hub-input cg-hub-code-input');
+        codeInput.type = 'text';
+        codeInput.inputMode = 'numeric';
+        codeInput.autocomplete = 'one-time-code';
+        codeInput.placeholder = '输入 6 位配对码（或授权 Token）';
+        codeInput.value = remoteCodeDraft;
+        codeInput.oninput = () => { remoteCodeDraft = codeInput.value; };
+        codeLbl.append(codeInput);
+
+        if (remoteError) {
+          form.append(el('p', 'cg-hub-remote-error', remoteError));
+        }
+
+        const submitBtn = el('button', 'cg-hub-primary', remoteBusy ? '正在验证配对码…' : '配对并连接远端服务器');
+        submitBtn.type = 'submit';
+        submitBtn.disabled = Boolean(remoteBusy || s.connecting);
+
+        form.onsubmit = async (ev) => {
+          ev.preventDefault();
+          if (!spiceowlConnector?.connectRemote) {
+            remoteError = '当前环境未启用远端配对客户端。';
+            renderDialog();
+            return;
+          }
+          remoteError = '';
+          remoteBusy = true;
+          try { win.localStorage?.setItem?.(REMOTE_URL_STORAGE_KEY, remoteUrlDraft.trim()); } catch {}
+          renderDialog();
+          try {
+            await spiceowlConnector.connectRemote({ baseUrl: remoteUrlDraft.trim(), code: remoteCodeDraft.trim() });
+            remoteCodeDraft = '';
+            remoteBusy = false;
+            dialog?.close?.();
+            renderPill();
+          } catch (err) {
+            remoteBusy = false;
+            remoteError = err?.message || '远端配对失败，请检查地址与 6 位配对码。';
+            renderDialog();
+          }
+        };
+
+        form.append(urlLbl, codeLbl, submitBtn);
+        remoteBox.append(form);
+        dialog.append(remoteBox);
+      } else if (connectorState === 'waking') {
         dialog.append(el('p', 'cg-hub-wake-status', '正在通过 spiceowl://start 唤起本机 SpiceOwl Connector… 若浏览器弹出确认框，请点击「允许」。'));
       } else if (connectorState === 'ready') {
         const label = detectedKind === 'spiceowl'
@@ -242,7 +346,7 @@ export function mountWorkspaceHub({
 
     const actions = el('div', 'cg-hub-actions');
     if (mode === 'demo') {
-      if (!anyConnected && typeof onConnect === 'function') {
+      if (!anyConnected && activeConnectTab === 'ssh' && typeof onConnect === 'function') {
         const directAuth = el('button', connectorState === 'ready' ? 'cg-hub-primary' : '',
           connectorState === 'ready' ? (s.connecting ? '正在授权…' : '立即授权并连接') : '直接打开授权页');
         directAuth.type = 'button';

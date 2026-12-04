@@ -63,6 +63,23 @@ export function isLoopbackSpiceOwlUrl(raw) {
   }
 }
 
+export function isRemoteSpiceOwlUrl(raw) {
+  if (typeof raw !== 'string' || !raw) return false;
+  try {
+    const u = new URL(raw.trim());
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    if (!u.hostname) return false;
+    if (u.username || u.password || u.search || u.hash) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function isAllowedSpiceOwlUrl(raw) {
+  return isLoopbackSpiceOwlUrl(raw) || isRemoteSpiceOwlUrl(raw);
+}
+
 export function normalizeBaseUrl(raw) {
   const u = new URL(raw);
   return `${u.protocol}//${u.host}`;
@@ -200,7 +217,7 @@ export function saveSpiceOwlSession(
   storage = globalThis.sessionStorage,
 ) {
   if (!storage || typeof storage.setItem !== 'function') return false;
-  if (!isLoopbackSpiceOwlUrl(baseUrl) || !TOKEN_RE.test(token || '')) return false;
+  if (!isAllowedSpiceOwlUrl(baseUrl) || !TOKEN_RE.test(token || '')) return false;
   try {
     storage.setItem(
       SPICEOWL_SESSION_KEY,
@@ -225,7 +242,7 @@ export function loadSpiceOwlSession(storage = globalThis.sessionStorage) {
     if (!raw || raw.length > 4096) return null;
     const data = JSON.parse(raw);
     if (data?.schema !== 'chipdock.spiceowl-session.v1') return null;
-    if (!isLoopbackSpiceOwlUrl(data.baseUrl) || !TOKEN_RE.test(data.token || '')) return null;
+    if (!isAllowedSpiceOwlUrl(data.baseUrl) || !TOKEN_RE.test(data.token || '')) return null;
     return {
       baseUrl: normalizeBaseUrl(data.baseUrl),
       token: data.token,
@@ -314,6 +331,97 @@ export function pairSpiceOwlConnector({
   };
 }
 
+export async function probeSpiceOwlUrl(rawUrl, { timeout = 2500, fetcher = globalThis.fetch } = {}) {
+  if (typeof fetcher !== 'function' || !isAllowedSpiceOwlUrl(rawUrl)) return null;
+  const baseUrl = normalizeBaseUrl(rawUrl);
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeout) : null;
+  try {
+    const res = await fetcher(`${baseUrl}/health`, {
+      method: 'GET',
+      mode: 'cors',
+      cache: 'no-store',
+      credentials: 'omit',
+      signal: controller?.signal,
+    });
+    if (!res?.ok) return null;
+    const payload = await res.json().catch(() => null);
+    if (!payload || payload.ok !== true || payload.product !== 'spiceowl') return null;
+    return {
+      ready: true,
+      baseUrl,
+      port: Number(payload.port || new URL(baseUrl).port || (baseUrl.startsWith('https:') ? 443 : 80)),
+      version: String(payload.version || ''),
+      capabilities: payload.capabilities && typeof payload.capabilities === 'object' ? { ...payload.capabilities } : {},
+      serverMode: Boolean(payload.server_mode),
+    };
+  } catch {
+    return null;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
+
+export async function pairRemoteSpiceOwlServer({
+  baseUrl,
+  code,
+  origin = globalThis.location?.origin || '',
+  fetcher = globalThis.fetch,
+} = {}) {
+  if (!isAllowedSpiceOwlUrl(baseUrl)) {
+    throw Error('请输入有效的远端 spiceowl-server 地址（例如 http://server-ip:8765 或 https://...）。');
+  }
+  const cleanCode = String(code || '').trim();
+  if (!cleanCode) {
+    throw Error('请输入远端 spiceowl-server 的 6 位配对码或授权 Token。');
+  }
+  const cleanBase = normalizeBaseUrl(baseUrl);
+  const health = await probeSpiceOwlUrl(cleanBase, { timeout: 3500, fetcher });
+  if (!health) {
+    throw Error(`无法连接到 ${cleanBase}/health，请确认远端 spiceowl-server 已启动且端口可访问。`);
+  }
+  if (TOKEN_RE.test(cleanCode)) {
+    return {
+      baseUrl: cleanBase,
+      token: cleanCode,
+      version: health.version || '',
+      capabilities: health.capabilities || {},
+    };
+  }
+  let lastError = null;
+  for (const endpoint of ['/pair/exchange', '/api/pair/exchange', '/api/v1/pair/exchange', '/pair']) {
+    try {
+      const res = await fetcher(`${cleanBase}${endpoint}`, {
+        method: 'POST',
+        mode: 'cors',
+        cache: 'no-store',
+        credentials: 'omit',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: cleanCode, pair_code: cleanCode, origin }),
+      });
+      if (res.status === 404 || res.status === 405) continue;
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        const msg = data?.error || data?.detail || data?.message || `配对失败（HTTP ${res.status}）`;
+        throw Error(msg);
+      }
+      const token = String(data?.token || data?.access_token || '');
+      if (!TOKEN_RE.test(token)) {
+        throw Error('远端 spiceowl-server 返回的配对凭据无效。');
+      }
+      return {
+        baseUrl: cleanBase,
+        token,
+        version: String(data?.version || health.version || ''),
+        capabilities: { ...(health.capabilities || {}), ...(data?.capabilities || {}) },
+      };
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError || Error('配对码验证失败，请确认远端 spiceowl-server 的 6 位配对码是否正确。');
+}
+
 export function createSpiceOwlClient({
   baseUrl,
   token,
@@ -322,7 +430,7 @@ export function createSpiceOwlClient({
   fetcher = globalThis.fetch,
   onUnauthorized = () => {},
 } = {}) {
-  if (!isLoopbackSpiceOwlUrl(baseUrl)) throw Error('无效的 SpiceOwl Connector 地址。');
+  if (!isAllowedSpiceOwlUrl(baseUrl)) throw Error('无效的 SpiceOwl Connector 地址。');
   if (!TOKEN_RE.test(token || '')) throw Error('无效的 SpiceOwl Connector 授权凭据。');
   const cleanBase = normalizeBaseUrl(baseUrl);
   let closed = false;
@@ -568,11 +676,34 @@ export function createSpiceOwlConnectorManager({
     }
   }
 
+  async function connectRemote({ baseUrl, code } = {}) {
+    if (client) return client;
+    const generation = ++epoch;
+    connecting = true;
+    publish();
+    try {
+      const grant = await pairRemoteSpiceOwlServer({
+        baseUrl,
+        code,
+        origin: win?.location?.origin || '',
+        fetcher,
+      });
+      if (generation !== epoch) throw Error('连接已取消。');
+      return adoptGrant(grant);
+    } catch (err) {
+      if (generation === epoch) {
+        connecting = false;
+        publish();
+      }
+      throw err;
+    }
+  }
+
   async function tryRestoreSession() {
     if (client) return client;
     const saved = loadSpiceOwlSession(storage);
     if (!saved) return null;
-    const health = await probeSpiceOwlPort(Number(new URL(saved.baseUrl).port), { timeout: 900, fetcher });
+    const health = await probeSpiceOwlUrl(saved.baseUrl, { timeout: 1200, fetcher });
     if (!health) {
       clearSpiceOwlSession(storage);
       return null;
@@ -649,6 +780,7 @@ export function createSpiceOwlConnectorManager({
     probe,
     wake,
     connect,
+    connectRemote,
     tryRestoreSession,
     disconnect,
     openSshSetup,

@@ -314,3 +314,92 @@ body[data-background="dark"] .cg-va-tok-number{color:#c4b5fd;}
 body[data-background="dark"] .cg-va-canvas-pill{background:rgba(23,28,34,.94);border-color:var(--cd-accent-line);color:var(--cd-ink);}
 body[data-background="dark"] .cg-va-prov-btn{background:var(--cd-accent-soft)!important;border-color:var(--cd-accent-line)!important;color:var(--cd-accent-ink)!important;}
 body[data-background="dark"] .cg-import-origin-badge{background:var(--cd-accent-soft);border-color:var(--cd-accent-line);color:var(--cd-accent-ink);}
+
+/* Side-by-side SSH vs Remote spiceowl-server pairing tabs in Connection Hub */
+.cg-hub-mode-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.cg-hub-mode-tab {
+  padding: 9px 12px;
+  border-radius: var(--cd-radius-md, 7px);
+  border: 1.5px solid var(--cd-line, #d8e3dd);
+  background: var(--cd-surface-subtle, #f5f9f7);
+  color: var(--cd-ink-2, #3c545d);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+}
+
+.cg-hub-mode-tab:hover {
+  border-color: var(--cd-accent-line, #afd8c7);
+}
+
+.cg-hub-mode-tab.is-active {
+  border-color: var(--cd-accent, #178868);
+  background: var(--cd-accent-soft, #e7f6f0);
+  color: var(--cd-accent-ink, #115e48);
+}
+
+.cg-hub-remote-box {
+  padding: 12px 14px;
+  border-radius: var(--cd-radius-lg, 10px);
+  border: 1px solid var(--cd-line, #d8e3dd);
+  background: var(--cd-surface-subtle, #f5f9f7);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.cg-hub-remote-box p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--cd-ink-2, #3c545d);
+}
+
+.cg-hub-remote-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.cg-hub-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cd-ink, #162831);
+}
+
+.cg-hub-input {
+  padding: 8px 10px;
+  border-radius: var(--cd-radius-md, 7px);
+  border: 1px solid var(--cd-line-strong, #b7ccc1);
+  background: var(--cd-surface, #ffffff);
+  color: var(--cd-ink, #162831);
+  font-size: 13px;
+}
+
+.cg-hub-code-input {
+  font-family: var(--cd-font-mono, monospace);
+  letter-spacing: 0.14em;
+  font-weight: 700;
+}
+
+.cg-hub-remote-error {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: var(--cd-radius-sm, 5px);
+  background: var(--cd-err-soft, #fef2f0);
+  border: 1px solid var(--cd-err-line, #ecc3bc);
+  color: var(--cd-err-ink, #8f281c);
+  font-size: 12px;
+}
