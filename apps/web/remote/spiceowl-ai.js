@@ -581,7 +581,7 @@ export function mountSpiceOwlAiPanel(container, {
   }
 
   function currentPermissionMode() {
-    const m = status?.permission_mode;
+    const m = status?.permission_mode || mcpSetup?.permission_mode;
     return ['safe', 'supervised', 'full_access'].includes(m) ? m : 'safe';
   }
 
@@ -1139,11 +1139,62 @@ export function mountSpiceOwlAiPanel(container, {
     });
   }
 
+  function buildPermissionField({ isMcpView = false } = {}) {
+    const permField = el('div', isMcpView ? 'cg-so-ai-set-field cg-so-ai-mcp-perm' : 'cg-so-ai-set-field');
+    const permMode = currentPermissionMode();
+    const useMcpDesc = isMcpView || connectMode === 'mcp';
+    permField.append(el('span', 'cg-so-ai-set-label', '执行权限'));
+    const permBar = el('div', 'cg-so-ai-seg');
+    for (const pid of ['safe', 'supervised', 'full_access']) {
+      const b = el('button', 'cg-so-ai-seg-btn' + (permMode === pid ? ' is-active' : ''), PERMISSION_META[pid].label);
+      b.type = 'button';
+      b.dataset.action = 'set-permission';
+      b.dataset.permission = pid;
+      b.disabled = busy || isRunning();
+      b.onclick = () => { void requestPermissionChange(pid); };
+      permBar.append(b);
+    }
+    permField.append(
+      permBar,
+      el('div', 'cg-so-ai-set-hint', (useMcpDesc ? PERMISSION_META[permMode].mcpDesc : PERMISSION_META[permMode].desc)),
+    );
+
+    if (fullAccessConfirm && permMode !== 'full_access') {
+      const cbox = el('div', 'cg-so-ai-confirm');
+      cbox.append(el(
+        'p',
+        '',
+        useMcpDesc
+          ? '确认开启「满血全权」？开启后外部 MCP 客户端将获得本机工具与远端提交的完整权限（仅限受信任本机环境）。'
+          : '确认开启「满血全权」？开启后 Agent 将自动执行本机工具与远端提交，不再逐项弹窗（仅限受信任本机环境，可随时点击「停止」急停）。',
+      ));
+      const cRow = el('div', 'cg-so-ai-row');
+      const okBtn = el('button', 'cg-so-ai-send cg-so-ai-xs', '确认开启');
+      okBtn.type = 'button';
+      okBtn.dataset.action = 'confirm-full-access';
+      okBtn.onclick = () => { void applyPermissionMode('full_access', true); };
+      const noBtn = el('button', 'cg-so-ai-btn cg-so-ai-xs', '取消');
+      noBtn.type = 'button';
+      noBtn.onclick = () => {
+        fullAccessConfirm = false;
+        renderSettingsDrawer();
+        renderMcpView();
+      };
+      cRow.append(okBtn, noBtn);
+      cbox.append(cRow);
+      permField.append(cbox);
+    }
+    return permField;
+  }
+
   function renderSettingsDrawer() {
     settingsDrawer.hidden = !settingsOpen;
     settingsBtn.setAttribute('aria-expanded', String(settingsOpen));
     settingsBtn.classList.toggle('is-active', settingsOpen);
-    if (!settingsOpen) return;
+    if (!settingsOpen) {
+      settingsDrawer.replaceChildren();
+      return;
+    }
     settingsDrawer.replaceChildren();
 
     const bar = el('div', 'cg-so-ai-drawer-head');
@@ -1232,40 +1283,10 @@ export function mountSpiceOwlAiPanel(container, {
 
       row2.append(mField, eField);
       settingsDrawer.append(row2);
-
-      // 3. Execution Permission Bar
-      const permField = el('div', 'cg-so-ai-set-field');
-      const permMode = currentPermissionMode();
-      permField.append(el('span', 'cg-so-ai-set-label', '执行权限'));
-      const permBar = el('div', 'cg-so-ai-seg');
-      for (const pid of ['safe', 'supervised', 'full_access']) {
-        const b = el('button', 'cg-so-ai-seg-btn' + (permMode === pid ? ' is-active' : ''), PERMISSION_META[pid].label);
-        b.type = 'button';
-        b.dataset.action = 'set-permission';
-        b.dataset.permission = pid;
-        b.disabled = busy || isRunning();
-        b.onclick = () => { void requestPermissionChange(pid); };
-        permBar.append(b);
-      }
-      permField.append(permBar, el('div', 'cg-so-ai-set-hint', PERMISSION_META[permMode].desc));
-
-      if (fullAccessConfirm && permMode !== 'full_access') {
-        const cbox = el('div', 'cg-so-ai-confirm');
-        cbox.append(el('p', '', '确认开启「满血全权」？开启后 Agent 将自动执行本机工具与远端提交，不再逐项弹窗（仅限受信任本机环境，可随时点击「停止」急停）。'));
-        const cRow = el('div', 'cg-so-ai-row');
-        const okBtn = el('button', 'cg-so-ai-send cg-so-ai-xs', '确认开启');
-        okBtn.type = 'button';
-        okBtn.dataset.action = 'confirm-full-access';
-        okBtn.onclick = () => { void applyPermissionMode('full_access', true); };
-        const noBtn = el('button', 'cg-so-ai-btn cg-so-ai-xs', '取消');
-        noBtn.type = 'button';
-        noBtn.onclick = () => { fullAccessConfirm = false; renderSettingsDrawer(); };
-        cRow.append(okBtn, noBtn);
-        cbox.append(cRow);
-        permField.append(cbox);
-      }
-      settingsDrawer.append(permField);
     }
+
+    // 3. Execution Permission Bar (applies to both ACP Agent and external MCP tool scopes)
+    settingsDrawer.append(buildPermissionField());
 
     // 4. Account & Connection Lifecycle
     const foot = el('div', 'cg-so-ai-set-foot');
@@ -1299,6 +1320,7 @@ export function mountSpiceOwlAiPanel(container, {
     form.hidden = isMcp;
     updateJumpLatestButton();
     if (!isMcp) {
+      mcpView.replaceChildren();
       if (followBottom) scheduleSnapTranscriptToBottom();
       return;
     }
@@ -1380,6 +1402,8 @@ export function mountSpiceOwlAiPanel(container, {
     };
     actions.append(copyBtn);
     card.append(actions);
+
+    card.append(buildPermissionField({ isMcpView: true }));
 
     if (info?.config_snippet || info?.config_path) {
       const det = el('details', 'cg-so-ai-ext-mcp');
@@ -2415,6 +2439,9 @@ export function mountSpiceOwlAiPanel(container, {
       }
       if (mcp && typeof mcp === 'object') {
         mcpSetup = mcp;
+        if (!st?.permission_mode && mcp.permission_mode) {
+          status = { ...status, permission_mode: mcp.permission_mode };
+        }
       }
       renderAll();
       if (!uiPatchSeeded) void seedUiPatchCursor();
@@ -2572,6 +2599,7 @@ export function mountSpiceOwlAiPanel(container, {
     if (mode === 'full_access') {
       fullAccessConfirm = true;
       renderSettingsDrawer();
+      renderMcpView();
       return;
     }
     fullAccessConfirm = false;
@@ -2586,9 +2614,14 @@ export function mountSpiceOwlAiPanel(container, {
     renderAll();
     try {
       const body = confirmedFull ? { permission_mode: mode, confirmed_full_access: true } : { permission_mode: mode };
-      await c.request('/api/codex/permission', { method: 'POST', body, timeout: 20000 });
+      const res = await c.request('/api/codex/permission', { method: 'POST', body, timeout: 20000 });
+      const nextMode = res?.permission_mode || mode;
+      status = { ...status, permission_mode: nextMode };
+      if (mcpSetup && typeof mcpSetup === 'object') {
+        mcpSetup = { ...mcpSetup, permission_mode: nextMode, writes_allowed: nextMode === 'supervised' || nextMode === 'full_access' };
+      }
       await refreshStatus();
-      notify(`AI 权限已切换为「${PERMISSION_META[mode]?.label || mode}」。`);
+      notify(`AI 权限已切换为「${PERMISSION_META[nextMode]?.label || nextMode}」。`);
     } catch (err) {
       setNote(err?.message || '切换权限模式失败', true);
     } finally {
