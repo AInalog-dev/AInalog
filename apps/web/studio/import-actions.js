@@ -375,7 +375,7 @@ export function mountImportedLayoutActions({
     if(saveDialog){try{saveDialog.close();saveDialog.remove();}catch{}saveDialog=null;}
     const rawText=getCurrentText()||imp.text||'';
     const containsPrivate=hasPrivatePaths(rawText);
-    const libs=(getLibraries()||[]).filter(l=>l&&l.id);
+    const libs=(getLibraries()||[]).filter(l=>l&&l.id&&l.origin!=='published');
 
     const dlg=document.createElement('dialog');
     dlg.className='cg-import-dialog cg-save-lib-dialog';
@@ -403,22 +403,24 @@ export function mountImportedLayoutActions({
 
     const libLabel=document.createElement('label');
     libLabel.className='cg-import-field';
-    libLabel.append(Object.assign(document.createElement('span'),{textContent:'目标电路库'}));
-    const libSel=document.createElement('select');
+    let libField;
     if(libs.length){
+      libLabel.append(Object.assign(document.createElement('span'),{textContent:'目标本机电路库'}));
+      libField=document.createElement('select');
       for(const l of libs){
         const opt=document.createElement('option');
         opt.value=l.id;
         opt.textContent=`${l.name||l.id} (${l.id})`;
-        if(l.id==='basics')opt.selected=true;
-        libSel.append(opt);
+        libField.append(opt);
       }
     }else{
-      const opt=document.createElement('option');
-      opt.value='basics';opt.textContent='basics';
-      libSel.append(opt);
+      libLabel.append(Object.assign(document.createElement('span'),{textContent:'新建本机电路库 ID（将自动创建）'}));
+      libField=document.createElement('input');
+      libField.type='text';
+      libField.value=sanitizeCellId(imp.libName||'my_circuits').toLowerCase();
+      libField.required=true;
     }
-    libLabel.append(libSel);
+    libLabel.append(libField);
 
     const cellLabel=document.createElement('label');
     cellLabel.className='cg-import-field';
@@ -471,10 +473,10 @@ export function mountImportedLayoutActions({
     form.onsubmit=async event=>{
       event.preventDefault();
       errBox.hidden=true;
-      const libraryId=libSel.value.trim();
+      const libraryId=libField.value.trim();
       const cellId=cellInput.value.trim();
       if(!libraryId||!cellId){
-        errBox.textContent='请选择目标电路库并填写有效的单元 ID。';
+        errBox.textContent='请选择或填写目标电路库及有效的单元 ID。';
         errBox.hidden=false;
         return;
       }
@@ -482,8 +484,18 @@ export function mountImportedLayoutActions({
       submitBtn.textContent='正在写入电路库…';
       try{
         const freshCat=await libraryBridge.request('catalog',{});
-        const baseCommit=freshCat?.base_commit;
+        let baseCommit=freshCat?.base_commit;
         if(!baseCommit)throw Error('未能获取当前 Git 基线提交，请先确认本机工作区状态。');
+        const existsLive=Array.isArray(freshCat?.libraries)&&freshCat.libraries.some(l=>l?.id===libraryId);
+        if(!existsLive){
+          const libKey='imp-lib-'+(globalThis.crypto?.randomUUID?.()||(Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10)));
+          const libRes=await libraryBridge.request('execute',{
+            operation:'create_library',
+            args:{library_id:libraryId,name:libraryId,description:'Created from imported schematic.',base_commit:baseCommit},
+            idempotency_key:libKey,
+          });
+          baseCommit=libRes?.commit||baseCommit;
+        }
         const finalContent=(redactCheck?.checked?sanitizeForPublicLibrary(rawText):rawText);
         const key='imp-save-'+(globalThis.crypto?.randomUUID?.()||(Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10)));
         const args={

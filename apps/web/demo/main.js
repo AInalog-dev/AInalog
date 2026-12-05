@@ -41,6 +41,7 @@ import {mountSchematicSidebar} from '../studio/sidebar.js';
 import {mountSchematicEditor} from '../studio/schematic-editor/controller.js';
 import {createSpiceOwlConnectorManager,loadSpiceOwlSession} from '../remote/spiceowl-connector.js';
 import {createSpiceOwlAdapter} from '../remote/spiceowl-adapter.js';
+import {createLibraryBridge} from '../remote/library-bridge.js';
 import {openSpiceOwlRunWaveforms,extractSpiceOwlRunDcData} from '../remote/spiceowl-waveforms.js';
 import {mountSpiceOwlPanel} from '../../../modules/simulation/spiceowl-panel.js';
 import {mountMultiStripView} from '../../../modules/waveforms/strips.js';
@@ -148,6 +149,20 @@ export async function mountStudio({ui:providedUI}={}) {
   const workflowLink=mountWorkflowLink(host);
   window.addEventListener('pagehide',()=>workflowLink.destroy(),{once:true});
   host.spiceowlConnector=createSpiceOwlConnectorManager({win:window});
+  const libraryBridge=createLibraryBridge();
+  let libraryBridgeTransport=null;
+  function syncLibraryBridge(){
+    const st=host.spiceowlConnector.getState?.();
+    const client=host.spiceowlConnector.getClient?.();
+    if(st?.connected&&client&&st?.capabilities?.local_library===true){
+      if(libraryBridge.getState().connected&&libraryBridgeTransport===client)return;
+      libraryBridgeTransport=client;
+      libraryBridge.bind(client,{supported:true});
+    }else if(libraryBridge.getState().connected||libraryBridgeTransport){
+      libraryBridgeTransport=null;
+      libraryBridge.unbind();
+    }
+  }
   let aiSlot=null,workspaceHub=null,projectImporter=null;
   host.getOnboardingSource=()=>snapshotActiveSource(doc,{hasBuffer,fileText});
   host.prepareOnboardingWaveformSlot=()=>{stopReference();onboardingWaves=true;ui.slots.waveforms.setVisible(true);};
@@ -406,12 +421,15 @@ export async function mountStudio({ui:providedUI}={}) {
   function renderCircuitSummary(){spiceowlPanel.render();}
   function renderSimulationPage(){spiceowlPanel.render();}
   const offConnectorState=host.spiceowlConnector.subscribe(()=>{
+    syncLibraryBridge();
     const connected=host.spiceowlConnector.getState().connected;
     $('studio-identity').textContent=connected?'本机已连接':'网页模式';
     spiceowlPanel.render();
     schematicSidebar?.refresh();
+    importedLayoutActions?.update?.();
     workspaceHub?.update();
   });
+  syncLibraryBridge();
   function showSpiceOwl(opts={}){
     if(opts.page)spiceowlPanel.setPage?.(opts.page);
     spiceowlPanel.render();
@@ -1232,7 +1250,7 @@ export async function mountStudio({ui:providedUI}={}) {
   libraryManager=mountLibraryManager({
     toolbar:$('studio-toolbar'),
     libraryPane:$('pane-files'),
-    bridge:null,
+    bridge:libraryBridge,
     onConnect:()=>void connectDirect(),
     onMutated:event=>{
       syncAvailableVerilogA();
@@ -1812,7 +1830,7 @@ export async function mountStudio({ui:providedUI}={}) {
   importedLayoutActions=mountImportedLayoutActions({
     getImported:()=>importedProject,
     getCurrentText:()=>host.getOnboardingSource()?.text||importedProject?.text||'',
-    libraryBridge:null,
+    libraryBridge,
     getLibraries:()=>libraryManager?.getLibraries?.()||[],
     notify:ui.notify,
     onRelayout:async({layout})=>{

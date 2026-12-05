@@ -9,6 +9,7 @@ import {
   countArchivedLocalItems,
   availableViewTypesForCell,
   normalizeLiveCatalog,
+  mergeLiveAndPublishedLibraries,
   buildCreateViewArgs,
 } from './model.js';
 import {verilogaModuleBasename} from './veriloga.js';
@@ -185,9 +186,12 @@ export function mountLibraryManager({
       },
     });
   }
+  const isWritableLibrary=lib=>Boolean(lib&&lib.origin==='working');
+  const writableLibraries=()=>data.filter(isWritableLibrary);
   function loadViewForValue(value,viewOverride,{signal}={}){
     const crossLibraryVirtual=Boolean(value.view?.virtualVerilogA&&value.view?.sourceLibraryId&&value.view.sourceLibraryId!==value.library?.id);
-    if(usingLiveCatalog&&bridgeConnected()&&!crossLibraryVirtual){
+    const isLiveLib=value?.library?.origin==='working'||(usingLiveCatalog&&value?.library?.origin!=='published');
+    if(usingLiveCatalog&&bridgeConnected()&&isLiveLib&&!crossLibraryVirtual){
       return liveViewClient(value).loadView(viewOverride,{signal});
     }
     return client.loadView(viewOverride,{signal});
@@ -196,16 +200,19 @@ export function mountLibraryManager({
     if(busy||loading||crudBusy)return;
     if(crudMode===mode){crudMode=null;crudError='';renderCrud();return;}
     const exact=selection();
+    const wLibs=writableLibraries();
+    const exactWritable=isWritableLibrary(exact.library);
     crudMode=mode;crudError='';
     if(mode==='create_library'){
       crudForm={library_id:'',name:'',description:''};
     }else if(mode==='create_cell'){
-      crudForm={library_id:exact.library?.id||data[0]?.id||'',cell_id:'',name:'',kind:'circuit',description:'',autoOpen:true};
+      if(!wLibs.length){crudMode=null;return;}
+      crudForm={library_id:(exactWritable?exact.library.id:wLibs[0].id)||'',cell_id:'',name:'',kind:'circuit',description:'',autoOpen:true};
     }else if(mode==='clone_cell'){
-      if(!exact.cell){crudMode=null;return;}
+      if(!exact.cell||!exactWritable){crudMode=null;return;}
       crudForm={source_library_id:exact.library.id,source_cell_id:exact.cell.id,library_id:exact.library.id,cell_id:exact.cell.id+'_v2',name:'',autoOpen:true};
     }else if(mode==='create_view'){
-      if(!exact.cell){crudMode=null;return;}
+      if(!exact.cell||!exactWritable){crudMode=null;return;}
       const choices=availableViewTypesForCell(exact.cell);
       const firstOpen=choices.find(c=>!c.exists);
       if(!firstOpen){crudMode=null;return;}
@@ -245,26 +252,35 @@ export function mountLibraryManager({
       }
       return;
     }
-    const execOps=new Set(liveCapabilities?.execute_operations||[]);
+    const execOps=new Set(liveCapabilities?.execute_operations||liveCapabilities?.operations||[]);
     const canExec=op=>!liveCapabilities||execOps.has(op);
+    const wLibs=writableLibraries();
+    const exactWritable=isWritableLibrary(exact.library);
     const viewChoices=exact.cell?availableViewTypesForCell(exact.cell):[];
     const hasMissingView=viewChoices.some(v=>!v.exists);
-    const addBtn=(mode,text,disabled)=>{
+    const addBtn=(mode,text,disabled,title='')=>{
       const btn=button(text,()=>openCrud(mode));
       btn.classList.toggle('is-active',crudMode===mode);
       btn.disabled=busy||loading||crudBusy||disabled;
+      if(title)btn.title=title;
       crudBar.append(btn);
     };
     addBtn('create_library','+ 新建电路库',!canExec('create_library'));
-    addBtn('create_cell','+ 新建单元',!canExec('create_cell')||!data.length);
-    addBtn('clone_cell','克隆单元',!canExec('clone_cell')||!exact.cell);
-    addBtn('create_view','+ 新建视图',!canExec('create_view')||!exact.cell||!hasMissingView);
-    if(crudMode==='clone_cell'&&(!exact.cell||exact.library?.id!==crudForm.source_library_id||exact.cell?.id!==crudForm.source_cell_id)){
-      if(exact.cell)crudForm={...crudForm,source_library_id:exact.library.id,source_cell_id:exact.cell.id,library_id:exact.library.id,cell_id:exact.cell.id+'_v2'};
+    addBtn('create_cell','+ 新建单元',!canExec('create_cell')||!wLibs.length,!wLibs.length?'请先新建一个本机电路库':'');
+    addBtn('clone_cell','克隆单元',!canExec('clone_cell')||!exact.cell||!exactWritable,exact.cell&&!exactWritable?'内置只读示例不可直接克隆，请先选择本机自建库单元':'');
+    addBtn('create_view','+ 新建视图',!canExec('create_view')||!exact.cell||!exactWritable||!hasMissingView,exact.cell&&!exactWritable?'内置只读示例不可新增视图，请先选择本机自建库单元':'');
+    if(!wLibs.length){
+      crudBar.append(el('span','本机尚无自建库，先点「+ 新建电路库」创建（内置示例库仍可直接打开）。','cg-library-crud-hint'));
+    }else if(exact.library&&!exactWritable){
+      crudBar.append(el('span','当前选中内置只读示例；切换本机自建库可克隆或新建视图。','cg-library-crud-hint'));
+    }
+    if(crudMode==='create_cell'&&!wLibs.length)crudMode=null;
+    if(crudMode==='clone_cell'&&(!exact.cell||!exactWritable||exact.library?.id!==crudForm.source_library_id||exact.cell?.id!==crudForm.source_cell_id)){
+      if(exact.cell&&exactWritable)crudForm={...crudForm,source_library_id:exact.library.id,source_cell_id:exact.cell.id,library_id:exact.library.id,cell_id:exact.cell.id+'_v2'};
       else crudMode=null;
     }
     if(crudMode==='create_view'){
-      if(!exact.cell||!hasMissingView)crudMode=null;
+      if(!exact.cell||!exactWritable||!hasMissingView)crudMode=null;
       else if(exact.library?.id!==crudForm.library_id||exact.cell?.id!==crudForm.cell_id){
         const firstOpen=viewChoices.find(c=>!c.exists);
         crudForm={...crudForm,library_id:exact.library.id,cell_id:exact.cell.id,view_id:firstOpen?.id||''};
@@ -288,8 +304,8 @@ export function mountLibraryManager({
     }else if(crudMode==='create_cell'){
       const libWrap=el('label'),libSel=el('select');
       libWrap.append(el('span','所属电路库 *'));
-      for(const lib of data)libSel.add(new Option(`${formatLibraryName(lib)} (${lib.id})`,lib.id));
-      libSel.value=data.some(l=>l.id===crudForm.library_id)?crudForm.library_id:(data[0]?.id||'');
+      for(const lib of wLibs)libSel.add(new Option(`${formatLibraryName(lib)} (${lib.id})`,lib.id));
+      libSel.value=wLibs.some(l=>l.id===crudForm.library_id)?crudForm.library_id:(wLibs[0]?.id||'');
       crudForm.library_id=libSel.value;libSel.disabled=crudBusy;
       libSel.onchange=()=>{crudForm.library_id=libSel.value;};
       libWrap.append(libSel);
@@ -314,8 +330,8 @@ export function mountLibraryManager({
       srcWrap.append(srcInput);
       const libWrap=el('label'),libSel=el('select');
       libWrap.append(el('span','目标电路库 *'));
-      for(const lib of data)libSel.add(new Option(`${formatLibraryName(lib)} (${lib.id})`,lib.id));
-      libSel.value=data.some(l=>l.id===crudForm.library_id)?crudForm.library_id:crudForm.source_library_id;
+      for(const lib of wLibs)libSel.add(new Option(`${formatLibraryName(lib)} (${lib.id})`,lib.id));
+      libSel.value=wLibs.some(l=>l.id===crudForm.library_id)?crudForm.library_id:crudForm.source_library_id;
       crudForm.library_id=libSel.value;libSel.disabled=crudBusy;
       libSel.onchange=()=>{crudForm.library_id=libSel.value;};
       libWrap.append(libSel);
@@ -960,21 +976,33 @@ export function mountLibraryManager({
     open.textContent=busy?'正在打开…':exact.view?.id==='veriloga'?'打开 Verilog-A 代码':exact.view?.id==='symbol'?'打开符号视图':exact.view?.kind==='rnl'?'打开原理图':'查看文件';open.disabled=busy||loading||crudBusy||!exact.view;
     refresh.disabled=reference.disabled=search.disabled=archiveToggle.disabled=busy||loading||crudBusy;close.disabled=busy||crudBusy;
     const hiddenArchiveNote=archivedMeta.total>0&&!archiveToggle.checked&&!search.value.trim()?`（已隐藏 ${archivedMeta.total} 项历史归档）`:'';
-    if(!busy&&!loading&&loaded)status.textContent=`${filtered.length} 个本地项目 · ${filtered.reduce((n,l)=>n+l.cells.length,0)} 个单元${hiddenArchiveNote}${usingLiveCatalog?' · 本机实时目录':''}`+(errors.length?` · ${errors.length} 个库读取失败：${errors.map(x=>x.name+'：'+x.message).join('；')}`:'');
+    status.title=usingLiveCatalog?(liveCapabilities?.workspace_dir||''):'';
+    if(!busy&&!loading&&loaded){
+      const writableCount=writableLibraries().length;
+      if(usingLiveCatalog&&!data.length&&!search.value.trim()&&!errors.length){
+        status.textContent='当前本机电路库工作区为空，可点击「+ 新建电路库」创建，或点击「打开 5T-OTA」查看内置示例。';
+      }else{
+        const liveTag=usingLiveCatalog?` · 本机实时目录（${writableCount} 个可写库）`:'';
+        status.textContent=`${filtered.length} 个本地项目 · ${filtered.reduce((n,l)=>n+l.cells.length,0)} 个单元${hiddenArchiveNote}${liveTag}`+(errors.length?` · ${errors.length} 个库读取失败：${errors.map(x=>x.name+'：'+x.message).join('；')}`:'');
+      }
+    }
     if(activeScope==='remote')renderRemotePane();
   }
   async function load({force=false}={}){
     if(busy||disposed||(loading&&!force))return;hidePreview();request?.abort();request=new AbortController();loading=true;status.textContent=bridgeConnected()?'读取本机电路库目录…':'读取已发布的库目录…';render();
     try{
       if(bridgeConnected()){
-        const [cap,liveCat]=await Promise.all([bridge.request('capability',{}),bridge.request('catalog',{})]);
+        const pubPromise=publishedFallback?Promise.resolve({libraries:publishedFallback,errors:[]}):client.load({signal:request.signal}).catch(()=>({libraries:[],errors:[]}));
+        const [cap,liveCat,pubResult]=await Promise.all([bridge.request('capability',{}),bridge.request('catalog',{}),pubPromise]);
         if(disposed||request.signal.aborted)return;
-        const normalized=normalizeLiveCatalog(liveCat,publishedFallback||(usingLiveCatalog?[]:data));
-        data=normalized.libraries;errors=[];loaded=true;usingLiveCatalog=true;liveBaseCommit=normalized.baseCommit;liveCapabilities=cap;
+        if(pubResult?.libraries?.length)publishedFallback=pubResult.libraries;
+        const normalized=normalizeLiveCatalog(liveCat,publishedFallback||[]);
+        data=mergeLiveAndPublishedLibraries(normalized.libraries,publishedFallback||[]);
+        errors=[];loaded=true;usingLiveCatalog=true;liveBaseCommit=normalized.baseCommit;liveCapabilities=cap;
       }else{
         const result=await client.load({signal:request.signal});
         if(disposed||request.signal.aborted)return;
-        data=result.libraries;errors=result.errors;loaded=true;usingLiveCatalog=false;liveBaseCommit=null;liveCapabilities=null;publishedFallback=result.libraries;
+        data=result.libraries.map(lib=>({...lib,origin:'published'}));errors=result.errors;loaded=true;usingLiveCatalog=false;liveBaseCommit=null;liveCapabilities=null;publishedFallback=result.libraries;
       }
     }
     catch(error){if(!disposed&&!request.signal.aborted){data=[];loaded=false;usingLiveCatalog=false;liveBaseCommit=null;liveCapabilities=null;status.textContent='库目录暂不可用：'+error.message+' 5T-OTA 示例仍可使用。';}}
@@ -1024,7 +1052,8 @@ export function mountLibraryManager({
       }
       return false;
     }
-    const openMeta={origin:usingLiveCatalog?'working':'published',base_commit:liveBaseCommit};
+    const isLiveOrigin=value.library?.origin==='working'||(usingLiveCatalog&&value.library?.origin!=='published');
+    const openMeta={origin:isLiveOrigin?'working':'published',base_commit:isLiveOrigin?liveBaseCommit:null};
     if((value.view.id==='veriloga'||value.view.kind==='veriloga')&&typeof onOpenVerilogA==='function'){
       request?.abort();request=new AbortController();busy=true;status.textContent=`读取 Verilog-A 模型 ${value.view.entry.split('/').pop()}…`;render();
       let errorText='',result=false;
@@ -1115,8 +1144,12 @@ export function mountLibraryManager({
   function resolveLiveCellForPath(path,{libraryId=null,cellId=null}={}){
     const target=String(path||'').replace(/^\/+/,'');
     if(!target)return null;
-    if(libraryId&&cellId)return {library_id:libraryId,cell_id:cellId};
-    for(const lib of data){
+    if(libraryId&&cellId){
+      const matchedLib=data.find(l=>l.id===libraryId);
+      if(matchedLib&&matchedLib.origin==='published')return null;
+      return {library_id:libraryId,cell_id:cellId};
+    }
+    for(const lib of writableLibraries()){
       if(libraryId&&lib.id!==libraryId)continue;
       for(const cell of lib.cells||[]){
         const dir=(cell.directory||'').replace(/\/+$/,'')+'/';
