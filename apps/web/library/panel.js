@@ -11,6 +11,8 @@ import {
   normalizeLiveCatalog,
   mergeLiveAndPublishedLibraries,
   buildCreateViewArgs,
+  isManifestView,
+  buildDeleteArgs,
 } from './model.js';
 import {verilogaModuleBasename} from './veriloga.js';
 
@@ -104,6 +106,8 @@ export function mountLibraryManager({
   let selected={library:null,cell:null,view:null},selectionKey='';
   let usingLiveCatalog=false,liveBaseCommit=null,liveCapabilities=null,publishedFallback=null;
   let crudMode=null,crudBusy=false,crudError='',crudForm={};
+  let deletePreview=null,deletePreviewLoading=false,deletePreviewError='',deletePreviewSeq=0;
+  const isDeleteMode=mode=>mode==='delete_library'||mode==='delete_cell'||mode==='delete_view';
   const bridgeConnected=()=>bridge?.getState?.()?.connected===true;
   const remoteConnected=()=>Boolean(remoteLibrary?.isConnected?.());
 
@@ -196,8 +200,31 @@ export function mountLibraryManager({
     }
     return client.loadView(viewOverride,{signal});
   }
+  async function loadDeletePreview(mode,target){
+    const seq=++deletePreviewSeq;
+    deletePreview=null;deletePreviewError='';deletePreviewLoading=true;
+    renderCrud(selection());
+    const scope=mode==='delete_library'?'library':mode==='delete_cell'?'cell':'view';
+    const reqArgs={scope,library_id:target.library_id};
+    if(scope!=='library')reqArgs.cell_id=target.cell_id;
+    if(scope==='view')reqArgs.view_id=target.view_id;
+    try{
+      const res=await bridge.request('delete_preview',reqArgs);
+      if(seq!==deletePreviewSeq||disposed||crudMode!==mode)return;
+      deletePreview=res;
+    }catch(error){
+      if(seq!==deletePreviewSeq||disposed||crudMode!==mode)return;
+      deletePreviewError=error?.message||String(error);
+    }finally{
+      if(seq===deletePreviewSeq&&!disposed){
+        deletePreviewLoading=false;
+        renderCrud(selection());
+      }
+    }
+  }
   function openCrud(mode){
     if(busy||loading||crudBusy)return;
+    deletePreviewSeq++;deletePreview=null;deletePreviewError='';deletePreviewLoading=false;
     if(crudMode===mode){crudMode=null;crudError='';renderCrud();return;}
     const exact=selection();
     const wLibs=writableLibraries();
@@ -209,14 +236,29 @@ export function mountLibraryManager({
       if(!wLibs.length){crudMode=null;return;}
       crudForm={library_id:(exactWritable?exact.library.id:wLibs[0].id)||'',cell_id:'',name:'',kind:'circuit',description:'',autoOpen:true};
     }else if(mode==='clone_cell'){
-      if(!exact.cell||!exactWritable){crudMode=null;return;}
+      if(!exact.cell||!exactWritable||exact.cell.builtinReference){crudMode=null;return;}
       crudForm={source_library_id:exact.library.id,source_cell_id:exact.cell.id,library_id:exact.library.id,cell_id:exact.cell.id+'_v2',name:'',autoOpen:true};
     }else if(mode==='create_view'){
-      if(!exact.cell||!exactWritable){crudMode=null;return;}
+      if(!exact.cell||!exactWritable||exact.cell.builtinReference){crudMode=null;return;}
       const choices=availableViewTypesForCell(exact.cell);
       const firstOpen=choices.find(c=>!c.exists);
       if(!firstOpen){crudMode=null;return;}
       crudForm={library_id:exact.library.id,cell_id:exact.cell.id,view_id:firstOpen.id,label:'',filename:'',level:'',autoOpen:true};
+    }else if(mode==='delete_library'){
+      if(!exact.library||!exactWritable){crudMode=null;return;}
+      crudForm={library_id:exact.library.id,library_name:formatLibraryName(exact.library),acknowledged:false};
+      void loadDeletePreview(mode,crudForm);
+      return;
+    }else if(mode==='delete_cell'){
+      if(!exact.cell||!exactWritable||exact.cell.builtinReference){crudMode=null;return;}
+      crudForm={library_id:exact.library.id,library_name:formatLibraryName(exact.library),cell_id:exact.cell.id,cell_name:exact.cell.name||exact.cell.id,acknowledged:false};
+      void loadDeletePreview(mode,crudForm);
+      return;
+    }else if(mode==='delete_view'){
+      if(!exact.cell||!exactWritable||exact.cell.builtinReference||!isManifestView(exact.cell,exact.view)){crudMode=null;return;}
+      crudForm={library_id:exact.library.id,library_name:formatLibraryName(exact.library),cell_id:exact.cell.id,cell_name:exact.cell.name||exact.cell.id,view_id:exact.view.id,view_label:formatViewLabel(exact.view),acknowledged:false};
+      void loadDeletePreview(mode,crudForm);
+      return;
     }
     renderCrud();
   }
@@ -267,33 +309,127 @@ export function mountLibraryManager({
     };
     addBtn('create_library','+ 新建电路库',!canExec('create_library'));
     addBtn('create_cell','+ 新建单元',!canExec('create_cell')||!wLibs.length,!wLibs.length?'请先新建一个本机电路库':'');
-    addBtn('clone_cell','克隆单元',!canExec('clone_cell')||!exact.cell||!exactWritable,exact.cell&&!exactWritable?'内置只读示例不可直接克隆，请先选择本机自建库单元':'');
-    addBtn('create_view','+ 新建视图',!canExec('create_view')||!exact.cell||!exactWritable||!hasMissingView,exact.cell&&!exactWritable?'内置只读示例不可新增视图，请先选择本机自建库单元':'');
+    addBtn('clone_cell','克隆单元',!canExec('clone_cell')||!exact.cell||!exactWritable||Boolean(exact.cell?.builtinReference),exact.cell&&(!exactWritable||exact.cell?.builtinReference)?'内置只读示例不可直接克隆，请先选择本机自建库单元':'');
+    addBtn('create_view','+ 新建视图',!canExec('create_view')||!exact.cell||!exactWritable||Boolean(exact.cell?.builtinReference)||!hasMissingView,exact.cell&&(!exactWritable||exact.cell?.builtinReference)?'内置只读示例不可新增视图，请先选择本机自建库单元':'');
+    crudBar.append(el('span',undefined,'cg-library-crud-sep'));
+    const addDangerBtn=(mode,text,disabled,title='')=>{
+      const btn=button(text,()=>openCrud(mode));
+      btn.classList.add('cg-library-crud-danger');
+      btn.classList.toggle('is-active',crudMode===mode);
+      btn.disabled=busy||loading||crudBusy||disabled;
+      if(title)btn.title=title;
+      crudBar.append(btn);
+    };
+    const isRealView=isManifestView(exact.cell,exact.view);
+    addDangerBtn('delete_view','删除视图',!canExec('delete_view')||!exact.cell||!exactWritable||Boolean(exact.cell?.builtinReference)||!isRealView,!exactWritable||exact.cell?.builtinReference?'内置只读示例不可删除':!isRealView?'请选择真实存在的视图（内嵌/虚拟视图需编辑源码）':'');
+    addDangerBtn('delete_cell','删除单元',!canExec('delete_cell')||!exact.cell||!exactWritable||Boolean(exact.cell?.builtinReference),exact.cell&&(!exactWritable||exact.cell?.builtinReference)?'内置只读示例不可删除':'');
+    addDangerBtn('delete_library','删除电路库',!canExec('delete_library')||!exact.library||!exactWritable,exact.library&&!exactWritable?'内置只读示例库不可删除':'');
     if(!wLibs.length){
       crudBar.append(el('span','本机尚无自建库，先点「+ 新建电路库」创建（内置示例库仍可直接打开）。','cg-library-crud-hint'));
     }else if(exact.library&&!exactWritable){
-      crudBar.append(el('span','当前选中内置只读示例；切换本机自建库可克隆或新建视图。','cg-library-crud-hint'));
+      crudBar.append(el('span','当前选中内置只读示例；切换本机自建库可克隆、新建或删除。','cg-library-crud-hint'));
     }
     if(crudMode==='create_cell'&&!wLibs.length)crudMode=null;
-    if(crudMode==='clone_cell'&&(!exact.cell||!exactWritable||exact.library?.id!==crudForm.source_library_id||exact.cell?.id!==crudForm.source_cell_id)){
-      if(exact.cell&&exactWritable)crudForm={...crudForm,source_library_id:exact.library.id,source_cell_id:exact.cell.id,library_id:exact.library.id,cell_id:exact.cell.id+'_v2'};
+    if(crudMode==='clone_cell'&&(!exact.cell||!exactWritable||exact.cell.builtinReference||exact.library?.id!==crudForm.source_library_id||exact.cell?.id!==crudForm.source_cell_id)){
+      if(exact.cell&&exactWritable&&!exact.cell.builtinReference)crudForm={...crudForm,source_library_id:exact.library.id,source_cell_id:exact.cell.id,library_id:exact.library.id,cell_id:exact.cell.id+'_v2'};
       else crudMode=null;
     }
     if(crudMode==='create_view'){
-      if(!exact.cell||!exactWritable||!hasMissingView)crudMode=null;
+      if(!exact.cell||!exactWritable||exact.cell.builtinReference||!hasMissingView)crudMode=null;
       else if(exact.library?.id!==crudForm.library_id||exact.cell?.id!==crudForm.cell_id){
         const firstOpen=viewChoices.find(c=>!c.exists);
         crudForm={...crudForm,library_id:exact.library.id,cell_id:exact.cell.id,view_id:firstOpen?.id||''};
       }
     }
+    if(isDeleteMode(crudMode)){
+      const targetMismatch=
+        (crudMode==='delete_library'&&(!exact.library||!exactWritable||exact.library.id!==crudForm.library_id))||
+        (crudMode==='delete_cell'&&(!exact.cell||!exactWritable||exact.cell.builtinReference||exact.library?.id!==crudForm.library_id||exact.cell.id!==crudForm.cell_id))||
+        (crudMode==='delete_view'&&(!exact.cell||!exactWritable||exact.cell.builtinReference||!isRealView||exact.library?.id!==crudForm.library_id||exact.cell.id!==crudForm.cell_id||exact.view.id!==crudForm.view_id));
+      if(targetMismatch){
+        crudMode=null;deletePreview=null;deletePreviewError='';deletePreviewLoading=false;deletePreviewSeq++;
+      }
+    }
+    crudDrawer.classList.toggle('is-danger',isDeleteMode(crudMode));
     if(!crudMode){crudDrawer.hidden=true;return;}
     crudDrawer.hidden=false;
     const headRow=el('div',undefined,'cg-library-crud-head');
-    const titles={create_library:'新建电路库 (New Library)',create_cell:'新建单元 (New Cell)',clone_cell:'克隆单元 (Clone Cell)',create_view:'新建视图 (New View)'};
+    const titles={create_library:'新建电路库 (New Library)',create_cell:'新建单元 (New Cell)',clone_cell:'克隆单元 (Clone Cell)',create_view:'新建视图 (New View)',delete_library:'删除电路库 (Delete Library)',delete_cell:'删除单元 (Delete Cell)',delete_view:'删除视图 (Delete View)'};
     headRow.append(el('strong',titles[crudMode]));
-    const cancelTop=button('取消',()=>{crudMode=null;crudError='';renderCrud();});cancelTop.disabled=crudBusy;
+    const cancelTop=button('取消',()=>{crudMode=null;crudError='';deletePreview=null;deletePreviewError='';deletePreviewLoading=false;deletePreviewSeq++;renderCrud();});cancelTop.disabled=crudBusy;
     headRow.append(cancelTop);
     crudDrawer.append(headRow);
+    if(isDeleteMode(crudMode)){
+      const targetDesc=crudMode==='delete_library'
+        ?`目标电路库：${crudForm.library_name} (${crudForm.library_id})`
+        :crudMode==='delete_cell'
+          ?`目标单元：${crudForm.library_name} / ${crudForm.cell_name} (${crudForm.library_id}/${crudForm.cell_id})`
+          :`目标视图：${crudForm.library_name} / ${crudForm.cell_name} / ${crudForm.view_label} (${crudForm.library_id}/${crudForm.cell_id}/${crudForm.view_id})`;
+      crudDrawer.append(el('p',targetDesc,'cg-library-crud-hint'));
+      const reasonLabels={manifest_file:'清单引用',netlist_include:'网表 include',subckt_instance:'子电路实例化'};
+      const hasDeps=(deletePreview?.total_dependents||0)>0;
+      const warnBox=el('div',undefined,'cg-library-crud-warning'+(hasDeps?' has-deps':''));
+      if(deletePreviewLoading){
+        warnBox.append(el('strong','正在扫描工作区内的跨单元引用依赖…'));
+      }else if(deletePreviewError){
+        warnBox.classList.add('has-deps');
+        warnBox.append(el('strong','⚠ 无法完成依赖扫描：'+deletePreviewError),el('p','遵循 Virtuoso Library Manager 管理方式：系统不对未检测到的依赖关系损坏负责；请确认影响后再继续。'));
+        const retryBtn=button('重试扫描',()=>void loadDeletePreview(crudMode,crudForm));
+        retryBtn.disabled=crudBusy;
+        warnBox.append(retryBtn);
+      }else if(deletePreview){
+        warnBox.append(el('strong',hasDeps?`⚠ 检测到 ${deletePreview.total_dependents} 处跨单元引用依赖（Virtuoso 仅警告策略）`:'Virtuoso 依赖警告说明'));
+        if(hasDeps&&Array.isArray(deletePreview.dependents)){
+          const list=el('ul',undefined,'cg-library-crud-dep-list');
+          const shown=deletePreview.dependents.slice(0,12);
+          for(const dep of shown){
+            const reasons=(dep.reasons||[]).map(r=>reasonLabels[r]||r).join('、');
+            const matched=(dep.matched||[]).slice(0,2).join(', ');
+            list.append(el('li',`${dep.library_id} / ${dep.cell_id} [${dep.view_id}] · ${reasons}${matched?` (${matched})`:''}`));
+          }
+          if(deletePreview.total_dependents>shown.length){
+            list.append(el('li',`… 以及其余 ${deletePreview.total_dependents-shown.length} 处引用`));
+          }
+          warnBox.append(list);
+        }
+        warnBox.append(el('p',deletePreview.warning));
+      }
+      crudDrawer.append(warnBox);
+      if(deletePreview){
+        const metaParts=[];
+        if(crudMode==='delete_library'&&Number.isFinite(deletePreview.affected_cells_count)){
+          metaParts.push(`包含 ${deletePreview.affected_cells_count} 个单元`);
+        }
+        const delFiles=Array.isArray(deletePreview.files_to_delete)?deletePreview.files_to_delete:[];
+        metaParts.push(`将移除 ${delFiles.length} 个已追踪文件`);
+        const keptFiles=Array.isArray(deletePreview.preserved_shared_files)?deletePreview.preserved_shared_files:[];
+        if(keptFiles.length)metaParts.push(`保留 ${keptFiles.length} 个与其他视图共享的文件`);
+        crudDrawer.append(el('p',metaParts.join(' · '),'cg-library-crud-hint'));
+        if(delFiles.length){
+          const fileBox=el('div',undefined,'cg-library-crud-files');
+          fileBox.textContent=delFiles.slice(0,8).join('\n')+(delFiles.length>8?`\n… 以及其余 ${delFiles.length-8} 个文件`:'');
+          crudDrawer.append(fileBox);
+        }
+      }
+      if(crudError)crudDrawer.append(el('p',crudError,'cg-library-crud-error'));
+      const actionsRow=el('div',undefined,'cg-library-crud-actions');
+      const needsAck=crudMode==='delete_library'||hasDeps||Boolean(deletePreviewError);
+      if(needsAck){
+        const ackLabel=el('label',undefined,'cg-library-crud-check'),ackChk=document.createElement('input');
+        ackChk.type='checkbox';ackChk.checked=Boolean(crudForm.acknowledged);ackChk.disabled=crudBusy||deletePreviewLoading;
+        ackChk.onchange=()=>{crudForm.acknowledged=ackChk.checked;renderCrud(selection());};
+        ackLabel.append(ackChk,document.createTextNode('我已知晓删除后果，且系统不对其他单元的依赖关系损坏负责'));
+        actionsRow.append(ackLabel);
+      }else{
+        actionsRow.append(el('span','删除将提交至当前本地 Git 分支（可通过 Git 历史恢复）。','cg-library-crud-hint'));
+      }
+      const submitBtn=el('button',crudBusy?'删除中…':'确认删除并提交','cg-library-crud-submit is-danger');
+      submitBtn.type='submit';submitBtn.disabled=crudBusy||deletePreviewLoading||(needsAck&&!crudForm.acknowledged);
+      actionsRow.append(submitBtn);
+      crudDrawer.append(actionsRow);
+      crudDrawer.onsubmit=event=>{event.preventDefault();void submitCrud();};
+      return;
+    }
     const grid=el('div',undefined,'cg-library-crud-grid');
     if(crudMode==='create_library'){
       grid.append(
@@ -409,6 +545,13 @@ export function mountLibraryManager({
         targetCell=String(crudForm.cell_id||'').trim();
         targetView=String(crudForm.view_id||'').trim();
         buildCreateViewArgs({libraryId:targetLib,cellId:targetCell,viewId:targetView,baseCommit:'0'.repeat(40),label:crudForm.label,filename:crudForm.filename,level:crudForm.level});
+      }else if(isDeleteMode(mode)){
+        const scope=mode==='delete_library'?'library':mode==='delete_cell'?'cell':'view';
+        targetLib=String(crudForm.library_id||'').trim();
+        targetCell=String(crudForm.cell_id||'').trim();
+        targetView=String(crudForm.view_id||'').trim();
+        buildDeleteArgs({scope,libraryId:targetLib,cellId:targetCell,viewId:targetView,baseCommit:'0'.repeat(40)});
+        autoOpen=false;
       }
       crudBusy=true;render();
       const freshCat=await bridge.request('catalog',{});
@@ -427,15 +570,23 @@ export function mountLibraryManager({
         if(nm)args.name=nm;
       }else if(mode==='create_view'){
         args=buildCreateViewArgs({libraryId:targetLib,cellId:targetCell,viewId:targetView,baseCommit,label:crudForm.label,filename:crudForm.filename,level:crudForm.level});
+      }else if(isDeleteMode(mode)){
+        const scope=mode==='delete_library'?'library':mode==='delete_cell'?'cell':'view';
+        args=buildDeleteArgs({scope,libraryId:targetLib,cellId:targetCell,viewId:targetView,baseCommit}).args;
       }
       const key='lm-'+operation+'-'+(globalThis.crypto?.randomUUID?.()||(Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10)));
       const result=await bridge.request('execute',{operation,args,idempotency_key:key});
-      crudMode=null;crudError='';crudBusy=false;
+      crudMode=null;crudError='';crudBusy=false;deletePreview=null;deletePreviewError='';deletePreviewLoading=false;deletePreviewSeq++;
+      if(isDeleteMode(mode))hidePreview();
       await load({force:true});
-      selected={library:targetLib||selected.library,cell:targetCell||null,view:targetView||null};
+      if(operation==='delete_library')selected={library:null,cell:null,view:null};
+      else if(operation==='delete_cell')selected={library:targetLib||null,cell:null,view:null};
+      else if(operation==='delete_view')selected={library:targetLib||null,cell:targetCell||null,view:null};
+      else selected={library:targetLib||selected.library,cell:targetCell||null,view:targetView||null};
       render();
       onMutated?.({operation,result,args});
-      const msg=operation==='create_library'?`已创建电路库 ${targetLib}。`:operation==='create_cell'?`已在 ${targetLib} 创建单元 ${targetCell}。`:operation==='clone_cell'?`已克隆单元到 ${targetLib}/${targetCell}。`:`已在 ${targetLib}/${targetCell} 创建视图 ${targetView}。`;
+      const depNote=result?.total_dependents>0?`（提示：另有 ${result.total_dependents} 处跨单元引用未自动修改）`:'';
+      const msg=operation==='create_library'?`已创建电路库 ${targetLib}。`:operation==='create_cell'?`已在 ${targetLib} 创建单元 ${targetCell}。`:operation==='clone_cell'?`已克隆单元到 ${targetLib}/${targetCell}。`:operation==='create_view'?`已在 ${targetLib}/${targetCell} 创建视图 ${targetView}。`:operation==='delete_library'?`已删除电路库 ${targetLib}${depNote}。`:operation==='delete_cell'?`已从 ${targetLib} 删除单元 ${targetCell}${depNote}。`:`已从 ${targetLib}/${targetCell} 删除视图 ${targetView}${depNote}。`;
       notify(msg);
       if(autoOpen&&operation!=='create_library'){
         const opened=selection();
@@ -1130,7 +1281,7 @@ export function mountLibraryManager({
   });
   const offMutation=bridge?.subscribeMutation?.(event=>{
     if(disposed||crudBusy)return;
-    if(['create_library','create_cell','clone_cell','create_view','create_branch','switch_branch','restore'].includes(event?.operation)){
+    if(['create_library','create_cell','clone_cell','create_view','delete_library','delete_cell','delete_view','create_branch','switch_branch','restore'].includes(event?.operation)){
       loaded=false;if(dialog.open)void load({force:true});
     }
   });

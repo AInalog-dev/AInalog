@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createLibraryClient,repositoryPath,validateCatalog,validateLibrary,filterLibraries,classifyLibraryHierarchy,primaryProjectEntry,formatLibraryName,formatViewLabel,displayViewsForCell,isArchivedLibrary,isArchivedCell,visibleLibraries,prepareLocalLibraries,countArchivedLocalItems,BUILTIN_FIVE_T_OTA_CELL,LIBRARY_VIEW_TYPES,availableViewTypesForCell,normalizeLiveCatalog,buildCreateViewArgs} from '../../apps/web/library/model.js';
+import {createLibraryClient,repositoryPath,validateCatalog,validateLibrary,filterLibraries,classifyLibraryHierarchy,primaryProjectEntry,formatLibraryName,formatViewLabel,displayViewsForCell,isArchivedLibrary,isArchivedCell,visibleLibraries,prepareLocalLibraries,countArchivedLocalItems,BUILTIN_FIVE_T_OTA_CELL,LIBRARY_VIEW_TYPES,availableViewTypesForCell,normalizeLiveCatalog,buildCreateViewArgs,isManifestView,buildDeleteArgs} from '../../apps/web/library/model.js';
 const entry='lib/synthetic/cell/schematic/view.scs',dependency='lib/synthetic/cell/schematic/support/circuit.scs';
 const view={id:'schematic',label:'Synthetic native schematic',kind:'rnl',entry,files:[entry,dependency],level:'@top'};
 const library={schema:'circuitgit.library.v1',id:'synthetic',name:'Synthetic library',description:'Test only',cells:[{id:'cell',name:'Synthetic cell',kind:'circuit',directory:'lib/synthetic/cell',readme:'lib/synthetic/cell/README.md',project_id:null,requires_external_models:false,views:[view,{id:'docs',label:'Readme',kind:'markdown',entry:'lib/synthetic/cell/README.md',files:['lib/synthetic/cell/README.md']}]}]};
@@ -201,4 +201,34 @@ test('prepareLocalLibraries places built-in 5T-OTA in basics and archives rc-smo
   const withArch=prepareLocalLibraries(raw,{includeArchived:true,includeBuiltinReference:true});
   assert.equal(withArch.length,4);
   assert.deepEqual(withArch.find(l=>l.id==='basics').cells.map(c=>c.id),['five-t-ota','rc-smoke','cmos-inverter']);
+});
+
+test('isManifestView excludes virtual views and buildDeleteArgs validates delete scopes',()=>{
+  const cell={
+    id:'ota',
+    views:[
+      {id:'schematic',kind:'rnl',entry:'lib/demo/ota/schematic/ota.scs',files:['lib/demo/ota/schematic/ota.scs']},
+    ],
+  };
+  assert.equal(isManifestView(cell,cell.views[0]),true);
+  assert.equal(isManifestView(cell,{id:'symbol',kind:'rnl',virtualSymbol:true,backingViewId:'schematic'}),false);
+  assert.equal(isManifestView(cell,{id:'veriloga',kind:'veriloga',virtualVerilogA:true}),false);
+  assert.equal(isManifestView(cell,{id:'docs',kind:'markdown'}),false);
+
+  const commit='c'.repeat(40);
+  assert.deepEqual(buildDeleteArgs({scope:'library',libraryId:'demo',baseCommit:commit}),{
+    operation:'delete_library',
+    args:{library_id:'demo',base_commit:commit},
+  });
+  assert.deepEqual(buildDeleteArgs({scope:'cell',libraryId:'demo',cellId:'ota',baseCommit:commit}),{
+    operation:'delete_cell',
+    args:{library_id:'demo',cell_id:'ota',base_commit:commit},
+  });
+  assert.deepEqual(buildDeleteArgs({scope:'view',libraryId:'demo',cellId:'ota',viewId:'schematic',baseCommit:commit}),{
+    operation:'delete_view',
+    args:{library_id:'demo',cell_id:'ota',view_id:'schematic',base_commit:commit},
+  });
+  assert.throws(()=>buildDeleteArgs({scope:'view',libraryId:'demo',cellId:'ota',baseCommit:commit}),/视图 ID/);
+  assert.throws(()=>buildDeleteArgs({scope:'cell',libraryId:'demo',baseCommit:commit}),/单元 ID/);
+  assert.throws(()=>buildDeleteArgs({scope:'unknown',libraryId:'demo',baseCommit:commit}),/不支持/);
 });

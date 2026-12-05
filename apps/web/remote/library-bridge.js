@@ -1,6 +1,6 @@
 // The paired SpiceOwl Connector owns its credential. This bridge accepts only finite local library operations.
-const reads = new Set(['capability', 'catalog', 'describe', 'read_file', 'receipt', 'branches']);
-const writes = new Set(['create_library', 'create_cell', 'clone_cell', 'create_view']);
+const reads = new Set(['capability', 'catalog', 'describe', 'read_file', 'receipt', 'branches', 'delete_preview']);
+const writes = new Set(['create_library', 'create_cell', 'clone_cell', 'create_view', 'delete_library', 'delete_cell', 'delete_view']);
 const complete = result => ['complete', 'completed', 'succeeded'].includes(result?.state || result?.status);
 
 export function createLibraryBridge({ prefix = '/api/library' } = {}) {
