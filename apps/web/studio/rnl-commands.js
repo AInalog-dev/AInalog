@@ -131,13 +131,27 @@ export function resolveSchematicShortcut(e, { typing = false } = {}) {
   return null;
 }
 
-const PAN_STEP = 60;
-const PAN_KEYS = {
-  ArrowLeft: [PAN_STEP, 0],
-  ArrowRight: [-PAN_STEP, 0],
-  ArrowUp: [0, PAN_STEP],
-  ArrowDown: [0, -PAN_STEP],
-};
+/**
+ * Resolve an arrow-key event to `{ dx, dy, fraction }` for `drawing.js#pan(dx, dy, fraction)`,
+ * or null when the event should not pan the schematic canvas.
+ * Pure helper exported for unit testing.
+ */
+export function resolveSchematicPan(e, { typing = false } = {}) {
+  if (!e || e.defaultPrevented || e.isComposing || e.keyCode === 229) return null;
+  if (typing || e.ctrlKey || e.metaKey || e.altKey) return null;
+  const dir = {
+    ArrowLeft: [-1, 0],
+    ArrowRight: [1, 0],
+    ArrowUp: [0, -1],
+    ArrowDown: [0, 1],
+  }[e.key];
+  if (!dir) return null;
+  return {
+    dx: dir[0],
+    dy: dir[1],
+    fraction: e.shiftKey ? 0.3 : 0.1,
+  };
+}
 
 function isTypingTarget(target) {
   if (!target) return false;
@@ -184,12 +198,13 @@ export function startStudioCommands() {
       return;
     }
 
-    if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && PAN_KEYS[e.key]) {
+    const panMove = resolveSchematicPan(e, { typing });
+    if (panMove) {
       const inCanvasContext = !e.target?.closest?.('.wf-panel, .cd-ms-root, .cg-so-panel, .cg-so-ai, .sidebar, dialog');
       if (!inCanvasContext) return;
-      const [dx, dy] = PAN_KEYS[e.key];
-      pan(dx, dy);
-      e.preventDefault();
+      if (pan(panMove.dx, panMove.dy, panMove.fraction)) {
+        e.preventDefault();
+      }
     }
   });
 }
