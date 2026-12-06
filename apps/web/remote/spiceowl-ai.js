@@ -288,6 +288,10 @@ export function mountSpiceOwlAiPanel(container, {
   let followBottom = true;
   let hasUnseenUpdate = false;
   let programmaticScroll = false;
+  // After an explicit "回到最新消息" click, keep re-checking bottom for a short
+  // window so content that lands a frame or two later cannot leave the view
+  // stranded above the latest message.
+  let scrollHoldUntil = 0;
   let lastTailSig = '';
   let saveThreadsTimer = null;
   let lastHeaderSig = '';
@@ -350,11 +354,50 @@ export function mountSpiceOwlAiPanel(container, {
     jumpLatestBtn.textContent = hasUnseenUpdate ? '↓ 有新消息 · 回到底部' : '↓ 回到最新消息';
   }
 
+  function captureScrollAnchor() {
+    if (typeof transcript.getBoundingClientRect !== 'function') return null;
+    const host = transcript.getBoundingClientRect();
+    if (!host) return null;
+    for (const [id, rec] of itemNodeMap.entries()) {
+      const node = rec?.el;
+      if (!node || typeof node.getBoundingClientRect !== 'function') continue;
+      const rect = node.getBoundingClientRect();
+      if (rect && rect.bottom > host.top + 1) return { id, offset: rect.top - host.top };
+    }
+    return null;
+  }
+
+  function restoreScrollAnchor(anchor) {
+    if (!anchor || typeof transcript.getBoundingClientRect !== 'function') return;
+    const rec = itemNodeMap.get(anchor.id);
+    const node = rec?.el;
+    if (!node || typeof node.getBoundingClientRect !== 'function') return;
+    const host = transcript.getBoundingClientRect();
+    const rect = node.getBoundingClientRect();
+    if (!host || !rect) return;
+    const delta = (rect.top - host.top) - anchor.offset;
+    if (Math.abs(delta) < 1) return;
+    programmaticScroll = true;
+    transcript.scrollTop = (Number(transcript.scrollTop) || 0) + delta;
+    programmaticScroll = false;
+  }
+
   function snapTranscriptToBottom() {
     if (destroyed || !followBottom || connectMode === 'mcp') return;
     programmaticScroll = true;
     transcript.scrollTop = Number(transcript.scrollHeight) || 0;
     programmaticScroll = false;
+    if (scrollHoldUntil > Date.now() && typeof setTimeout === 'function') {
+      // Late-arriving content must not strand the reader above the newest message.
+      setTimeout(() => {
+        if (destroyed || !followBottom || connectMode === 'mcp') return;
+        if (isTranscriptNearBottom()) return;
+        programmaticScroll = true;
+        transcript.scrollTop = Number(transcript.scrollHeight) || 0;
+        programmaticScroll = false;
+        updateJumpLatestButton();
+      }, 160);
+    }
   }
 
   function scheduleSnapTranscriptToBottom() {
@@ -381,6 +424,7 @@ export function mountSpiceOwlAiPanel(container, {
   jumpLatestBtn.onclick = () => {
     followBottom = true;
     hasUnseenUpdate = false;
+    scrollHoldUntil = Date.now() + 900;
     scheduleSnapTranscriptToBottom();
     updateJumpLatestButton();
   };
@@ -1554,6 +1598,11 @@ export function mountSpiceOwlAiPanel(container, {
     const prevScrollHeight = Number(transcript.scrollHeight) || 0;
     const prevScrollTop = Number(transcript.scrollTop) || 0;
     const wasNearBottom = isTranscriptNearBottom();
+    // While the reader is scrolled away from the bottom, pin the viewport to the same
+    // message so appends, prunes, or rebuilds cannot slide the content underneath them.
+    const viewAnchor = (!switchedThread && hadItems && !followBottom && !preserveScroll && !forceFollowBottom)
+      ? captureScrollAnchor()
+      : null;
 
     if (!items.length) {
       renderedThreadId = curId;
@@ -1639,6 +1688,8 @@ export function mountSpiceOwlAiPanel(container, {
         }
       }
     }
+
+    if (viewAnchor) restoreScrollAnchor(viewAnchor);
 
     const tailItem = visibleItems[visibleItems.length - 1] || null;
     const nextTailSig = tailItem ? `${curId}|${items.length}|${tailItem.id}|${itemRenderSig(tailItem)}` : `${curId}|0`;

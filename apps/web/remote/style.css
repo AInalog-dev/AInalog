@@ -665,6 +665,9 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  /* The transcript manages its own scroll anchoring in JS; the browser's anchor
+     adjustments fight the pinned-viewport logic and can yank the reader to the top. */
+  overflow-anchor: none;
 }
 .cg-so-ai-jump-latest {
   position: absolute;
