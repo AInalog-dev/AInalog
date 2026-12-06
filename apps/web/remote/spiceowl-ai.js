@@ -20,7 +20,7 @@ import { observePanelDensity } from '../../../modules/workspace/panel-density.js
 import { buildSchematicGroupedTimeline } from '../../../modules/workspace/live-sync.js';
 
 import { EFFORT_LABELS, PERMISSION_META, shortBackendName, normalizeEffortValue, stripContextPrefix, deriveThreadTitle, formatClock, formatClockWithSeconds, formatDurationMs, formatAccountLabel, makeRequestKey, makeUiIcon, THREAD_STORE_PREFIX, readStoredThreads, writeStoredThreads, buildResumeRecapPrefix, renderMarkdownMessage } from './ai/helpers.js';
-import { mapSpiceOwlEventToCoDesign, mapSpiceOwlUiPatchToCoDesign, buildChipDockContextPrefix } from './ai/protocol.js';
+import { agentFailureMessage, agentStateLabel, completedAgentState, mapSpiceOwlEventToCoDesign, mapSpiceOwlUiPatchToCoDesign, buildChipDockContextPrefix } from './ai/protocol.js';
 import { renderCoDesignHistoryContent } from './ai/history.js';
 import { readOnboardingPrefs, subscribeOnboardingPrefs } from '../studio/onboarding-prefs.js';
 
@@ -1846,7 +1846,7 @@ export function mountSpiceOwlAiPanel(container, {
     const needsRecovery = Boolean(status?.recovery_required);
     const mcpReady = Boolean(currentMcpClient()?.configured);
     const headerSig = JSON.stringify([
-      densityMode, connectMode, busy, status?.state, connected, needsRecovery,
+      densityMode, connectMode, busy, status?.state, status?.last_error?.code, connected, needsRecovery,
       mcpReady, activeBackendId(), selectedModel, defaultModel, selectedEffort,
       currentPermissionMode(), models.length,
     ]);
@@ -1882,17 +1882,9 @@ export function mountSpiceOwlAiPanel(container, {
       statusPill.textContent = `${activeAgentName()} · ${mcpReady ? 'MCP 已接入' : 'MCP 待连'}`;
       statusPill.dataset.state = mcpReady ? 'ok' : 'idle';
     } else {
-      const stateText = needsRecovery
-        ? '待恢复'
-        : status?.state === 'awaiting_approval'
-          ? '待批准'
-          : isRunning()
-            ? '思考中…'
-            : connected
-              ? '已就绪'
-              : '待启动';
+      const stateText = agentStateLabel(status, isRunning());
       statusPill.textContent = `${activeAgentName()} · ${stateText}`;
-      statusPill.dataset.state = (needsRecovery || status?.state === 'awaiting_approval') ? 'warn' : connected ? 'ok' : 'idle';
+      statusPill.dataset.state = (needsRecovery || status?.state === 'failed' || status?.state === 'awaiting_approval') ? 'warn' : connected ? 'ok' : 'idle';
     }
 
     const showStop = !isMcp && isRunning();
@@ -2228,7 +2220,16 @@ export function mountSpiceOwlAiPanel(container, {
 
     if (ev.method === 'ui/workspace_patch') {
       void syncUiPatches(Number(params.revision) || 0);
+    } else if (ev.method === 'error') {
+      status = { ...status, last_error: {
+        code: params.error?.codexErrorInfo || params.error?.code,
+        message: params.error?.message,
+      } };
+      setNote(agentFailureMessage(status.last_error), true);
+      renderHeaderAndComposer();
     } else if (ev.method === 'turn/started') {
+      status = { ...status, last_error: null };
+      setNote('');
       if (!activeTurnStartedAt) activeTurnStartedAt = Date.now();
       activeTurnLastAssistantId = '';
       workflowOverlay?.setAiActivity?.({ running: true, agentName: activeAgentName(), label: '思考与规划中…' });
@@ -2355,7 +2356,7 @@ export function mountSpiceOwlAiPanel(container, {
           }
           if (targetMsg) {
             const turnStart = activeTurnStartedAt || targetMsg.startedAt || finishedAt;
-            targetMsg.status = 'completed';
+            targetMsg.status = params.turn?.status === 'failed' ? 'failed' : 'completed';
             targetMsg.startedAt = turnStart;
             targetMsg.completedAt = finishedAt;
             targetMsg.durationMs = Math.max(0, finishedAt - turnStart);
@@ -2368,7 +2369,10 @@ export function mountSpiceOwlAiPanel(container, {
       if (ev.method === 'bridge/disconnected') {
         status = { ...status, connected: false, state: 'disconnected', turn_id: null };
       } else {
-        status = { ...status, state: 'ready', turn_id: null };
+        const previousError = status.last_error;
+        status = completedAgentState(status, params.turn);
+        if (status.state === 'failed') setNote(agentFailureMessage(status.last_error || {}), true);
+        else if (previousError) setNote('');
       }
       flushSaveThreads();
       cancelTranscriptRaf();
@@ -2458,6 +2462,7 @@ export function mountSpiceOwlAiPanel(container, {
       }
       if (st && typeof st === 'object') {
         status = { ...status, ...st };
+        if (st.state === 'failed') setNote(agentFailureMessage(st.last_error || {}), true);
         // Seed SSE cursor from current bridge cursor on first load so historical events
         // from earlier server sessions don't replay and poison live uiPatchRevision/state.
         if (cursor === 0 && Number.isSafeInteger(st.cursor) && st.cursor > 0) {
