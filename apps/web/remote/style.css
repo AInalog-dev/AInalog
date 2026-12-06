@@ -496,6 +496,10 @@
 }
 .cg-so-ai-mcp-note { margin: 0; font-size: 11px; line-height: 1.5; color: var(--cd-muted, #60767e); }
 .cg-so-ai-mcp-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.cg-so-ai-mcp-perm {
+  border-top: 1px solid var(--cd-line-soft, #e6efea);
+  padding-top: 8px;
+}
 .cg-so-ai-ext-mcp {
   border-top: 1px solid var(--cd-line-soft, #e6efea);
   padding-top: 7px;
