@@ -1,3 +1,4 @@
+import { buildAssistanceDraft, composeAgentMessage } from '../../apps/web/remote/ai/protocol.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -681,7 +682,7 @@ test('createLiveCoDesignSync dispatches workbench_action even while human is edi
   sync.destroy();
 });
 
-test('buildChipDockContextPrefix includes active circuit, design variables, built-in projects, and chipdock_workbench hint', () => {
+test('buildChipDockContextPrefix includes active circuit, design variables, built-in projects, without repeated workflow instructions', () => {
   const prefix = buildChipDockContextPrefix(
     { label: '5T-OTA · 五管跨导运放', meta: 'ngspice-47 实跑' },
     {
@@ -692,8 +693,10 @@ test('buildChipDockContextPrefix includes active circuit, design variables, buil
   );
   assert.ok(prefix.includes('5T-OTA'));
   assert.ok(prefix.includes('VDD=1.8'));
-  assert.ok(prefix.includes('chipdock_workbench'));
-  assert.ok(prefix.includes('chipdock-workbench-ops'));
+  assert.doesNotMatch(prefix, /chipdock-workbench-ops|submit_pr|run_tb_ci/);
+  const many = buildChipDockContextPrefix({}, { designVariables: Array.from({ length: 15 }, (_, i) => ({ name: 'W'+i, value: i })) });
+  assert.match(many, /W9=9.*共 15 项，另 5 项见 read_source/);
+  assert.doesNotMatch(many, /W10=/);
 });
 
 test('spiceowlConnector.listSshAliases returns hosts array compatible with project-import modal', async () => {
@@ -761,7 +764,7 @@ test('new_project chipdock_action preserves revision, formats schematicStatus in
   );
   assert.ok(prefixErr.includes('1 项错误'));
   assert.ok(prefixErr.includes('syntax error near foo'));
-  assert.ok(prefixErr.includes('new_project'));
+  assert.doesNotMatch(prefixErr, /new_project/);
 
   const prefixOk = buildChipDockContextPrefix(
     { label: 'ldo_core.scs' },
@@ -1091,7 +1094,7 @@ test('manage_panels protocol mapping, live panel context prefix, and legacy stat
     },
   });
   assert.match(prefixMinimal, /当前窗口状态：已打开 \[ai\]；已关闭核心窗口 \[schematic, simulation, waveforms\]（聚焦=ai）/);
-  assert.match(prefixMinimal, /chipdock-window-orchestration/);
+  assert.doesNotMatch(prefixMinimal, /chipdock-window-orchestration/);
 
   const prefixFull = buildChipDockContextPrefix(null, {
     active: { label: '5T-OTA' },
@@ -1168,4 +1171,16 @@ test('normalizeSpiceOwlWaveformCatalog reads sweep bounds, complex AC dB, and dc
   const gmSig = cat.signals.find(s => s.psf_name === 'M1:gm');
   assert.equal(gmSig.label, 'M1:gm');
   assert.equal(gmSig.unit, 'S');
+});
+
+test('embedded requests preserve user text and simulation identity before optional context', () => {
+  const prompt = 'x'.repeat(1200) + ' tail';
+  const context = { schema: 'ic.simulation.agent-assistance.v1', host_id: 'eda-01', run_id: 'run-7', mode: 'deep' };
+  const draft = buildAssistanceDraft({ prompt, context });
+  assert.ok(draft.startsWith(prompt));
+  assert.match(draft, /run_id="run-7".*host_id="eda-01".*mode="deep"/);
+  assert.equal(composeAgentMessage(draft, 'ctx', 'history'), 'ctxhistory' + draft);
+  assert.equal(composeAgentMessage(draft, 'ctx', 'x'.repeat(24000)), 'ctx' + draft);
+  assert.equal(composeAgentMessage(draft, 'x'.repeat(24000), ''), draft);
+  assert.equal(buildAssistanceDraft({ prompt: 'a'.repeat(24000), context }), 'a'.repeat(24000));
 });

@@ -20,7 +20,7 @@ import { observePanelDensity } from '../../../modules/workspace/panel-density.js
 import { buildSchematicGroupedTimeline } from '../../../modules/workspace/live-sync.js';
 
 import { EFFORT_LABELS, PERMISSION_META, shortBackendName, normalizeEffortValue, stripContextPrefix, deriveThreadTitle, formatClock, formatClockWithSeconds, formatDurationMs, formatAccountLabel, makeRequestKey, makeUiIcon, THREAD_STORE_PREFIX, readStoredThreads, writeStoredThreads, buildResumeRecapPrefix, renderMarkdownMessage } from './ai/helpers.js';
-import { mapSpiceOwlEventToCoDesign, mapSpiceOwlUiPatchToCoDesign, buildChipDockContextPrefix } from './ai/protocol.js';
+import { mapSpiceOwlEventToCoDesign, mapSpiceOwlUiPatchToCoDesign, buildChipDockContextPrefix, buildAssistanceDraft, composeAgentMessage } from './ai/protocol.js';
 import { renderCoDesignHistoryContent } from './ai/history.js';
 import { readOnboardingPrefs, subscribeOnboardingPrefs } from '../studio/onboarding-prefs.js';
 
@@ -2797,7 +2797,7 @@ export function mountSpiceOwlAiPanel(container, {
       flushSaveThreads();
       const body = {
         thread_id: threadId,
-        text: ctxPrefix + recapPrefix + raw,
+        text: composeAgentMessage(raw, ctxPrefix, recapPrefix),
         request_key: requestKey,
       };
       if (selectedModel) body.model = selectedModel;
@@ -2874,12 +2874,7 @@ export function mountSpiceOwlAiPanel(container, {
 
   return {
     queueDraft(request) {
-      const raw = typeof request === 'string'
-        ? request
-        : (typeof request?.prompt === 'string' && request.prompt.trim()
-          ? request.prompt
-          : (typeof request?.text === 'string' ? request.text : ''));
-      const prompt = raw.trim();
+      const prompt = buildAssistanceDraft(request);
       if (prompt) {
         if (connectMode !== 'acp') setConnectMode('acp');
         input.value = input.value.trim() ? `${input.value.trim()}\n\n${prompt}` : prompt;

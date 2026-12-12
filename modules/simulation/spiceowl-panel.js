@@ -452,14 +452,16 @@ export function mountSpiceOwlPanel(container, {
         : 'SpiceOwl 仿真协作请求';
       if (typeof onAskAgent === 'function') {
         void Promise.resolve(onAskAgent({
-          action: msg.action || 'spiceowl_assist',
+          action: msg.action || msg.kind || 'spiceowl_assist',
+          mode: msg.mode || null,
           title: summary,
           prompt,
           context: msg.context || null,
           run_id: msg.run_id || null,
           scope: msg.scope || null,
-          project: msg.project || null,
-          testbench: msg.testbench || null,
+          project: msg.project || msg.project_name || null,
+          testbench: msg.testbench || msg.cell_name || null,
+          host_id: msg.host_id || null,
         })).catch(err => notify('转交 AInalog AI 失败：' + (err?.message || err), { kind: 'error' }));
       } else {
         notify('当前窗口未启用 AI 面板。', { kind: 'warning' });

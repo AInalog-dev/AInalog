@@ -28,6 +28,12 @@ AInalog *(formerly ChipDock / CircuitGit)* is an AI-native analog &amp; mixed-si
 
 **Related project:** [SpiceOwl — independent simulation management for engineers and Agents](https://spiceowl-dev.github.io/spiceowl/workflow.html). Use its own console, CLI and SDK for server capacity, PDK setup, run supervision and result diagnosis, or integrate its tools into AInalog.
 
+## RNL drafts and delivery
+
+With the matching SpiceOwl Connector, Agent `new_project` and `load_rnl` drafts keep SPICE or Spectre text and optional RNL roles and labels. Existing authored layouts are preserved. Request `auto_layout: true` for an explicit solver pass. Regular file imports retain their layout behavior.
+
+Consult the SpiceOwl `rnl-syntax` skill once if needed. Before delivery save placement and routing in the file, run `chipdock_workbench` with `{"operation":"check_delivery","arguments":{}}` and inspect the corresponding canvas for missing connections or overlapping labels.
+
 ## Simulation integration
 
 The optional [SpiceOwl simulation runtime](docs/standalone-simulation-runtime.md) selects an eligible registered server, runs standalone Spectre through the existing Runner, monitors disconnections, and derives supported waveforms from collected native results. CLI, local web and native-agent operations share an explicit operator grant. Install the paired pinned packages to use this path; the public static demo does not execute remote simulations.

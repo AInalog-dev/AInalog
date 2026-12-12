@@ -313,7 +313,6 @@ test('AI protocol maps rollback_version & vcs_updated patches and suppresses noi
   assert.equal(updEv.meta.chipdock_action.operation, 'vcs_updated');
 
   const prefix = buildChipDockContextPrefix({ label: '5T-OTA' });
-  assert.match(prefix, /spiceowl-circuit-vcs-ci/);
-  assert.match(prefix, /rollback_version/);
-  assert.match(prefix, /save_tb_ci/);
+  assert.match(prefix, /5T-OTA/);
+  assert.doesNotMatch(prefix, /spiceowl-circuit-vcs-ci|rollback_version|save_tb_ci/);
 });
