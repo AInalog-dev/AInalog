@@ -65,7 +65,7 @@ export function normalizeEffortValue(v) {
 
 export function stripContextPrefix(text) {
   let s = String(text || '');
-  s = s.replace(/^\[(?:AInalog|ChipDock)\s+工作台上下文\][^\n]*(?:\n(?:当前设计变量：|当前画布诊断：|当前画布状态：|当前窗口状态：|内置库快捷项：|提示：)[^\n]*)*\n*/i, '');
+  s = s.replace(/^\[(?:AInalog|ChipDock)\s+工作台上下文\][^\n]*(?:\n(?:当前设计变量：|当前画布诊断：|当前画布状态：|当前窗口状态：|已安装电路插件：|内置库快捷项：|提示：)[^\n]*)*\n*/i, '');
   s = s.replace(/^\[(?:AInalog|ChipDock) 当前原理图：[^\]]*\]\s*/i, '');
   s = s.replace(/^\[续接历史对话[^\]]*\]\n(?:- (?:用户|助手): [^\n]*\n)+\s*/i, '');
   return s.trim();
