@@ -7,6 +7,8 @@ import {
   summarizeSolvedDocument,
 } from './prepare.js';
 
+import {projectSource} from '../reference-source.js';
+
 let activeWorker=null;
 let nextId=1;
 
@@ -122,8 +124,7 @@ export async function autoLayoutNetlist({
     if(typeof content!=='string')continue;
     const cleanRel=String(rel).replace(/\\/g,'/').replace(/^\/+/,'');
     if(!cleanRel)continue;
-    if(!Object.hasOwn(files,'/'+baseDir+cleanRel))files['/'+baseDir+cleanRel]=content;
-    if(!Object.hasOwn(files,'/'+cleanRel))files['/'+cleanRel]=content;
+    if(!Object.hasOwn(files,'/'+baseDir+cleanRel)&&!Object.hasOwn(files,'/'+cleanRel))files['/'+baseDir+cleanRel]=content;
   }
   // Prepare included plain netlist files as well (never touching already-authored/Virtuoso files)
   for(const [k,v] of Object.entries(files)){
@@ -140,9 +141,10 @@ export async function autoLayoutNetlist({
 
   const safeLayout=['lines','rows','tree'].includes(layout)?layout:'lines';
   const solverConfig=`layout="${safeLayout}",limit="time",seconds=${Math.max(1,Math.min(20,Number(seconds)||6))},safety_seconds=${Math.max(4,Math.min(30,(Number(seconds)||6)+6))}`;
+  const {snapshot}=projectSource({path:normEntry,snapshot:files});
   const request={
     entry:normEntry,
-    files,
+    files:snapshot,
     dialect:effDialect,
     std:true,
     solver_config:solverConfig,
@@ -188,7 +190,19 @@ export async function autoLayoutNetlist({
 
   const nextSnapshot={...files};
   for(const [k,v] of Object.entries(answer.files)){
-    if(typeof v==='string')nextSnapshot[k]=v;
+    if(typeof v!=='string')continue;
+    let solved=v;
+    if(snapshot[k]!==files[k]){
+      const original=files[k].split('\n');
+      for(const [i,line] of snapshot[k].split('\n').entries()){
+        if(original[i]===line)continue;
+        // A solver may insert annotation lines. Only unmask an exact, unique directive.
+        const at=solved.split('\n').filter(s=>s===line);
+        if(at.length!==1)return {ok:false,error:'无法还原子电路引用 '+k};
+        solved=solved.split('\n').map(s=>s===line?original[i]:s).join('\n');
+      }
+    }
+    nextSnapshot[k]=solved;
   }
   const solvedText=nextSnapshot[normEntry];
   const stats=summarizeSolvedDocument(answer.document,answer.report);
@@ -196,7 +210,7 @@ export async function autoLayoutNetlist({
     ok:true,
     text:solvedText,
     rnlSnapshot:nextSnapshot,
-    files:answer.files,
+    files:nextSnapshot,
     document:answer.document,
     report:answer.report,
     stats,

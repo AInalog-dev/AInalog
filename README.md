@@ -30,6 +30,12 @@ AInalog *(formerly ChipDock / CircuitGit)* is an AI-native analog &amp; mixed-si
 
 ## RNL drafts and delivery
 
+Keep each reusable Cell in its own file. Use relative `include` or `.include` lines in the parent and place instances there. The root remains the simulation entry when you descend into a child. Editing a shared definition affects all its instances. A repeated pure definition is loaded once in the temporary render and simulation inputs. The source files retain their direct references.
+
+The library save button writes changed source files to the selected local working tree after checking the branch, commit and source hashes. It does not commit. A published library is a snapshot. Use a Connector with `read_design` and `save_design` for working libraries.
+
+Existing libraries and historical runs are left intact. A managed file containing multiple Cell definitions must be separated before editing. Missing definitions, include cycles and conflicting definitions block preparation. Historical signals remain viewable when the design hash differs, with schematic probing disabled.
+
 With the matching SpiceOwl Connector, Agent `new_project` and `load_rnl` drafts keep SPICE or Spectre text and optional RNL roles and labels. Existing authored layouts are preserved. Request `auto_layout: true` for an explicit solver pass. Regular file imports retain their layout behavior.
 
 Consult the SpiceOwl `rnl-syntax` skill once if needed. Before delivery save placement and routing in the file, run `chipdock_workbench` with `{"operation":"check_delivery","arguments":{}}` and inspect the corresponding canvas for missing connections or overlapping labels.

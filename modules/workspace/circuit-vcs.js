@@ -123,7 +123,20 @@ export function createLocalCircuitVcsStore({ storage = null, seedProvider = null
     const fileName = String(opts.file_name || `${data.cell_key}.scs`);
     const prev = data.revisions[data.revisions.length - 1] || null;
     const diffInfo = createUnifiedDiff(fileName, prev ? String(prev.netlist_text || '') : '', netlistText);
+    const before=prev?.support_files||{},after=opts.support_files||{};
+    const changedFiles=prev?.netlist_text===netlistText?[]:[fileName];
+    for(const path of [...new Set([...Object.keys(before),...Object.keys(after)])].sort()){
+      if(before[path]===after[path])continue;
+      changedFiles.push(path);
+      const part=createUnifiedDiff(path,before[path]??'',after[path]??'');
+      const lines=[diffInfo.diff,part.diff].filter(Boolean).join('\n').split('\n');
+      diffInfo.added+=part.added;
+      diffInfo.removed+=part.removed;
+      diffInfo.diff=lines.slice(0,400).join('\n');
+      diffInfo.truncated||=part.truncated||lines.length>400;
+    }
     const sourceSha = fnvHashHex(netlistText);
+    const designKey=fnvHashHex(JSON.stringify([netlistText,...Object.keys(after).sort().map(p=>[p,after[p]])]));
     const revNum = Number(data.next_rev_num) || 1;
     data.next_rev_num = revNum + 1;
     const revId = `rev-${revNum}`;
@@ -139,7 +152,8 @@ export function createLocalCircuitVcsStore({ storage = null, seedProvider = null
       actor: String(opts.actor || 'user'),
       file_name: fileName,
       source_sha256: sourceSha,
-      commit_sha: sourceSha.slice(0, 40),
+      changed_files:changedFiles,
+      commit_sha: designKey.slice(0, 40),
       parent_rev_id: prev ? prev.rev_id : null,
       added: diffInfo.added,
       removed: diffInfo.removed,
@@ -190,6 +204,7 @@ export function createLocalCircuitVcsStore({ storage = null, seedProvider = null
       tb_cell: tbCell,
       tb_file: tbFile,
       tb_netlist: tbNetlist,
+      support_files:{...(payload.support_files??(payload.tb_netlist?{}:prev.support_files))},
       tb_sha256: tbNetlist ? fnvHashHex(tbNetlist) : null,
       simulator: sim,
       host_id: String(payload.host_id ?? prev.host_id ?? '').trim(),

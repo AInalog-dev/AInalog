@@ -108,10 +108,10 @@ export function selectImportEntry({filesByPath,entryPath,projectName=''}){
     let supportKey=rel;
     if(entryDir&&rel.startsWith(entryDir+'/'))supportKey=rel.slice(entryDir.length+1);
     const bytes=new TextEncoder().encode(content).byteLength;
-    if(totalBytes+bytes<=MAX_BUNDLE_BYTES){
-      supportFiles[supportKey]=content;
-      totalBytes+=bytes;
-    }
+    if(totalBytes+bytes>MAX_BUNDLE_BYTES)throw Error('导入文件集合超过大小限制。');
+    if(Object.hasOwn(supportFiles,supportKey))throw Error('重复的相对依赖路径 '+supportKey);
+    supportFiles[supportKey]=content;
+    totalBytes+=bytes;
   }
   return {
     projectName:projectName||fileName.replace(/\.[^.]+$/,'')||fileName,
@@ -231,6 +231,7 @@ function buildExternalPdkStubs(text){
 }
 
 /** Build an RNL virtual source object compatible with openSource() and snapshotOnboardingSource(). */
+import {projectSource} from './reference-source.js';
 export function buildImportedRnlSource({entryPath,fileName,text,supportFiles={},rnlSnapshot=null}){
   const cleanEntry=normalizeRelativePath(entryPath||fileName||'imported.scs')||'imported.scs';
   const path='/'+cleanEntry;
@@ -247,12 +248,11 @@ export function buildImportedRnlSource({entryPath,fileName,text,supportFiles={},
     const cleanRel=normalizeRelativePath(rel);
     if(!cleanRel)continue;
     const full='/'+baseDir+cleanRel;
-    if(!Object.hasOwn(snapshot,full))snapshot[full]=content;
-    const rootKey='/'+cleanRel;
-    if(!Object.hasOwn(snapshot,rootKey))snapshot[rootKey]=content;
+    if(full===path)throw Error('依赖文件与入口同名 '+cleanRel);
+    if(!Object.hasOwn(snapshot,full)&&!Object.hasOwn(snapshot,'/'+cleanRel))snapshot[full]=content;
   }
   const externalStubs=buildExternalPdkStubs(text);
-  return {
+  return projectSource({
     name:cleanEntry,
     path,
     readonly:false,
@@ -275,7 +275,7 @@ export function buildImportedRnlSource({entryPath,fileName,text,supportFiles={},
       if(normStripped&&Object.hasOwn(externalStubs,normStripped))return externalStubs[normStripped];
       throw Error('依赖文件未包含在当前导入目录中：'+requested);
     },
-  };
+  });
 }
 
 export function formatSshImportError(error){

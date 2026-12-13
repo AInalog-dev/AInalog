@@ -2,6 +2,7 @@
 // Dynamically incorporates real PDK models probed from SSH/SpiceOwl and models observed in the open netlist.
 import {parseVerilogAModule,verilogaModuleBasename} from '../../library/veriloga.js';
 import {parseParamsText} from './rnl-codec.js';
+import {definition} from '../reference-source.js';
 
 const NMOS4_SYMBOL_DEF=`%cg_sym_nmos4 = @DEFINE-SYMBOL(box=[0, -3, 4, 3]) {
 //     @LINE {(2, 1.5) (4, 1.5) (4, 3)};
@@ -375,11 +376,14 @@ export function buildInstanceCatalog({doc=null,activeLibrary=null,verilogaModels
     for(let i=1;i<doc.levels.length;i++){
       const lv=doc.levels[i];
       if(!lv?.title||seen.has(lv.title.toLowerCase()))continue;
-      const ports=Array.isArray(lv.ports)&&lv.ports.length?lv.ports:['in','out'];
+      const definitionIndex=lv.lines?.[0];
+      const child=definition(doc.files?.[definitionIndex]?.text||'');
+      if(!child||child.name!==lv.title)continue;
+      const ports=child.ports;
       const rows=Math.max(Math.ceil(ports.length/2),1);
       const halfH=Math.max(3,rows*2+1);
       pushUnique({
-        id:'subckt:'+lv.title,
+        id:'subckt:'+lv.title,definitionIndex,
         category:'当前项目子电路',
         name:lv.title,
         label:`${lv.title} (${ports.length} 端口)`,
@@ -398,6 +402,7 @@ export function buildInstanceCatalog({doc=null,activeLibrary=null,verilogaModels
       if(!cell?.name||cell.kind==='testbench'||seen.has(cell.name.toLowerCase()))continue;
       pushUnique({
         id:'cell:'+cell.id,
+        cellId:cell.id,
         category:'当前项目子电路',
         name:cell.name,
         label:`${cell.name} (库单元)`,

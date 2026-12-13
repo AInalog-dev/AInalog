@@ -188,10 +188,24 @@ export function mountLibraryManager({
   }
   const isWritableLibrary=lib=>Boolean(lib&&lib.origin==='working');
   const writableLibraries=()=>data.filter(isWritableLibrary);
-  function loadViewForValue(value,viewOverride,{signal}={}){
+  async function loadViewForValue(value,viewOverride,{signal}={}){
     const crossLibraryVirtual=Boolean(value.view?.virtualVerilogA&&value.view?.sourceLibraryId&&value.view.sourceLibraryId!==value.library?.id);
     const isLiveLib=value?.library?.origin==='working'||(usingLiveCatalog&&value?.library?.origin!=='published');
     if(usingLiveCatalog&&bridgeConnected()&&isLiveLib&&!crossLibraryVirtual){
+      if(viewOverride.kind==='rnl'&&!viewOverride.virtualSymbol&&viewOverride.entry===value.view.entry){
+        const bundle=await bridge.request('read_design',{library_id:value.library.id,cell_id:value.cell.id,
+          view_id:viewOverride.id,...(liveBaseCommit?{base_commit:liveBaseCommit}:{})});
+        const {sources,manifest}=bundle;
+        if(signal?.aborted)throw new DOMException('已取消','AbortError');
+        if(manifest?.schema!=='rnl.design.v1'||manifest.entry!==viewOverride.entry)throw Error('电路引用清单不匹配，请升级连接器并刷新。');
+        const client=createLibraryClient({baseURL:'https://circuitgit.local/',fetcher:async url=>{
+          const path=decodeURIComponent(url.pathname.slice(1));
+          if(!Object.hasOwn(sources,path))throw Error('缺少依赖 '+path);
+          return new Response(sources[path]);
+        }});
+        const loaded=await client.loadView({...viewOverride,files:Object.keys(sources),aliases:manifest.aliases},{signal});
+        return {...loaded,owners:bundle.owners,manifest,branch:bundle.branch,base_commit:bundle.base_commit};
+      }
       return liveViewClient(value).loadView(viewOverride,{signal});
     }
     return client.loadView(viewOverride,{signal});
@@ -1171,5 +1185,5 @@ export function mountLibraryManager({
     const bundle=await client.loadView({id:'veriloga',kind:'veriloga',label:'Verilog-A',entry:target,files:[target]},{signal});
     return bundle.text;
   }
-  return {show,openLocal:()=>show({tab:'local'}),openRemote:()=>show({tab:'remote'}),openProjectTop,ensureLoaded,readFile,getLibraries:()=>data,getClient:()=>client,destroy(){disposed=true;offBridge?.();offRemote?.();offMutation?.();request?.abort();hidePreview();dialog.remove();launcher.remove();entry.remove();css.remove();}};
+  return {show,openLocal:()=>show({tab:'local'}),openRemote:()=>show({tab:'remote'}),openProjectTop,ensureLoaded,readFile,loadCell:(library,cell,view)=>loadViewForValue({library,cell,view},view),getLibraries:()=>data,getClient:()=>client,destroy(){disposed=true;offBridge?.();offRemote?.();offMutation?.();request?.abort();hidePreview();dialog.remove();launcher.remove();entry.remove();css.remove();}};
 }

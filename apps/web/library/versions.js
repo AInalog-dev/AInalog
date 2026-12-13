@@ -65,7 +65,7 @@ function resolveCircuitScope(getActiveCircuit,getSelection,getLiveSourceText){
       key:`${libKey}::${cellKey}`,lib_key:libKey,cell_key:cellKey,lib_label:libLabel,cell_label:cellLabel,
       display_title:`${active.badge||libLabel} / ${active.label||cellLabel}`,subtitle:active.meta||fileName,
       file_name:fileName,files:[fileName,...Object.keys(supportFiles)],
-      primary_text:typeof liveText==='string'&&liveText.length?liveText:String(ep.netlist_text||''),
+      primary_text:!Object.keys(supportFiles).length&&typeof liveText==='string'&&liveText.length?liveText:String(ep.netlist_text||''),
       support_files:supportFiles,
     };
   }
@@ -123,7 +123,8 @@ export function mountLibraryVersions({
 
   function resolveFileText(filePath){
     if(!scope)return '';
-    if(!filePath||filePath===scope.file_name||shortFileName(filePath)===scope.file_name){
+    if(!filePath||filePath===scope.file_name){
+      if(Object.keys(scope.support_files||{}).length)return scope.primary_text;
       const live=typeof getLiveSourceText==='function'?getLiveSourceText():null;
       return typeof live==='string'&&live.length?live:scope.primary_text;
     }
@@ -289,7 +290,7 @@ export function mountLibraryVersions({
       });
       const analyses=ciDraft.analyses.split(/[,，\s]+/).map(s=>s.trim()).filter(Boolean);
       const corners=ciDraft.corners.split(/[,，\s]+/).map(s=>s.trim()).filter(Boolean);
-      const {res}=await callVcs('ci_save',{name:ciDraft.name.trim()||`${scope.cell_label} Testbench CI`,enabled:ciDraft.enabled!==false,tb_cell:ciDraft.tb_cell.trim()||scope.cell_label,tb_file:ciDraft.tb_file.trim()||scope.file_name,tb_netlist:resolveFileText(scope.file_name),simulator:ciDraft.simulator==='ngspice'?'ngspice':'spectre',analyses:analyses.length?analyses:['dcOp','ac','tran'],corners:corners.length?corners:['TT'],specs});
+      const {res}=await callVcs('ci_save',{name:ciDraft.name.trim()||`${scope.cell_label} Testbench CI`,enabled:ciDraft.enabled!==false,tb_cell:ciDraft.tb_cell.trim()||scope.cell_label,tb_file:ciDraft.tb_file.trim()||scope.file_name,tb_netlist:resolveFileText(scope.file_name),support_files:scope.support_files,simulator:ciDraft.simulator==='ngspice'?'ngspice':'spectre',analyses:analyses.length?analyses:['dcOp','ac','tran'],corners:corners.length?corners:['TT'],specs});
       vcsState=res.state;ensureCiDraft({force:true});message=`已保存 Testbench CI（${specs.length} 条验收规则）并生成 GitHub Actions 工作流。`;notify(message);
     }finally{busy=false;render();}
   }
