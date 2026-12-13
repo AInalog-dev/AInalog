@@ -395,9 +395,9 @@ export function mountLibraryManager({
       chkLabel.append(chk,document.createTextNode(crudMode==='create_cell'?'创建后立即打开原理图':'创建后立即打开视图'));
       actionsRow.append(chkLabel);
     }else{
-      actionsRow.append(el('span','将自动提交到当前本地分支。','cg-library-crud-hint'));
+      actionsRow.append(el('span','创建后写入工作树，可在版本管理中选择文件提交。','cg-library-crud-hint'));
     }
-    const submitBtn=el('button',crudBusy?'提交中…':'创建并提交','cg-library-crud-submit');
+    const submitBtn=el('button',crudBusy?'写入中…':'创建并保存','cg-library-crud-submit');
     submitBtn.type='submit';submitBtn.disabled=crudBusy;
     actionsRow.append(submitBtn);
     crudDrawer.append(actionsRow);

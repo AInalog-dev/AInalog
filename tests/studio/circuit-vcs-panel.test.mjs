@@ -314,6 +314,15 @@ test('AI protocol maps rollback_version & vcs_updated patches and suppresses noi
 
   const prefix = buildChipDockContextPrefix({ label: '5T-OTA' });
   assert.match(prefix, /5T-OTA/);
+  assert.doesNotMatch(prefix, /受管工作树/);
+  const managed = buildChipDockContextPrefix({entryPayload:{workspace_ref:{
+    library_id:'analog', cell_id:'tb', view_id:'schematic', branch:'draft',
+    base_commit:'base', workspace_revision:'rev', design_sha256:'digest', unrelated:'private',
+  }}});
+  for (const term of ['analog', 'tb', 'draft', 'rev', 'digest', 'workspace_status', 'read_design', 'impact']) {
+    assert.ok(managed.includes(term), term);
+  }
+  assert.doesNotMatch(managed, /private/);
   assert.doesNotMatch(prefix, /spiceowl-circuit-vcs-ci|rollback_version|save_tb_ci/);
 });
 
