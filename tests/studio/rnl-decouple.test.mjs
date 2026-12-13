@@ -160,3 +160,39 @@ test('rnl-commands shortcut resolver handles active ChipDock keys and drops lega
     assert.equal(resolveShortcut(dead), null, `legacy key ${JSON.stringify(dead)} must not trigger`);
   }
 });
+
+test('rnl-commands arrow-key pan matches vendor drawing.js pan(dx, dy, fraction) 3-arg contract', () => {
+  const drawingSrc = fs.readFileSync(path.join(VENDOR_DIR, 'drawing.js'), 'utf8');
+  const commandsSrc = fs.readFileSync(path.join(ROOT, 'apps/web/studio/rnl-commands.js'), 'utf8');
+
+  assert.match(drawingSrc, /export function pan\(\s*dx\s*,\s*dy\s*,\s*fraction\s*\)/);
+  assert.match(commandsSrc, /pan\(\s*panMove\.dx\s*,\s*panMove\.dy\s*,\s*panMove\.fraction\s*\)/);
+  assert.doesNotMatch(commandsSrc, /pan\(\s*dx\s*,\s*dy\s*\)/);
+
+  const fnMatch = commandsSrc.match(/export function resolveSchematicPan[\s\S]*?\n\}/);
+  assert.ok(fnMatch, 'resolveSchematicPan must be exported in rnl-commands.js');
+  const resolvePan = new Function('return ' + fnMatch[0].replace(/^export /, ''))();
+
+  assert.deepEqual(resolvePan({ key: 'ArrowLeft' }), { dx: -1, dy: 0, fraction: 0.1 });
+  assert.deepEqual(resolvePan({ key: 'ArrowRight' }), { dx: 1, dy: 0, fraction: 0.1 });
+  assert.deepEqual(resolvePan({ key: 'ArrowUp' }), { dx: 0, dy: -1, fraction: 0.1 });
+  assert.deepEqual(resolvePan({ key: 'ArrowDown' }), { dx: 0, dy: 1, fraction: 0.1 });
+  assert.deepEqual(resolvePan({ key: 'ArrowRight', shiftKey: true }), { dx: 1, dy: 0, fraction: 0.3 });
+
+  for (const [ev, opts] of [
+    [{ key: 'ArrowLeft' }, { typing: true }],
+    [{ key: 'ArrowLeft', ctrlKey: true }, undefined],
+    [{ key: 'ArrowLeft', metaKey: true }, undefined],
+    [{ key: 'ArrowLeft', altKey: true }, undefined],
+    [{ key: 'ArrowLeft', defaultPrevented: true }, undefined],
+    [{ key: 'ArrowLeft', isComposing: true }, undefined],
+    [{ key: 'ArrowLeft', keyCode: 229 }, undefined],
+    [{ key: 'a' }, undefined],
+  ]) {
+    assert.equal(resolvePan(ev, opts), null, `should ignore ${JSON.stringify({ ev, opts })}`);
+  }
+
+  const move = resolvePan({ key: 'ArrowRight' });
+  const nextX = 0 + move.dx * 800 * move.fraction / 1;
+  assert.ok(Number.isFinite(nextX) && nextX === 80);
+});
