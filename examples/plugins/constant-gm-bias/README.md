@@ -13,7 +13,26 @@
 1. 在原理图中选中一个四端 NMOS 或 PMOS（例如 `M1` / `M2`）。
 2. 打开顶部菜单 **插件 → 插件管理…**，在已安装列表里点「生成 constant-gm 偏置」旁的「运行」。
 3. 在选项面板确认 W/L、尺寸比 K、退化电阻、电源/地和模型，点击生成。
-4. 审阅差异预览；确认后由宿主应用。宿主会把新器件放在现有图形右侧，可在原理图中继续拖动。
+4. 生成后原理图**不会自动改变**：先审阅差异预览，再点击结果上方的「应用到原理图」，宿主才会写入网表并进入撤销栈。放弃时直接关闭插件即可。
+5. 应用后宿主会把新器件放在现有图形右侧，可在原理图中继续拖动。
+
+## 让 Agent 调用
+
+插件清单里的 `agent` 已声明 `callable: true`。安装并启用后，ACP/MCP Agent 可以用现有的 `chipdock_workbench` 工具调用：
+
+```json
+{
+  "operation": "run_plugin",
+  "arguments": {
+    "plugin_id": "com.ainalog.constant-gm-bias",
+    "action_id": "generate-bias",
+    "target": "M5",
+    "options": {"sizeRatio": 4}
+  }
+}
+```
+
+不传 `target` 时使用工作台当前选择；Agent 也可以先调用 `operation: "list_plugins"` 查看本机动作和参数表。插件代码仍在浏览器 sandbox 中执行，候选网表经宿主 RNL 校验后才写入，并进入编辑器撤销栈。
 
 ## 生成拓扑
 

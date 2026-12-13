@@ -67,6 +67,30 @@ test('reserved extension points are rejected explicitly', () => {
   assert.match(result.errors.join(' '), /panels/);
 });
 
+test('agent metadata is normalized and callable defaults to true', () => {
+  const manifest = base();
+  manifest.contributes.actions[0].agent = {hint: '检查当前电路'};
+  const result = validateManifest(manifest);
+  assert.equal(result.ok, true, result.errors.join(' '));
+  const agent = result.manifest.contributes.actions[0].agent;
+  assert.equal(agent.callable, true);
+  assert.equal(agent.hint, '检查当前电路');
+  assert.equal(agent.inputSchema, null);
+});
+
+test('agent input schema must be a bounded JSON object', () => {
+  const manifest = base();
+  manifest.contributes.actions[0].agent = {inputSchema: []};
+  const result = validateManifest(manifest);
+  assert.equal(result.ok, false);
+  assert.match(result.errors.join(' '), /inputSchema/);
+
+  manifest.contributes.actions[0].agent = {callable: 'yes'};
+  const badCallable = validateManifest(manifest);
+  assert.equal(badCallable.ok, false);
+  assert.match(badCallable.errors.join(' '), /callable/);
+});
+
 test('entry must be a single root file', () => {
   const result = validateManifest(base({entry: 'src/main.js'}));
   assert.equal(result.ok, false);

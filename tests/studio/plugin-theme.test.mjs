@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const CSS = readFileSync(join(ROOT, 'apps/web/studio/plugins/style.css'), 'utf8');
+const DIALOG = readFileSync(join(ROOT, 'apps/web/studio/plugins/dialog.js'), 'utf8');
 
 test('plugin center resolves ceramic-light and night host tokens', () => {
   assert.match(CSS, /--cg-panel:\s*var\(--cd-surface/);
@@ -16,4 +17,10 @@ test('plugin center resolves ceramic-light and night host tokens', () => {
   assert.doesNotMatch(CSS, /var\(--surface\b/);
   assert.doesNotMatch(CSS, /var\(--border\b/);
   assert.doesNotMatch(CSS, /#10151e/i);
+});
+
+test('plugin apply control is shown before the long diff preview', () => {
+  assert.match(CSS, /\.cg-plugin-applybar\s*\{/);
+  assert.ok(DIALOG.indexOf('resultHost.append(applyBar)') < DIALOG.indexOf('resultHost.append(renderResult'));
+  assert.match(DIALOG, /应用到原理图/);
 });

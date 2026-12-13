@@ -57,6 +57,8 @@ An action runs in a fresh `sandbox="allow-scripts"` iframe with a restrictive CS
 
 The contract is versioned separately from the RNL language: v1 is `apiVersion: "1.0"` with RNL **0.3** and Spectre. Future RNL 0.4 support should be isolated in the context/operation adapters. Panels, importers/exporters, simulation hooks and Python/native runtimes are explicit non-goals for v1; native capabilities would belong to the existing SpiceOwl Connector, not a new browser backend. See [Circuit plugins](circuit-plugins.md) and `contracts/plugins.v1.d.ts`.
 
+Installed, enabled and agent-callable actions are also published to the SpiceOwl Connector as a bounded catalog. The existing `chipdock_workbench` tool exposes `list_plugins` and `run_plugin`; `run_plugin` emits a `plugin.run` UI action, and the browser executes it through the same sandbox, host normalization, RNL validation and `applyExternalChange()` path used by the plugin dialog. The result (including `pending` when no browser is connected) is posted back to the Connector by invocation id. This keeps the Agent as a caller, not a second executor: no plugin code, filesystem write or MCP server moves into the static Web app.
+
 ## Entrypoints and compatibility
 
 ```bash

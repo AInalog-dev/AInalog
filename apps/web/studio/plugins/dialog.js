@@ -423,10 +423,20 @@ export function createPluginCenter({doc = document, win = window, notify = () =>
     body.append(resultHost);
 
     if (state.result) {
-      status.textContent = state.applied ? '已应用到原理图。' : '插件运行完成，请检查下面的修改再应用。';
+      status.textContent = state.applied
+        ? '已应用到原理图。可用撤销恢复。'
+        : state.preview?.proposal
+          ? '预览已生成。确认下面的网表变化后，点击“应用到原理图”写入。'
+          : '插件运行完成。';
       status.className = 'cg-plugin-status is-success';
-      resultHost.append(renderResult(doc, {result: state.result, preview: state.preview}));
       if (state.preview?.proposal) {
+        const applyBar = el(doc, 'div', 'cg-plugin-applybar');
+        const copy = el(doc, 'div', 'cg-plugin-applycopy');
+        copy.append(el(doc, 'strong', '', state.applied ? '修改已应用' : '确认修改'));
+        copy.append(el(doc, 'span', '', state.preview.validationError
+          ? '候选网表未通过校验，暂时不能应用。'
+          : '插件只生成预览；写入后可用撤销恢复。'));
+        applyBar.append(copy);
         const apply = el(doc, 'button', 'cg-plugin-primary', state.applied ? '已应用' : '应用到原理图');
         apply.type = 'button';
         apply.disabled = state.applied || Boolean(state.preview.validationError);
@@ -447,8 +457,10 @@ export function createPluginCenter({doc = document, win = window, notify = () =>
             busy = false;
           }
         });
-        resultHost.append(apply);
+        applyBar.append(apply);
+        resultHost.append(applyBar);
       }
+      resultHost.append(renderResult(doc, {result: state.result, preview: state.preview}));
     }
   }
 

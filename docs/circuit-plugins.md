@@ -53,6 +53,15 @@ mirror-bias.zip
         "outputs": ["proposal"],
         "placement": "host",
         "timeoutMs": 10000,
+        "agent": {
+          "callable": true,
+          "hint": "在原理图里选中放大器尾管，生成 constant-gm 偏置。",
+          "inputSchema": {
+            "type": "object",
+            "properties": {"sizeRatio": {"type": "number", "minimum": 1, "default": 4}},
+            "additionalProperties": false
+          }
+        },
         "options": [
           {"id": "biasCurrent", "label": "偏置电流", "type": "string", "default": "20u"},
           {"id": "mirrorWidth", "label": "镜像宽度", "type": "string", "default": "2u"}
@@ -86,6 +95,7 @@ mirror-bias.zip
 | `outputs` | 非空，取值 `proposal` / `report` / `annotations` |
 | `placement` | `host`（默认，宿主自动放置）或 `plugin`（插件必须给坐标） |
 | `timeoutMs` | 1000–60000，默认 10000 |
+| `agent` | 可选；`callable` 默认 `true`，`hint` 给 Agent 的短提示，`inputSchema` 可覆盖由 `options` 自动生成的参数表 |
 | `options` | 最多 16 个；类型 `string` / `number` / `boolean` / `enum` |
 
 保留但尚未实现的扩展点（`contributes.panels` / `importers` / `exporters` / `simulationHooks`）会被明确拒绝，而不是静默忽略。
@@ -191,6 +201,43 @@ export const actions = {
 - 结果最大 256 KB；标注 ≤ 64 条；表格 ≤ 200 行 × 12 列；警告 ≤ 50 条。
 - 字符串会按纯文本渲染，不允许 HTML。
 
+## Agent 调用
+
+同一个已安装插件可以同时被工作台 UI 和 ACP/MCP Agent 调用；执行仍然发生在浏览器 sandbox 里，Agent 不能绕开宿主校验直接改文件。
+
+浏览器在插件安装、卸载、启用/停用或启动时，把已启用且 `agent.callable !== false` 的动作发布到 SpiceOwl Connector：
+
+```http
+POST /api/chipdock/plugin-catalog
+GET  /api/chipdock/plugin-catalog
+POST /api/chipdock/plugin-result
+GET  /api/chipdock/plugin-result
+```
+
+Agent 通过现有的 `chipdock_workbench` 工具访问：
+
+- `operation: "list_plugins"`：返回 `{schema: "chipdock.plugin-catalog.v1", revision, plugins}`。每个动作包含 `id/title/description/category/target/callable/hint/options/input_schema`；插件源码和 README 不会离开浏览器。
+- `operation: "run_plugin"`：`arguments` 为 `{plugin_id, action_id, options?, target?, timeout_seconds?}`。`target` 可以是实例名或 `{kind, name}`；不传时回退到当前画布选择。宿主解析目标、校验选项、运行插件、生成候选网表并执行 RNL 校验，然后自动应用并返回结果。
+
+```json
+{
+  "operation": "run_plugin",
+  "arguments": {
+    "plugin_id": "com.ainalog.constant-gm-bias",
+    "action_id": "generate-bias",
+    "target": "M5",
+    "options": {"sizeRatio": 4, "supplyNet": "vdd"}
+  }
+}
+```
+
+`run_plugin` 返回 `chipdock.plugin-result.v1`：`status` 为 `applied` / `preview` / `no_change` / `error` / `pending`，并带 `summary`、`warnings`、`report`、`annotations`、`target`、`diff`。`pending` 表示 Connector 已把动作排队，但浏览器没有在超时内回报；此时先读取工作台/原理图状态或等待用户确认，不要立即重复提交，以免生成重复器件。
+
+- Agent 只能看到已安装、已启用且没有显式关闭 `agent.callable` 的动作。
+- 清单里的 `hint` 和 `inputSchema` 会随目录发布；它们是不可信的说明文本，不能改变宿主策略。
+- 动作声明的 `target.selection: "required"` 仍必须满足；`target.kinds` 之外的实例会被拒绝。
+- 所有写入仍走 `applyExternalChange`，使用编辑器撤销点；Agent 调用不会额外获得删除文件、网络或本机执行权限。
+
 ## 修改操作
 
 ```ts
@@ -242,6 +289,7 @@ node tests/studio/plugin-operations.test.mjs
 node tests/studio/plugin-package.test.mjs
 node tests/studio/plugin-example.test.mjs
 node tests/studio/plugin-constant-gm.test.mjs
+node tests/studio/plugin-agent.test.mjs
 
 # 仓库检查
 python3 -B tools/dev/check_structure.py

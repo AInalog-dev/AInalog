@@ -24,8 +24,10 @@ const TOP_KEYS = new Set([
 ]);
 const ACTION_KEYS = new Set([
   'id', 'title', 'description', 'category', 'target', 'outputs', 'placement', 'timeoutMs', 'options',
+  'agent',
 ]);
 const TARGET_KEYS = new Set(['selection', 'kinds']);
+const AGENT_KEYS = new Set(['callable', 'hint', 'inputSchema']);
 const OPTION_KEYS = new Set(['id', 'label', 'description', 'type', 'default', 'min', 'max', 'step', 'values']);
 
 const PLUGIN_ID_RE = /^[a-z][a-z0-9]*(?:[.-][a-z0-9][a-z0-9-]*)+$/;
@@ -176,6 +178,39 @@ function normalizeOption(raw, actionId, index, errors) {
   return option;
 }
 
+function normalizeAgent(raw, field, errors) {
+  if (raw === undefined) return {callable: true, hint: '', inputSchema: null};
+  if (!isPlainObject(raw)) {
+    errors.push(`${field} 必须是对象。`);
+    return {callable: true, hint: '', inputSchema: null};
+  }
+  for (const key of Object.keys(raw)) {
+    if (!AGENT_KEYS.has(key)) errors.push(`${field} 包含未知字段：${key}`);
+  }
+  const callable = raw.callable === undefined ? true : raw.callable;
+  if (typeof callable !== 'boolean') errors.push(`${field}.callable 必须是布尔值。`);
+  const hint = text(raw.hint, 240, `${field}.hint`, errors);
+  let inputSchema = null;
+  if (raw.inputSchema !== undefined && raw.inputSchema !== null) {
+    if (!isPlainObject(raw.inputSchema)) {
+      errors.push(`${field}.inputSchema 必须是对象。`);
+    } else {
+      let encoded = '';
+      try {
+        encoded = JSON.stringify(raw.inputSchema);
+      } catch {
+        errors.push(`${field}.inputSchema 必须是可序列化的 JSON 对象。`);
+      }
+      if (encoded && encoded.length > 32768) {
+        errors.push(`${field}.inputSchema 不能超过 32 KB。`);
+      } else if (encoded) {
+        inputSchema = raw.inputSchema;
+      }
+    }
+  }
+  return {callable: typeof callable === 'boolean' ? callable : true, hint, inputSchema};
+}
+
 function normalizeAction(raw, index, permissions, errors) {
   const field = `actions[${index}]`;
   if (!isPlainObject(raw)) {
@@ -203,6 +238,7 @@ function normalizeAction(raw, index, permissions, errors) {
   if (!ACTION_PLACEMENTS.includes(placement)) {
     errors.push(`${field}.placement 只能是 ${ACTION_PLACEMENTS.join(' / ')}。`);
   }
+  const agent = normalizeAgent(raw.agent, `${field}.agent`, errors);
   let timeoutMs = raw.timeoutMs === undefined ? DEFAULT_TIMEOUT_MS : raw.timeoutMs;
   if (!Number.isInteger(timeoutMs) || timeoutMs < MIN_TIMEOUT_MS || timeoutMs > MAX_TIMEOUT_MS) {
     errors.push(`${field}.timeoutMs 必须是 ${MIN_TIMEOUT_MS}–${MAX_TIMEOUT_MS} 的整数。`);
@@ -238,6 +274,7 @@ function normalizeAction(raw, index, permissions, errors) {
     placement: ACTION_PLACEMENTS.includes(placement) ? placement : 'host',
     timeoutMs,
     options,
+    agent,
   };
 }
 

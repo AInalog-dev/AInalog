@@ -350,6 +350,24 @@ export function createSpiceOwlAdapter({
         throw err;
       }
     },
+    async reportPluginCatalog(payload) {
+      const client = directClient();
+      if (!client || !payload || typeof payload !== 'object') return null;
+      return client.request('/api/chipdock/plugin-catalog', {
+        method: 'POST',
+        body: {schema: 'chipdock.plugin-catalog.v1', ...payload},
+        timeout: 8000,
+      });
+    },
+    async reportPluginResult(payload) {
+      const client = directClient();
+      if (!client || !payload || typeof payload !== 'object') return null;
+      return client.request('/api/chipdock/plugin-result', {
+        method: 'POST',
+        body: {schema: 'chipdock.plugin-result.v1', ...payload},
+        timeout: 8000,
+      });
+    },
     async watchToggle(enabled, note) {
       const client = directClient();
       if (client) {

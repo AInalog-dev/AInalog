@@ -785,6 +785,58 @@ export async function mountStudio({ui:providedUI}={}) {
     if(!action||typeof action!=='object')return false;
     const op=String(action.operation||'');
     const actionRevision=Number.isInteger(Number(action.revision))&&Number(action.revision)>0?Number(action.revision):0;
+    if(op==='plugin.run'){
+      if(!pluginHost)throw Error('插件宿主尚未就绪。');
+      const invocationId=String(action.invocation_id||action.invocationId||'');
+      const pluginId=String(action.plugin_id||action.pluginId||'');
+      const actionId=String(action.action_id||action.actionId||'');
+      let result;
+      try{
+        result=await pluginHost.runAgent({
+          pluginId,
+          actionId,
+          options:action.options&&typeof action.options==='object'?action.options:{},
+          target:action.target??null,
+          invocationId:invocationId||null,
+          apply:action.apply!==false,
+        });
+        if(result.applied){
+          syncActiveCircuitToSpiceOwl();
+          void reportSchematicStatus({actionRevision});
+        }
+      }catch(error){
+        const message=String(error?.message||error||'插件运行失败。');
+        result={
+          status:'error',
+          applied:false,
+          invocationId:invocationId||null,
+          pluginId,
+          actionId,
+          summary:'',
+          warnings:[],
+          error:{code:String(error?.code||'plugin_failed'),message},
+          elapsedMs:0,
+        };
+        ui.notify(`AI 运行插件失败：${message}`,{kind:'warning'});
+      }
+      await reportPluginResult({
+        invocation_id:result.invocationId||invocationId||'',
+        plugin_id:pluginId,
+        action_id:actionId,
+        status:result.status,
+        applied:Boolean(result.applied),
+        summary:result.summary||'',
+        warnings:result.warnings||[],
+        ...(result.report?{report:result.report}:{}),
+        ...(result.annotations?{annotations:result.annotations}:{}),
+        ...(result.target?{target:result.target}:{}),
+        ...(result.diff?{diff:result.diff}:{}),
+        ...(result.error?{error:result.error}:{}),
+        elapsed_ms:Number(result.elapsedMs)||0,
+        revision:actionRevision,
+      });
+      return Boolean(result.applied);
+    }
     if(op==='rollback_version'){
       const ok=await applyVersionTextToCanvas(action.payload||action,{
         fromAgent:true,
@@ -1347,12 +1399,16 @@ export async function mountStudio({ui:providedUI}={}) {
     },
     notify:ui.notify,
   });
+  let latestPluginCatalog=null;
+  let pluginCatalogPublish=Promise.resolve();
   pluginHost=createPluginHost({
     editor:schematicEditor,
     getViewer:()=>({doc,current:{path:path.length?`/${path.join('/')}`:'/'},selected}),
     getProjectContext:()=>({activeLibrary,importedProject,isReference:referenceActive()}),
     notify:ui.notify,
+    onCatalogChange:catalog=>publishPluginCatalog(catalog),
   });
+  void publishPluginCatalog();
   register({id:'plugins.manage',menu:'plugins',label:'插件管理…',run:()=>pluginHost?.open()});
   register({id:'edit.undo',menu:'edit',label:'撤销',enabled:()=>Boolean(schematicEditor?.canUndo?.()),run:()=>schematicEditor?.undo()});
   register({id:'edit.redo',menu:'edit',label:'重做',enabled:()=>Boolean(schematicEditor?.canRedo?.()),run:()=>schematicEditor?.redo()});
@@ -1459,6 +1515,30 @@ export async function mountStudio({ui:providedUI}={}) {
       void host.spiceowl.reportSchematicStatus?.(report)?.catch(()=>{});
     }
     return report;
+  }
+  async function publishPluginCatalog(catalog=null){
+    if(!pluginHost)return null;
+    try{
+      const next=catalog||await pluginHost.getAgentCatalog();
+      latestPluginCatalog=next;
+      if(host.spiceowl?.isConnected?.()){
+        const send=()=>host.spiceowl.reportPluginCatalog?.(next);
+        pluginCatalogPublish=pluginCatalogPublish.then(send,send).catch(()=>{});
+        await pluginCatalogPublish;
+      }
+      return next;
+    }catch{
+      return null;
+    }
+  }
+  async function reportPluginResult(payload={}){
+    const result={schema:'chipdock.plugin-result.v1',...payload};
+    if(host.spiceowl?.isConnected?.()){
+      try{
+        await host.spiceowl.reportPluginResult?.(result);
+      }catch{}
+    }
+    return result;
   }
   function syncActiveCircuitToSpiceOwl(){
     if(!host.spiceowl?.isConnected?.())return;
@@ -1746,6 +1826,18 @@ export async function mountStudio({ui:providedUI}={}) {
       },
       designVariables,
       schematicStatus:latestSchematicStatus,
+      plugins:latestPluginCatalog
+        ? latestPluginCatalog.plugins.map(plugin=>({
+          id:plugin.id,
+          name:plugin.name,
+          version:plugin.version,
+          actions:plugin.actions.map(action=>({
+            id:action.id,
+            title:action.title,
+            target:action.target,
+          })),
+        }))
+        : [],
       panels:typeof ui.getPanelState==='function'?ui.getPanelState():null,
       builtinProjects:[
         {project:'5t-ota',libraryId:'basics',cellId:'five-t-ota',label:'5T-OTA · 五管跨导运放'},
@@ -1776,6 +1868,7 @@ export async function mountStudio({ui:providedUI}={}) {
       void host.spiceowl.syncCircuit(activeCircuit.entryPayload).catch(()=>{});
     }
     void reportSchematicStatus();
+    void publishPluginCatalog();
     void aiLoader.ensure().catch(()=>{});
     workspaceHub?.update();
   };

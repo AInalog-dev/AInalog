@@ -20,6 +20,25 @@
         "outputs": ["proposal"],
         "placement": "host",
         "timeoutMs": 10000,
+        "agent": {
+          "callable": true,
+          "hint": "target 传放大器实例名（例如 M5）；W/L 留空时沿用目标管参数。",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "mirrorWidth": {"type": "string", "default": "", "description": "镜像管 W，留空沿用目标管"},
+              "length": {"type": "string", "default": "", "description": "沟道长度 L，留空沿用目标管"},
+              "complementaryWidth": {"type": "string", "default": "20u"},
+              "sizeRatio": {"type": "number", "default": 4, "minimum": 1, "maximum": 16},
+              "degenerationResistance": {"type": "string", "default": "5k"},
+              "supplyNet": {"type": "string", "default": "vdd"},
+              "groundNet": {"type": "string", "default": "0"},
+              "nmosModel": {"type": "string", "default": ""},
+              "pmosModel": {"type": "string", "default": ""}
+            },
+            "additionalProperties": false
+          }
+        },
         "options": [
           {"id": "mirrorWidth", "label": "镜像管 W（留空沿用目标）", "type": "string", "default": ""},
           {"id": "length", "label": "L（留空沿用目标）", "type": "string", "default": ""},

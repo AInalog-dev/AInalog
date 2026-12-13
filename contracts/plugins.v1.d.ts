@@ -29,6 +29,12 @@ export interface PluginOption {
   values?: string[];
 }
 
+export interface PluginAgent {
+  callable: boolean;
+  hint?: string;
+  inputSchema?: Record<string, unknown> | null;
+}
+
 export interface PluginAction {
   id: string;
   title: string;
@@ -39,6 +45,7 @@ export interface PluginAction {
   placement: PluginActionPlacement;
   timeoutMs: number;
   options: PluginOption[];
+  agent: PluginAgent;
 }
 
 export interface PluginManifest {
@@ -159,4 +166,60 @@ export interface InstalledPlugin {
   sha256: string;
   enabled: boolean;
   installedAt: number;
+}
+
+export interface PluginCatalogAction {
+  id: string;
+  title: string;
+  description: string;
+  category: PluginActionCategory;
+  target: PluginTarget;
+  callable: boolean;
+  hint: string;
+  options: PluginOption[];
+  input_schema: Record<string, unknown>;
+}
+
+export interface PluginCatalogPlugin {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  author: string;
+  actions: PluginCatalogAction[];
+}
+
+export interface PluginCatalog {
+  schema: 'chipdock.plugin-catalog.v1';
+  revision: number;
+  plugins: PluginCatalogPlugin[];
+}
+
+export type PluginAgentResultStatus = 'applied' | 'preview' | 'no_change' | 'error' | 'pending';
+
+export interface PluginAgentResult {
+  schema: 'chipdock.plugin-result.v1';
+  invocation_id: string;
+  plugin_id: string;
+  action_id: string;
+  status: PluginAgentResultStatus;
+  applied: boolean;
+  summary: string;
+  warnings: string[];
+  report?: PluginReport | null;
+  annotations: PluginAnnotation[];
+  target?: {kind: PluginTargetKind; name: string} | null;
+  diff?: {added: number; removed: number};
+  elapsedMs?: number;
+  error?: {code: string; message: string};
+}
+
+export interface PluginAgentContext {
+  apiVersion: PluginApiVersion;
+  rnl: PluginRnlVersion;
+  document: PluginContext['document'];
+  selection: PluginContext['selection'];
+  project: PluginContext['project'];
+  plugin: {id: string; name: string; version: string};
+  action: {id: string; title: string; category: PluginActionCategory};
 }
