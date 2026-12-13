@@ -530,10 +530,34 @@ test('mountSpiceOwlAiPanel offers ACP/MCP mode toggle without standalone MCP ins
   assert.equal(panel.getSelection().threadsCount, 1);
   assert.ok(storeMap.size >= 1);
 
-  // Switch to MCP protocol mode & test connect / disconnect
+  // Switch to MCP protocol mode & test connect / disconnect + execution permission controls
   const mcpBtn = container.queryAll(n => n.dataset?.mode === 'mcp')[0];
   mcpBtn.click();
   assert.equal(panel.getConnectMode(), 'mcp');
+
+  // In MCP mode, settings drawer hides model/effort but keeps Execution Permission
+  const settingsDrawerEl = container.queryAll(n => n.className?.includes('cg-so-ai-settings-drawer'))[0];
+  assert.equal(settingsDrawerEl.queryAll(n => n.dataset?.control === 'settings-model').length, 0);
+  assert.equal(settingsDrawerEl.queryAll(n => n.dataset?.control === 'settings-effort').length, 0);
+  assert.equal(settingsDrawerEl.queryAll(n => n.dataset?.action === 'set-permission').length, 3);
+
+  // Even with settings closed, MCP view itself renders Execution Permission (since it gates MCP write tools)
+  gearBtn.click();
+  assert.equal(settingsDrawerEl.hidden, true);
+  const mcpViewEl = container.queryAll(n => n.className?.includes('cg-so-ai-mcp-view'))[0];
+  assert.equal(mcpViewEl.hidden, false);
+  const mcpFullBtn = mcpViewEl.queryAll(n => n.dataset?.action === 'set-permission' && n.dataset.permission === 'full_access')[0];
+  assert.ok(mcpFullBtn);
+  mcpFullBtn.click();
+  const mcpConfirmBtn = mcpViewEl.queryAll(n => n.dataset?.action === 'confirm-full-access')[0];
+  assert.ok(mcpConfirmBtn);
+  mcpConfirmBtn.click();
+  await flush();
+  assert.ok(calls.some(c => c.path === '/api/codex/permission' && c.body?.permission_mode === 'full_access' && c.body?.confirmed_full_access === true));
+  const mcpSafeBtn = mcpViewEl.queryAll(n => n.dataset?.action === 'set-permission' && n.dataset.permission === 'safe')[0];
+  mcpSafeBtn.click();
+  await flush();
+  assert.ok(calls.some(c => c.path === '/api/codex/permission' && c.body?.permission_mode === 'safe'));
 
   const connectMcpBtn = container.queryAll(n => n.dataset?.action === 'mcp-connect')[0];
   connectMcpBtn.click();
@@ -544,6 +568,12 @@ test('mountSpiceOwlAiPanel offers ACP/MCP mode toggle without standalone MCP ins
   disconnectMcpBtn.click();
   await flush();
   assert.ok(calls.some(c => c.path === '/api/mcp/uninstall' && c.body?.backend === 'codex'));
+
+  // Switching back to ACP clears MCP view so stale controls don't remain
+  const acpBtn = container.queryAll(n => n.dataset?.mode === 'acp')[0];
+  acpBtn.click();
+  assert.equal(panel.getConnectMode(), 'acp');
+  assert.equal(mcpViewEl.children.length, 0);
 
   panel.destroy();
 });

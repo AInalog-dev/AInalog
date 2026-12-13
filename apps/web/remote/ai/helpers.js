@@ -26,9 +26,24 @@ export const EFFORT_LABELS = {
 export const VALID_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
 
 export const PERMISSION_META = {
-  safe: { label: '安全托管', short: '安全', desc: '仅读查库与对话，远端仿真变更与写入需人工批准。' },
-  supervised: { label: '满血受控', short: '受控', desc: '开放本地工具与网页联动，高危写入与远端提交需人工批准。' },
-  full_access: { label: '满血全权', short: '全权', desc: '与本机终端一致的工具与提交权限，随时可点「停止」急停。' },
+  safe: {
+    label: '安全托管',
+    short: '安全',
+    desc: '仅读查库与对话，远端仿真变更与写入需人工批准。',
+    mcpDesc: '仅允许只读查库与界面查看，外部 MCP 写入与远端仿真执行将被拦截。',
+  },
+  supervised: {
+    label: '满血受控',
+    short: '受控',
+    desc: '开放本地工具与网页联动，高危写入与远端提交需人工批准。',
+    mcpDesc: '开放外部 MCP 读写、网页联动与远端仿真工具调用（受控确认策略）。',
+  },
+  full_access: {
+    label: '满血全权',
+    short: '全权',
+    desc: '与本机终端一致的工具与提交权限，随时可点「停止」急停。',
+    mcpDesc: '与本机终端一致的完整工具与远端提交权限（外部 MCP 工具全开放）。',
+  },
 };
 
 export function shortBackendName(row) {
