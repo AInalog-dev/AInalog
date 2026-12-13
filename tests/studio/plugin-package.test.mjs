@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {inspectPluginZip, PluginPackageError} from '../../apps/web/studio/plugins/package.js';
 
 function crc32(bytes) {
@@ -150,4 +151,27 @@ test('case-only duplicate paths are rejected', async () => {
     inspectPluginZip(zip(packageFiles({'MAIN.js': 'x'}))),
     (error) => error instanceof PluginPackageError && /大小写/.test(error.message),
   );
+});
+
+test('the constant-gm example packages as a valid plugin', async () => {
+  const root = new URL('../../examples/plugins/constant-gm-bias/', import.meta.url);
+  const result = await inspectPluginZip(zip({
+    'plugin.json': readFileSync(new URL('plugin.json', root), 'utf8'),
+    'main.js': readFileSync(new URL('main.js', root), 'utf8'),
+    'README.md': readFileSync(new URL('README.md', root), 'utf8'),
+  }));
+  assert.equal(result.manifest.id, 'com.ainalog.constant-gm-bias');
+  assert.equal(result.manifest.contributes.actions[0].id, 'generate-bias');
+  assert.match(result.source, /generateBias/);
+  assert.match(result.source, /constant_gm_bias_generation\.py/);
+  assert.deepEqual(result.files, ['README.md', 'main.js', 'plugin.json']);
+});
+
+test('the shipped constant-gm ZIP installs', async () => {
+  const path = new URL('../../examples/plugins/constant-gm-bias/constant-gm-bias.zip', import.meta.url);
+  const result = await inspectPluginZip(new Uint8Array(readFileSync(path)));
+  assert.equal(result.manifest.id, 'com.ainalog.constant-gm-bias');
+  assert.equal(result.manifest.entry, 'main.js');
+  assert.match(result.manifest.contributes.actions[0].title, /constant-gm/);
+  assert.equal(result.sha256.length, 64);
 });

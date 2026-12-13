@@ -38,7 +38,7 @@ The optional [SpiceOwl simulation runtime](docs/standalone-simulation-runtime.md
 
 The interface builds on [Rich Netlist](https://github.com/rich-netlist/rnl), with movable, closable Dockview panels for schematics, simulation, waveforms, AI, and version history.
 
-Circuit plugins extend the workbench without a second backend: a user installs a sandboxed browser plugin (ZIP with `plugin.json` + one ESM entry), selects a device or net, runs an action, and reviews a typed RNL/instance proposal or report before applying it. v1 supports multiple actions per plugin, host-validated additive edits, annotations, timeout/size limits, and local IndexedDB storage; see the [circuit plugin guide](docs/circuit-plugins.md) and the [mirror-bias example](examples/plugins/mirror-bias/).
+Circuit plugins extend the workbench without a second backend: a user installs a sandboxed browser plugin (ZIP with `plugin.json` + one ESM entry), selects a device or net, runs an action, and reviews a typed RNL/instance proposal or report before applying it. v1 supports multiple actions per plugin, host-validated additive edits, annotations, timeout/size limits, and local IndexedDB storage; see the [circuit plugin guide](docs/circuit-plugins.md), the [mirror-bias example](examples/plugins/mirror-bias/), and the [constant-gm mirror-bias example](examples/plugins/constant-gm-bias/) with an installable ZIP.
 
 ## Try it
 

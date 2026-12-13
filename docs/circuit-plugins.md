@@ -241,13 +241,17 @@ node tests/studio/plugin-result.test.mjs
 node tests/studio/plugin-operations.test.mjs
 node tests/studio/plugin-package.test.mjs
 node tests/studio/plugin-example.test.mjs
+node tests/studio/plugin-constant-gm.test.mjs
 
 # 仓库检查
 python3 -B tools/dev/check_structure.py
 npm run check
 ```
 
-示例在 `examples/plugins/mirror-bias/`；测试夹具在 `tests/fixtures/amplifier-open-bias.scs`。示例包含 `generate-bias`（提案）和 `check-bias`（报告/标注）两个动作，覆盖“生成 + 分析”两类常见插件。
+示例在 `examples/plugins/mirror-bias/` 和 `examples/plugins/constant-gm-bias/`；测试夹具在 `tests/fixtures/amplifier-open-bias.scs`。
+
+- `mirror-bias` 包含 `generate-bias`（提案）和 `check-bias`（报告/标注），覆盖“生成 + 分析”两类常见插件。
+- `constant-gm-bias` 是 topology-synth 中 `constant_gm_bias_generation.py` 的浏览器端移植：为选中 MOS 生成二极管镜像、退化共栅管、互补电流镜和退化电阻，并写入 `$CURRENT_MIRROR` / `$MATCHED` RNL 记录；同目录附可直接安装的 [constant-gm-bias.zip](../examples/plugins/constant-gm-bias/constant-gm-bias.zip)。
 
 ## 后续扩展
 
