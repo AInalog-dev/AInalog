@@ -194,7 +194,7 @@ export function mountLibraryManager({
     if(usingLiveCatalog&&bridgeConnected()&&isLiveLib&&!crossLibraryVirtual){
       if(viewOverride.kind==='rnl'&&!viewOverride.virtualSymbol&&viewOverride.entry===value.view.entry){
         const bundle=await bridge.request('read_design',{library_id:value.library.id,cell_id:value.cell.id,
-          view_id:viewOverride.id,...(liveBaseCommit?{base_commit:liveBaseCommit}:{})});
+          view_id:viewOverride.id});
         const {sources,manifest}=bundle;
         if(signal?.aborted)throw new DOMException('已取消','AbortError');
         if(manifest?.schema!=='rnl.design.v1'||manifest.entry!==viewOverride.entry)throw Error('电路引用清单不匹配，请升级连接器并刷新。');
@@ -204,7 +204,10 @@ export function mountLibraryManager({
           return new Response(sources[path]);
         }});
         const loaded=await client.loadView({...viewOverride,files:Object.keys(sources),aliases:manifest.aliases},{signal});
-        return {...loaded,owners:bundle.owners,manifest,branch:bundle.branch,base_commit:bundle.base_commit};
+        const {workspace_id,workspace_revision,base_commit,branch,root}=bundle;
+        const disk=workspace_id?{ref:{...root,workspace_id,workspace_revision,base_commit,branch,design_sha256:manifest.design_sha256},
+          manifest,queue:Promise.resolve(),saving:0}:null;
+        return {...loaded,owners:bundle.owners,manifest,branch,base_commit,disk};
       }
       return liveViewClient(value).loadView(viewOverride,{signal});
     }
@@ -443,6 +446,7 @@ export function mountLibraryManager({
         args=buildCreateViewArgs({libraryId:targetLib,cellId:targetCell,viewId:targetView,baseCommit,label:crudForm.label,filename:crudForm.filename,level:crudForm.level});
       }
       const key='lm-'+operation+'-'+(globalThis.crypto?.randomUUID?.()||(Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10)));
+      Object.assign(args,{workspace_id:freshCat.workspace_id,workspace_revision:freshCat.workspace_revision,branch:freshCat.branch});
       const result=await bridge.request('execute',{operation,args,idempotency_key:key});
       crudMode=null;crudError='';crudBusy=false;
       await load({force:true});
@@ -1144,7 +1148,7 @@ export function mountLibraryManager({
   });
   const offMutation=bridge?.subscribeMutation?.(event=>{
     if(disposed||crudBusy)return;
-    if(['create_library','create_cell','clone_cell','create_view','create_branch','switch_branch','restore'].includes(event?.operation)){
+    if(['create_library','create_cell','clone_cell','create_view','create_branch','switch_branch','restore','commit','register_cell','rename_cell','delete_cell','delete_library','delete_view'].includes(event?.operation)){
       loaded=false;if(dialog.open)void load({force:true});
     }
   });

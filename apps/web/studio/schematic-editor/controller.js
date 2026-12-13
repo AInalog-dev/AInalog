@@ -66,6 +66,7 @@ import {bindChild,definition,dropUnusedReferences,withChild} from '../reference-
 export function mountSchematicEditor({
   loadCell=null,
   saveDesign=null,
+  openWorkingVersions=null,
   getProjectContext=()=>({}),
   getLibraries=()=>[],
   getVerilogAModels=()=>[],
@@ -1025,6 +1026,13 @@ export function mountSchematicEditor({
     applyBtn.onclick=async()=>{const ok=await applyTextChange(area.value,'编辑网表源码');if(ok)dialog.close();};
     const prBtn=el('button','应用并提交 PR →','cg-ed-btn cg-ed-btn-primary');prBtn.type='button';
     prBtn.onclick=async()=>{const ok=await applyTextChange(area.value,'编辑网表源码');if(ok){dialog.close();openSavePr();}};
+    if(getProjectContext()?.activeLibrary?.bundle?.disk){
+      body.firstChild.textContent=info.canonicalPath+' · Ctrl+S 应用并写盘。未应用的输入不参与仿真。';
+      prBtn.textContent='应用并打开版本管理';
+      area.addEventListener('keydown',e=>{
+        if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();applyBtn.click();}
+      });
+    }
     actions.append(cancelBtn,applyBtn,prBtn);
     dialog.append(head,body,actions);
     dialog.addEventListener('keydown',e=>e.stopPropagation());
@@ -1034,6 +1042,7 @@ export function mountSchematicEditor({
   }
 
   function openSavePr(){
+    if(getProjectContext()?.activeLibrary?.bundle?.disk)return openWorkingVersions?.();
     const info=activeFileInfo();
     if(!info)return;
     const key=info.canonicalPath;
@@ -1210,7 +1219,7 @@ export function mountSchematicEditor({
     if(disposed)return;
     const info=activeFileInfo();
     const dirty=Boolean(info&&isFileDirty(info.canonicalPath));
-    saveButton.hidden=!saveDesign||!getProjectContext()?.activeLibrary?.bundle?.manifest;
+    saveButton.hidden=!!getProjectContext()?.activeLibrary?.bundle?.disk||!saveDesign||!getProjectContext()?.activeLibrary?.bundle?.manifest;
     prButton.disabled=!info||rebuilding;
     prButton.classList.toggle('is-dirty',dirty);
     prButton.textContent=dirty?'提交 PR ●':'提交 PR';
@@ -1259,6 +1268,10 @@ export function mountSchematicEditor({
 
   return {
     refresh:refreshUI,
+    markSaved(raw){
+      for(const p of baselines.keys())if(Object.hasOwn(raw,p))baselines.set(p,raw[p]);
+      refreshUI();
+    },
     resetBaselines,
     openSourceEditor,
     openSavePr,

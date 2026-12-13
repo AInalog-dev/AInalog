@@ -2130,6 +2130,7 @@ export function mountSpiceOwlAiPanel(container, {
           const rev = Number(patch?.revision);
           if (Number.isInteger(rev) && rev <= uiPatchRevision) continue;
           if (Number.isInteger(rev) && rev > uiPatchRevision) uiPatchRevision = rev;
+          if(patch.kind==='workspace_changed')window.dispatchEvent(new CustomEvent('spiceowl-workspace',{detail:patch.payload}));
           const mapped = mapSpiceOwlUiPatchToCoDesign(patch);
           if (mapped) {
             try {

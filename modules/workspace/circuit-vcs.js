@@ -331,8 +331,12 @@ export function createLocalCircuitVcsStore({ storage = null, seedProvider = null
     }
     for (let i = revs.length - 1; i >= 0; i--) if (String(revs[i].version || '').trim().toLowerCase() === low) return revs[i];
     if (low.length >= 6) {
-      for (let i = revs.length - 1; i >= 0; i--) {
-        if (String(revs[i].commit_sha || '').toLowerCase().startsWith(low) || String(revs[i].source_sha256 || '').toLowerCase().startsWith(low)) return revs[i];
+      for(const field of ['commit_sha','design_sha256','source_sha256']){
+        const matches=revs.filter(r=>String(r[field]||'').toLowerCase().startsWith(low));
+        if(!matches.length)continue;
+        if(new Set(matches.map(r=>r.design_sha256||r.commit_sha||r.rev_id)).size>1)
+          throw Error('多个设计匹配，指定 revision ID · '+matches.map(r=>r.rev_id).join(', '));
+        return matches.at(-1);
       }
     }
     return null;
@@ -404,24 +408,16 @@ export function createLocalCircuitVcsStore({ storage = null, seedProvider = null
       let effMetrics = metrics && typeof metrics === 'object' ? { ...metrics } : {};
       let effRunId = run_id || null;
       let targetPrNum = pr_number ? Number(pr_number) : null;
-      if (!Object.keys(effMetrics).length) {
-        for (let i = data.pull_requests.length - 1; i >= 0; i--) {
-          const pr = data.pull_requests[i];
-          if (pr.metrics && Object.keys(pr.metrics).length) {
-            effMetrics = { ...pr.metrics };
-            effRunId = effRunId || pr.run_id || null;
-            targetPrNum = targetPrNum || pr.pr_number;
-            break;
-          }
-        }
-      }
       const verdict = evaluateTbSpecs(data.ci_suite.specs || [], effMetrics);
+      if (!Object.keys(effMetrics).length) Object.assign(verdict,{status:'unverified',passed:false});
       const ciNum = Number(data.next_ci_run_num) || 1;
       data.next_ci_run_num = ciNum + 1;
-      const effPr = targetPrNum || (data.pull_requests.length ? data.pull_requests[data.pull_requests.length - 1].pr_number : null);
+      const effPr=targetPrNum;
+      const target=effPr?data.pull_requests.find(p=>Number(p.pr_number)===effPr):null;
+      if(effPr&&!target)throw Error('未找到指定 PR。');
       const ciRun = {
-        ci_run_id: `ci-${ciNum}`, pr_number: effPr, rev_id: data.head_rev_id, run_id: effRunId,
-        source_sha256: data.current_sha, corner: String(corner || 'TT'), trigger: String(trigger || 'manual'),
+        ci_run_id: `ci-${ciNum}`, pr_number: effPr, rev_id: target?.rev_id||null, run_id: effRunId,
+        source_sha256: target?.source_sha256||null, corner: String(corner || 'TT'), trigger: String(trigger || 'manual'),
         metrics: effMetrics, created_at: utcNow(), ...verdict,
       };
       data.ci_runs.push(ciRun);
@@ -435,8 +431,8 @@ export function createLocalCircuitVcsStore({ storage = null, seedProvider = null
           pr.updated_at = utcNow();
         }
       }
-      if (data.head_rev_id) {
-        const rev = data.revisions.find(r => r.rev_id === data.head_rev_id);
+      if (target?.rev_id) {
+        const rev = data.revisions.find(r => r.rev_id === target.rev_id);
         if (rev) {
           rev.ci_status = verdict.status;
           rev.ci_summary = verdict.total ? `${verdict.passed_count}/${verdict.total}` : null;

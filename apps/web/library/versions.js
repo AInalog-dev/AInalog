@@ -88,6 +88,7 @@ function resolveCircuitScope(getActiveCircuit,getSelection,getLiveSourceText){
 }
 
 /** Per-library/per-cell Circuit VCS, Milestone Pull Request, Instant Rollback, and Testbench CI panel. */
+import {workingVersions} from './working-versions.js';
 export function mountLibraryVersions({
   element,getSelection=null,subscribeSelection=null,getActiveCircuit=null,getLiveSourceText=null,
   applyRolledBackText=null,spiceowlAdapter=null,spiceowlConnector=null,liveSync=null,localVcsStore=null,
@@ -104,6 +105,7 @@ export function mountLibraryVersions({
   const root=node('section',undefined,'cg-cell-versions');
   root.setAttribute('aria-label','电路版本管理');
   element.replaceChildren(root);
+  const managed=workingVersions(root,bridge,notify);
 
   const fallbackStore=localVcsStore||createLocalCircuitVcsStore();
   let scope=null,vcsState=null,backendMode='local';
@@ -195,6 +197,9 @@ export function mountLibraryVersions({
 
   async function refresh({silent=false}={}){
     if(disposed)return;
+    const ref=getActiveCircuit?.()?.entryPayload?.workspace_ref;
+    if(ref){generation++;scope=null;return managed(ref,!silent);}
+    managed(null);
     const nextScope=resolveCircuitScope(getActiveCircuit,getSelection,getLiveSourceText);
     const scopeChanged=nextScope?.key!==scope?.key;
     scope=nextScope;
@@ -228,13 +233,14 @@ export function mountLibraryVersions({
   async function doSaveSnapshot(){
     if(busy||!scope)return;busy=true;error='';message='';render();
     try{
-      const isPrimary=selectedFile===scope.file_name||shortFileName(selectedFile)===scope.file_name;
+      const isPrimary=selectedFile===scope.file_name;
       const nextSupport={...scope.support_files};
       const nextNetlist=isPrimary?editorText:resolveFileText(scope.file_name);
       if(!isPrimary)nextSupport[selectedFile]=editorText;
-      if(isPrimary&&typeof applyRolledBackText==='function'){
+      if(typeof applyRolledBackText==='function'){
         await applyRolledBackText({text:nextNetlist,file_name:scope.file_name,support_files:nextSupport,cell_name:scope.cell_label,lib_name:scope.lib_label,project_name:scope.lib_label},{notifyText:`已将 ${scope.file_name} 改动应用到原理图画布并保存快照。`});
       }
+      scope.support_files=nextSupport;
       const {res}=await callVcs('snapshot',{file_name:scope.file_name,netlist_text:nextNetlist,support_files:nextSupport,title:`手动保存 ${shortFileName(selectedFile)}`,actor:'user'});
       vcsState=res.state;editorBaseline=editorText;editorDirty=false;
       message=`已保存快照 ${res.revision?.version||''}（${short(res.revision?.commit_sha)}）。`;notify(message);
