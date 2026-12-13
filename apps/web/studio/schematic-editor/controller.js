@@ -74,7 +74,7 @@ export function mountSchematicEditor({
   notify=()=>{},
 }={}){
   const canvas=document.getElementById('canvas');
-  if(!canvas)return {refresh(){},resetBaselines(){},openSourceEditor(){},openSavePr(){},openInstancePicker(){},showShortcutsHelp(){},undo(){},redo(){},canUndo:()=>false,canRedo:()=>false,isDirty:()=>false,destroy(){}};
+  if(!canvas)return {refresh(){},resetBaselines(){},openSourceEditor(){},openSavePr(){},openInstancePicker(){},showShortcutsHelp(){},undo(){},redo(){},canUndo:()=>false,canRedo:()=>false,isDirty:()=>false,applyExternalChange:async()=>false,getEditContext:()=>null,destroy(){}};
 
   const css=document.createElement('link');
   css.rel='stylesheet';
@@ -479,6 +479,28 @@ export function mountSchematicEditor({
       rebuilding=false;
       refreshUI();
     }
+  }
+
+  /**
+   * Public entry for host features (circuit plugins, agent actions) that already produced a
+   * complete next text for the active file. All validation, rollback, undo and dirty tracking
+   * stay in applyTextChange; callers never touch the editor buffers directly.
+   */
+  async function applyExternalChange(nextText,{summary='插件修改'}={}){
+    if(typeof nextText!=='string')throw Error('插件修改必须是网表文本。');
+    return applyTextChange(nextText,summary,{recordUndo:true});
+  }
+
+  function getEditContext(){
+    const info=activeFileInfo();
+    if(!info)return null;
+    return {
+      scopeName:info.scopeName,
+      filePath:info.filePath,
+      rawFilePath:info.rawFilePath,
+      fileIndex:info.fileIndex,
+      text:info.text,
+    };
   }
 
   function renderOverlay(){
@@ -1214,6 +1236,8 @@ export function mountSchematicEditor({
     canUndo:()=>{const info=activeFileInfo();return Boolean(info&&undoStacks.get(info.canonicalPath)?.length);},
     canRedo:()=>{const info=activeFileInfo();return Boolean(info&&redoStacks.get(info.canonicalPath)?.length);},
     isDirty:anyDirty,
+    applyExternalChange,
+    getEditContext,
     destroy(){
       disposed=true;
       cancelPendingFullSync();

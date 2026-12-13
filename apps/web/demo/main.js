@@ -39,6 +39,7 @@ import {isVerilogAFile,indexLibraryVerilogAFiles,indexSnapshotVerilogAFiles,reso
 import {mountVerilogAPanel,attachSchematicVerilogAJump} from '../studio/veriloga-viewer.js';
 import {mountSchematicSidebar} from '../studio/sidebar.js';
 import {mountSchematicEditor} from '../studio/schematic-editor/controller.js';
+import {createPluginHost} from '../studio/plugins/index.js';
 import {createSpiceOwlConnectorManager,loadSpiceOwlSession} from '../remote/spiceowl-connector.js';
 import {createSpiceOwlAdapter} from '../remote/spiceowl-adapter.js';
 import {createLibraryBridge} from '../remote/library-bridge.js';
@@ -438,7 +439,7 @@ export async function mountStudio({ui:providedUI}={}) {
   }
   function showEnvironment(){showSpiceOwl({page:'hosts'});}
   renderSimulationPage();
-  let libraryManager=null,verilogaPanel=null,verilogaJump=null,schematicSidebar=null,schematicEditor=null,importedLayoutActions=null,aiLoader=null,versionLoader=null;
+  let libraryManager=null,verilogaPanel=null,verilogaJump=null,schematicSidebar=null,schematicEditor=null,pluginHost=null,importedLayoutActions=null,aiLoader=null,versionLoader=null;
   let liveSync=null,workflowOverlay=null,schematicOverlay=null,panelReportTimer=null,lastPanelReportSig='',agentSchematicApplying=0;
   const offPanelLayout=ui.onPanelLayoutChange?.(panelState=>{
     const sig=JSON.stringify(panelState||null);
@@ -450,7 +451,7 @@ export async function mountStudio({ui:providedUI}={}) {
       if(host.spiceowl?.isConnected?.())void reportSchematicStatus();
     },400);
   });
-  window.addEventListener('pagehide',()=>{clearTimeout(panelReportTimer);stopTitleGuard?.();offPanelLayout?.();workflowOverlay?.destroy();liveSync?.destroy();schematicOverlay?.destroy();offConnectorState?.();spiceowlPanel?.destroy();host.spiceowl?.destroy();verilogaJump?.destroy();verilogaPanel?.destroy();importedLayoutActions?.destroy();projectImporter?.destroy();workspaceHub?.destroy();aiLoader?.dispose();versionLoader?.dispose();},{once:true});
+  window.addEventListener('pagehide',()=>{clearTimeout(panelReportTimer);stopTitleGuard?.();offPanelLayout?.();workflowOverlay?.destroy();liveSync?.destroy();schematicOverlay?.destroy();offConnectorState?.();spiceowlPanel?.destroy();host.spiceowl?.destroy();verilogaJump?.destroy();verilogaPanel?.destroy();importedLayoutActions?.destroy();projectImporter?.destroy();workspaceHub?.destroy();aiLoader?.dispose();versionLoader?.dispose();pluginHost?.destroy();},{once:true});
   let waveModule=null,waveMountTask=null;
   schematicOverlay=mountSchematicLiveOverlay(document.getElementById('canvas')||document.getElementById('app'));
   host.setSchematicDcAnnotation=(data,config)=>schematicOverlay.setDcAnnotation(data,config);
@@ -1346,6 +1347,13 @@ export async function mountStudio({ui:providedUI}={}) {
     },
     notify:ui.notify,
   });
+  pluginHost=createPluginHost({
+    editor:schematicEditor,
+    getViewer:()=>({doc,current:{path:path.length?`/${path.join('/')}`:'/'},selected}),
+    getProjectContext:()=>({activeLibrary,importedProject,isReference:referenceActive()}),
+    notify:ui.notify,
+  });
+  register({id:'plugins.manage',menu:'plugins',label:'插件管理…',run:()=>pluginHost?.open()});
   register({id:'edit.undo',menu:'edit',label:'撤销',enabled:()=>Boolean(schematicEditor?.canUndo?.()),run:()=>schematicEditor?.undo()});
   register({id:'edit.redo',menu:'edit',label:'重做',enabled:()=>Boolean(schematicEditor?.canRedo?.()),run:()=>schematicEditor?.redo()});
   register({id:'edit.insert_instance',menu:'edit',label:'插入器件…',enabled:()=>Boolean(doc),run:()=>schematicEditor?.openInstancePicker()});
