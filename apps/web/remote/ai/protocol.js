@@ -393,3 +393,29 @@ export function buildChipDockContextPrefix(active, wbCtx = null) {
   return lines.join('\n') + '\n';
 }
 
+
+/** Shared projection for live errors and status snapshots after a page refresh. */
+export function agentFailureMessage(error) {
+  if (!error || typeof error !== 'object') return '';
+  const code = error.code || error.codexErrorInfo;
+  const message = typeof error.message === 'string' ? error.message : '';
+  if (code === 'usageLimitExceeded') {
+    return `Codex 使用额度已达上限，本轮已停止。请查看账号用量，恢复额度后再继续。${message ? ` ${message}` : ''}`;
+  }
+  return message || 'Agent 本轮执行失败，请检查错误详情后再继续。';
+}
+
+export function agentStateLabel(status, running = false) {
+  if (status?.recovery_required) return '待恢复';
+  if (status?.state === 'failed') return status.last_error?.code === 'usageLimitExceeded' ? '额度已用尽' : '执行失败';
+  if (status?.state === 'awaiting_approval') return '待批准';
+  if (running) return '思考中…';
+  return status?.connected ? '已就绪' : '待启动';
+}
+
+export function completedAgentState(status, turn = {}) {
+  const failed = turn.status === 'failed';
+  const error = turn.error;
+  const lastError = error ? { code: error.codexErrorInfo || error.code, message: error.message } : status.last_error;
+  return { ...status, state: failed ? 'failed' : 'ready', turn_id: null, last_error: failed ? lastError : null };
+}
