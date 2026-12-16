@@ -3,6 +3,7 @@ import {remainingLayout,homeRelations,boundedFloat,shouldShareSchematicSidebar,p
 import {stylesheet} from '../styles.js';
 import {observePanelDensity} from '../../../../modules/workspace/panel-density.js';
 import {readOnboardingPrefs} from '../onboarding-prefs.js';
+import {createPanelPluginRegistry,orchestratePanelComposition} from './panel-plugins.js';
 
 const TITLES={schematic:'原理图',simulation:'仿真',waveforms:'波形',ai:'AI',versions:'版本管理',veriloga:'Verilog-A'};
 const KEY='ic-studio.dockview.v1';
@@ -342,8 +343,79 @@ export async function mountDockview(ui){
   }
   for(const id of Object.keys(roots))visibility(id,!!api.getPanel(id)?.api.isVisible);
   window.addEventListener('beforeunload',()=>{clearTimeout(saveTimer);try{localStorage.setItem(KEY,JSON.stringify(storedLayout()));}catch{}});
+  const pluginRegistry=createPanelPluginRegistry();
+  const floatPanel=id=>{
+    const panel=open(id);
+    if(!panel)return false;
+    if(panel.api.location.type==='floating')return true;
+    const group=panel.group;
+    dragHomes.delete(panel.id);
+    if(group){const home=rememberHome(group,[panel.id]);homes.set(panel.id,home);}
+    const rect=area.getBoundingClientRect();
+    let saved=floatPositions.get(panel.id);
+    if(!saved){
+      const w=Math.round(Math.min(960,Math.max(520,rect.width*0.62)));
+      const h=Math.round(Math.min(680,Math.max(420,rect.height*0.68)));
+      saved={width:w,height:h,left:Math.max(12,Math.round((rect.width-w)/2)),top:Math.max(12,Math.round((rect.height-h)/2))};
+    }
+    api.addFloatingGroup(panel,boundedFloat(saved,rect));
+    scheduleOverlaySync();save();emitPanelLayout();
+    return true;
+  };
+  const dockPanel=id=>{
+    const panel=api.getPanel(id);
+    if(!panel||panel.api.location.type!=='floating')return false;
+    dockGroup(panel.group);
+    return true;
+  };
+  const registerPanel=rawSpec=>{
+    const spec=pluginRegistry.register(rawSpec);
+    TITLES[spec.id]=spec.title;
+    if(!roots[spec.id]){
+      const content=spec.element||document.createElement('div');
+      content.classList.add('studio-dock-content');
+      if(!content.id)content.id='studio-'+spec.id+'-content';
+      const root=document.createElement('section');
+      root.className='studio-panel studio-panel-'+spec.id;
+      root.dataset.studioPanel=spec.id;
+      root.hidden=true;root.inert=true;
+      root.setAttribute('aria-label',spec.title);
+      root.append(content);parking.append(root);roots[spec.id]=root;
+      const listeners=new Set();let shown=false;
+      const slot={
+        element:content,
+        onVisibility(fn){listeners.add(fn);return()=>listeners.delete(fn);},
+        visibilityChanged(value){shown=value;for(const fn of listeners)fn(value);},
+        isVisible:()=>!!api.getPanel(spec.id)?.api.isVisible,
+        setVisible(value){if(value)open(spec.id);else closePanel(spec.id);},
+        toggle(){return this.isVisible()?this.setVisible(false):this.setVisible(true);},
+        setBadge(){},
+      };
+      ui.slots[spec.id]=slot;
+      if(spec.mount){try{spec.mount(content,{id:spec.id,open,close:closePanel,floatPanel,dockPanel,ui});}catch{}}
+      if(choices&&dockAll){
+        const b=document.createElement('button');
+        b.type='button';b.textContent=spec.title;b.dataset.pluginMenu=spec.id;
+        b.onclick=()=>{if(spec.floatDefault)floatPanel(spec.id);else open(spec.id);menu.open=false;};
+        choices.insertBefore(b,dockAll);
+      }
+    }
+    return spec;
+  };
+  const unregisterPanel=id=>{
+    closePanel(id);
+    if(!pluginRegistry.unregister(id))return false;
+    roots[id]?.remove?.();delete roots[id];delete TITLES[id];delete ui.slots[id];
+    choices?.querySelector?.(`[data-plugin-menu="${id}"]`)?.remove?.();
+    emitPanelLayout();
+    return true;
+  };
+  const orchestratePanels=directive=>orchestratePanelComposition({
+    open,close:closePanel,floatPanel,dockPanel,setPanelMaximized,exitMaximized,
+  },directive);
+
   // Read-only handle for integration checks and controlled Window actions.
-  Object.defineProperty(window,'ICStudioDock',{value:Object.freeze({api,open,close:closePanel,reset:resetLayout,applyWorkspaceStartLayout,getPanelState,setPanelMaximized,exitMaximized}),writable:false});
+  Object.defineProperty(window,'ICStudioDock',{value:Object.freeze({api,open,close:closePanel,reset:resetLayout,applyWorkspaceStartLayout,getPanelState,setPanelMaximized,exitMaximized,floatPanel,dockPanel,registerPanel,unregisterPanel,listPanels:()=>pluginRegistry.list(),orchestratePanels}),writable:false});
   const onPanelLayoutChange=fn=>{if(typeof fn!=='function')return()=>{};panelLayoutListeners.add(fn);return()=>panelLayoutListeners.delete(fn);};
-  return {...ui,resetLayout,applyWorkspaceStartLayout,getPanelState,closePanel,setPanelMaximized,exitMaximized,onPanelLayoutChange};
+  return {...ui,resetLayout,applyWorkspaceStartLayout,getPanelState,closePanel,setPanelMaximized,exitMaximized,floatPanel,dockPanel,registerPanel,unregisterPanel,listPanels:()=>pluginRegistry.list(),orchestratePanels,onPanelLayoutChange};
 }
