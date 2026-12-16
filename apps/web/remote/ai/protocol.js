@@ -411,6 +411,8 @@ export function buildAssistanceDraft(request) {
 export function composeAgentMessage(raw, context, recap) {
   if (context.length + recap.length + raw.length <= 24000) return context + recap + raw;
   return context.length + raw.length <= 24000 ? context + raw : raw;
+}
+
 /** Shared projection for live errors and status snapshots after a page refresh. */
 export function agentFailureMessage(error) {
   if (!error || typeof error !== 'object') return '';
