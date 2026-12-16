@@ -348,6 +348,8 @@ export async function mountDockview(ui){
   for(const id of Object.keys(TITLES)){const b=document.createElement('button');b.textContent=TITLES[id];b.type='button';b.onclick=()=>{open(id);menu.open=false;};choices.append(b);}
   const reset=document.createElement('button');reset.type='button';reset.textContent='恢复默认布局';reset.onclick=()=>{resetLayout();menu.open=false;};choices.append(reset);menu.append(choices);toolbar.append(menu);
   const dockAll=document.createElement('button');dockAll.type='button';dockAll.textContent='收回所有浮动面板';dockAll.onclick=()=>{const ids=api.groups.filter(g=>g.api.location.type==='floating').map(g=>g.panels[0]?.id);for(const id of ids){const group=api.getPanel(id)?.group;if(group)dockGroup(group);}menu.open=false;};choices.insertBefore(dockAll,reset);
+  const tileBtn=document.createElement('button');tileBtn.type='button';tileBtn.textContent='平铺整理独立弹窗';tileBtn.onclick=()=>{tilePopouts();menu.open=false;};choices.insertBefore(tileBtn,reset);
+  const recallBtn=document.createElement('button');recallBtn.type='button';recallBtn.textContent='收回独立弹窗回工作台';recallBtn.onclick=()=>{recallPopouts();menu.open=false;};choices.insertBefore(recallBtn,reset);
   let restored=false;
   if(soloPanels){
     restoring=true;
@@ -438,22 +440,89 @@ export async function mountDockview(ui){
     emitPanelLayout();
     return true;
   };
-  const popoutPanel=(id,{width,height}={})=>{
+  const popoutHandles=new Map();
+  const winChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('ainalog.window-orchestrator.v1'):null;
+  const computeTileRect=(index,total)=>{
+    const sw=Math.max(900,window.screen?.availWidth||1440);
+    const sh=Math.max(640,window.screen?.availHeight||900);
+    const sx=window.screen?.availLeft||0;
+    const sy=window.screen?.availTop||0;
+    const gap=12;
+    if(total<=1){
+      const w=Math.min(1100,sw-gap*2),h=Math.min(760,sh-gap*2);
+      return {left:sx+Math.round((sw-w)/2),top:sy+Math.round((sh-h)/2),width:w,height:h};
+    }
+    if(total===2){
+      const w=Math.floor((sw-gap*3)/2),h=sh-gap*2;
+      return {left:sx+gap+(index%2)*(w+gap),top:sy+gap,width:w,height:h};
+    }
+    const cols=2,rows=Math.ceil(total/cols);
+    const w=Math.floor((sw-gap*(cols+1))/cols),h=Math.floor((sh-gap*(rows+1))/rows);
+    return {left:sx+gap+(index%cols)*(w+gap),top:sy+gap+Math.floor(index/cols)*(h+gap),width:w,height:h};
+  };
+  const livePopouts=()=>{
+    for(const [k,h] of popoutHandles)if(!h||h.closed)popoutHandles.delete(k);
+    return [...popoutHandles.entries()];
+  };
+  const tilePopouts=()=>{
+    const entries=livePopouts();
+    entries.forEach(([,h],idx)=>{
+      const r=computeTileRect(idx,entries.length);
+      try{h.moveTo(r.left,r.top);h.resizeTo(r.width,r.height);h.focus();}catch{}
+    });
+    return entries.length;
+  };
+  const recallPopouts=()=>{
+    const entries=livePopouts();
+    for(const [id,h] of entries){
+      try{h.close();}catch{}
+      popoutHandles.delete(id);
+      open(id);
+    }
+    winChannel?.postMessage?.({type:'recall'});
+    return entries.length;
+  };
+  const popoutPanel=(id,{width,height,left,top}={})=>{
     if(!TITLES[id])return null;
-    const [dw,dh]=SOLO_POPOUT_SIZES[id]||[860,620];
-    const w=Math.round(width||dw),h=Math.round(height||dh);
+    const existing=popoutHandles.get(id);
+    if(existing&&!existing.closed){existing.focus();return existing;}
+    const count=livePopouts().length+1;
+    const rect=computeTileRect(count-1,count);
+    const [dw,dh]=SOLO_POPOUT_SIZES[id]||[rect.width,rect.height];
+    const w=Math.round(width||(count>1?rect.width:dw));
+    const h=Math.round(height||(count>1?rect.height:dh));
+    const l=Math.round(left??rect.left);
+    const t=Math.round(top??rect.top);
     const u=new URL(location.href);
     u.searchParams.set('layout','dockview');
     u.searchParams.set('panel',id);
     u.searchParams.delete('panels');
-    return window.open(u.toString(),`ainalog-panel-${id}`,`popup=yes,width=${w},height=${h},resizable=yes,scrollbars=yes`);
+    const winRef=window.open(u.toString(),`ainalog-panel-${id}`,`popup=yes,left=${l},top=${t},width=${w},height=${h},resizable=yes,scrollbars=yes`);
+    if(winRef){
+      popoutHandles.set(id,winRef);
+      if(count>1)tilePopouts();
+    }
+    return winRef;
   };
+  const orchestratePopouts=ids=>{
+    const list=(Array.isArray(ids)?ids:[]).filter(id=>Boolean(TITLES[id]));
+    for(const [k,h] of livePopouts()){if(!list.includes(k)){try{h.close();}catch{}popoutHandles.delete(k);}}
+    list.forEach((id,idx)=>{
+      const r=computeTileRect(idx,list.length);
+      popoutPanel(id,r);
+    });
+    tilePopouts();
+    return list;
+  };
+  if(soloPanels&&winChannel){
+    winChannel.onmessage=ev=>{if(ev.data?.type==='recall'){try{window.close();}catch{}}};
+  }
   const orchestratePanels=directive=>orchestratePanelComposition({
     open,close:closePanel,floatPanel,dockPanel,setPanelMaximized,exitMaximized,
   },directive);
 
   // Read-only handle for integration checks and controlled Window actions.
-  Object.defineProperty(window,'ICStudioDock',{value:Object.freeze({api,open,close:closePanel,reset:resetLayout,applyWorkspaceStartLayout,getPanelState,setPanelMaximized,exitMaximized,floatPanel,dockPanel,popoutPanel,registerPanel,unregisterPanel,listPanels:()=>pluginRegistry.list(),orchestratePanels}),writable:false});
+  Object.defineProperty(window,'ICStudioDock',{value:Object.freeze({api,open,close:closePanel,reset:resetLayout,applyWorkspaceStartLayout,getPanelState,setPanelMaximized,exitMaximized,floatPanel,dockPanel,popoutPanel,tilePopouts,recallPopouts,orchestratePopouts,registerPanel,unregisterPanel,listPanels:()=>pluginRegistry.list(),orchestratePanels}),writable:false});
   const onPanelLayoutChange=fn=>{if(typeof fn!=='function')return()=>{};panelLayoutListeners.add(fn);return()=>panelLayoutListeners.delete(fn);};
-  return {...ui,resetLayout,applyWorkspaceStartLayout,getPanelState,closePanel,setPanelMaximized,exitMaximized,floatPanel,dockPanel,popoutPanel,registerPanel,unregisterPanel,listPanels:()=>pluginRegistry.list(),orchestratePanels,onPanelLayoutChange};
+  return {...ui,resetLayout,applyWorkspaceStartLayout,getPanelState,closePanel,setPanelMaximized,exitMaximized,floatPanel,dockPanel,popoutPanel,tilePopouts,recallPopouts,orchestratePopouts,registerPanel,unregisterPanel,listPanels:()=>pluginRegistry.list(),orchestratePanels,onPanelLayoutChange};
 }
