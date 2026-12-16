@@ -37,7 +37,7 @@ export function buildCircuitHierarchyTree(doc,{uncalled=[],resolveVerilogA=null}
   const levels=doc.levels;
   let totalInstances=0;
 
-  function buildNode(levelIndex,pathKey,depth,child,steps,ancestors){
+  function buildNode(levelIndex,pathKey,depth,child,steps,ancestors,parentMeta=null){
     const lv=levels[levelIndex];
     const cycle=ancestors.includes(levelIndex);
     const rawChildren=cycle?[]:(Array.isArray(lv?.children)?lv.children:[]);
@@ -46,6 +46,11 @@ export function buildCircuitHierarchyTree(doc,{uncalled=[],resolveVerilogA=null}
     rawChildren.forEach((entry,idx)=>{
       totalInstances++;
       const childKey=`${pathKey}/${idx}`;
+      const childParent={
+        parentLevel:levelIndex,
+        parentPathKey:pathKey,
+        parentSteps:steps,
+      };
       if(entry.level===null||entry.level===undefined){
         const va=typeof resolveVerilogA==='function'?resolveVerilogA(entry.master):null;
         children.push({
@@ -59,11 +64,12 @@ export function buildCircuitHierarchyTree(doc,{uncalled=[],resolveVerilogA=null}
           veriloga:va||null,
           cycle:false,
           steps:[],
+          ...childParent,
           children:[],
         });
       }else{
         const nextSteps=steps.concat({level:entry.level,via:entry.instance||null});
-        children.push(buildNode(entry.level,childKey,depth+1,entry,nextSteps,nextAncestors));
+        children.push(buildNode(entry.level,childKey,depth+1,entry,nextSteps,nextAncestors,childParent));
       }
     });
     const definedChildCount=children.filter(c=>c.level!==null||c.kind==='veriloga').length;
@@ -78,6 +84,9 @@ export function buildCircuitHierarchyTree(doc,{uncalled=[],resolveVerilogA=null}
       veriloga:null,
       cycle,
       steps,
+      parentLevel:parentMeta?parentMeta.parentLevel:null,
+      parentPathKey:parentMeta?parentMeta.parentPathKey:null,
+      parentSteps:parentMeta?parentMeta.parentSteps:[],
       children,
       childCount:children.length,
       definedChildCount,
@@ -176,4 +185,68 @@ export function buildProjectExplorerSummary({activeLibrary=null,importedProject=
     submodules:[],
     fileCountById:new Map(),
   };
+}
+
+/**
+ * Resolve the index in `doc.objects` for a named instance inside `doc.levels[levelIndex]`.
+ */
+export function findInstanceObjectIndex(doc,levelIndex,instanceName){
+  if(!doc||!Array.isArray(doc.levels)||!Array.isArray(doc.objects))return -1;
+  const lv=doc.levels[levelIndex];
+  const name=String(instanceName||'');
+  if(!lv||!name)return -1;
+  const host=lv.host;
+  const exact=doc.objects.findIndex(
+    obj=>obj&&obj.kind==='instance'&&obj.level===host&&obj.name===name,
+  );
+  if(exact>=0)return exact;
+  const lower=name.toLowerCase();
+  return doc.objects.findIndex(
+    obj=>obj&&obj.kind==='instance'&&obj.level===host&&String(obj.name||'').toLowerCase()===lower,
+  );
+}
+
+/**
+ * Compute the center [cx, cy] (in SVG drawing units) of an object's symbol box on `level`.
+ * Prefers `kind === "box"` hits so attached text labels do not skew centering; falls back
+ * to all hits referencing the object when no box hit exists. Returns null if unplaced.
+ */
+export function findObjectSymbolCenter(level,objectIndex){
+  if(!level||!Array.isArray(level.hits)||!Number.isInteger(objectIndex)||objectIndex<0){
+    return null;
+  }
+  const collectPoints=hits=>hits
+    .flatMap(h=>(Array.isArray(h?.points)?h.points:[]))
+    .filter(pt=>Array.isArray(pt)&&pt.length>=2&&Number.isFinite(pt[0])&&Number.isFinite(pt[1]));
+  const matching=level.hits.filter(h=>h&&Array.isArray(h.objects)&&h.objects.includes(objectIndex));
+  const boxPoints=collectPoints(matching.filter(h=>h.kind==='box'));
+  const points=boxPoints.length?boxPoints:collectPoints(matching);
+  if(!points.length)return null;
+  let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+  for(const [x,y] of points){
+    if(x<x0)x0=x;
+    if(x>x1)x1=x;
+    if(y<y0)y0=y;
+    if(y>y1)y1=y;
+  }
+  return [(x0+x1)/2,(y0+y1)/2];
+}
+
+/**
+ * Resolve the sidebar tree pathKey corresponding to the currently selected instance on `currentLevel`.
+ */
+export function resolveSelectedTreePath(doc,activePath,currentLevel,selectedIndex){
+  if(!doc||!activePath||!Number.isInteger(currentLevel)||!Number.isInteger(selectedIndex)||selectedIndex<0){
+    return null;
+  }
+  const lv=doc.levels?.[currentLevel];
+  const obj=doc.objects?.[selectedIndex];
+  if(!lv||!obj||obj.kind!=='instance'||obj.level!==lv.host)return null;
+  const kids=Array.isArray(lv.children)?lv.children:[];
+  let idx=kids.findIndex(c=>c&&c.instance===obj.name);
+  if(idx<0){
+    const lower=String(obj.name||'').toLowerCase();
+    idx=kids.findIndex(c=>c&&String(c.instance||'').toLowerCase()===lower);
+  }
+  return idx>=0?`${activePath}/${idx}`:null;
 }

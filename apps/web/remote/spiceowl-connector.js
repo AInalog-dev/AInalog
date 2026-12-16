@@ -72,6 +72,11 @@ export function isRemoteSpiceOwlUrl(raw) {
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
     if (!u.hostname) return false;
     if (u.username || u.password || u.search || u.hash) return false;
+    if (u.pathname && u.pathname !== '/') return false;
+    if (u.port) {
+      const port = Number(u.port);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+    }
     return true;
   } catch {
     return false;

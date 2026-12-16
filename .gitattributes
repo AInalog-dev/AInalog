@@ -28,3 +28,5 @@ design/native/** -text -whitespace
 design/original-sar-reference/** -text -whitespace
 *.scs -whitespace
 *.oa- binary
+# Preserve vendored RNL/UI package bytes verbatim for provenance SHA-256 verification.
+apps/web/vendor/** -text

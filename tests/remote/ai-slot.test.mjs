@@ -188,3 +188,27 @@ test('remote/style.css explicitly enforces [hidden] display:none !important on A
   assert.match(css, /\.cg-so-ai-host\[hidden\]/);
   assert.match(css, /\.cg-so-ai\s+\[hidden\]\s*\{\s*display:\s*none\s*!important;/);
 });
+test('AI panel shows persisted quota failure instead of ready after refresh', async () => {
+  const doc = createFakeDom();
+  const root = doc.createElement('div');
+  const failure = { connected:true, state:'failed', backend:'codex', thread_id:'th-1', cursor:100,
+    last_error:{code:'usageLimitExceeded',message:'Usage limit reached'} };
+  const fakeClient = {
+    baseUrl:'http://127.0.0.1:8765', sseUrl:p=>p,
+    async request(path) {
+      if (path === '/api/codex/status') return failure;
+      if (path === '/api/codex/backends') return {backends:[{id:'codex',installed:true}],active_backend:'codex'};
+      return {};
+    },
+  };
+  const connector = {getState:()=>({connected:true}),getClient:()=>fakeClient,subscribe:()=>()=>{}};
+  const handle=mountAiSlot({slots:{ai:{element:root,setVisible(){}}},spiceowlConnector:connector,registerCommand:()=>()=>{},notify(){}});
+  try {
+    await new Promise(resolve=>setTimeout(resolve,20));
+    assert.match(root.querySelector('.cg-so-ai-pill').textContent,/额度已用尽/);
+    const note=root.querySelector('.cg-so-ai-note');
+    assert.ok(note.classList.contains('is-error'));
+    assert.equal(note.hidden,false);
+    assert.match(note.textContent,/Usage limit reached/);
+  } finally { handle.destroy(); }
+});

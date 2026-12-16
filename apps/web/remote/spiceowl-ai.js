@@ -20,7 +20,7 @@ import { observePanelDensity } from '../../../modules/workspace/panel-density.js
 import { buildSchematicGroupedTimeline } from '../../../modules/workspace/live-sync.js';
 
 import { EFFORT_LABELS, PERMISSION_META, shortBackendName, normalizeEffortValue, stripContextPrefix, deriveThreadTitle, formatClock, formatClockWithSeconds, formatDurationMs, formatAccountLabel, makeRequestKey, makeUiIcon, THREAD_STORE_PREFIX, readStoredThreads, writeStoredThreads, buildResumeRecapPrefix, renderMarkdownMessage } from './ai/helpers.js';
-import { mapSpiceOwlEventToCoDesign, mapSpiceOwlUiPatchToCoDesign, buildChipDockContextPrefix, buildAssistanceDraft, composeAgentMessage } from './ai/protocol.js';
+import { agentFailureMessage, agentStateLabel, completedAgentState, mapSpiceOwlEventToCoDesign, mapSpiceOwlUiPatchToCoDesign, buildChipDockContextPrefix, buildAssistanceDraft, composeAgentMessage } from './ai/protocol.js';
 import { renderCoDesignHistoryContent } from './ai/history.js';
 import { readOnboardingPrefs, subscribeOnboardingPrefs } from '../studio/onboarding-prefs.js';
 
@@ -288,6 +288,10 @@ export function mountSpiceOwlAiPanel(container, {
   let followBottom = true;
   let hasUnseenUpdate = false;
   let programmaticScroll = false;
+  // After an explicit "回到最新消息" click, keep re-checking bottom for a short
+  // window so content that lands a frame or two later cannot leave the view
+  // stranded above the latest message.
+  let scrollHoldUntil = 0;
   let lastTailSig = '';
   let saveThreadsTimer = null;
   let lastHeaderSig = '';
@@ -350,11 +354,50 @@ export function mountSpiceOwlAiPanel(container, {
     jumpLatestBtn.textContent = hasUnseenUpdate ? '↓ 有新消息 · 回到底部' : '↓ 回到最新消息';
   }
 
+  function captureScrollAnchor() {
+    if (typeof transcript.getBoundingClientRect !== 'function') return null;
+    const host = transcript.getBoundingClientRect();
+    if (!host) return null;
+    for (const [id, rec] of itemNodeMap.entries()) {
+      const node = rec?.el;
+      if (!node || typeof node.getBoundingClientRect !== 'function') continue;
+      const rect = node.getBoundingClientRect();
+      if (rect && rect.bottom > host.top + 1) return { id, offset: rect.top - host.top };
+    }
+    return null;
+  }
+
+  function restoreScrollAnchor(anchor) {
+    if (!anchor || typeof transcript.getBoundingClientRect !== 'function') return;
+    const rec = itemNodeMap.get(anchor.id);
+    const node = rec?.el;
+    if (!node || typeof node.getBoundingClientRect !== 'function') return;
+    const host = transcript.getBoundingClientRect();
+    const rect = node.getBoundingClientRect();
+    if (!host || !rect) return;
+    const delta = (rect.top - host.top) - anchor.offset;
+    if (Math.abs(delta) < 1) return;
+    programmaticScroll = true;
+    transcript.scrollTop = (Number(transcript.scrollTop) || 0) + delta;
+    programmaticScroll = false;
+  }
+
   function snapTranscriptToBottom() {
     if (destroyed || !followBottom || connectMode === 'mcp') return;
     programmaticScroll = true;
     transcript.scrollTop = Number(transcript.scrollHeight) || 0;
     programmaticScroll = false;
+    if (scrollHoldUntil > Date.now() && typeof setTimeout === 'function') {
+      // Late-arriving content must not strand the reader above the newest message.
+      setTimeout(() => {
+        if (destroyed || !followBottom || connectMode === 'mcp') return;
+        if (isTranscriptNearBottom()) return;
+        programmaticScroll = true;
+        transcript.scrollTop = Number(transcript.scrollHeight) || 0;
+        programmaticScroll = false;
+        updateJumpLatestButton();
+      }, 160);
+    }
   }
 
   function scheduleSnapTranscriptToBottom() {
@@ -381,6 +424,7 @@ export function mountSpiceOwlAiPanel(container, {
   jumpLatestBtn.onclick = () => {
     followBottom = true;
     hasUnseenUpdate = false;
+    scrollHoldUntil = Date.now() + 900;
     scheduleSnapTranscriptToBottom();
     updateJumpLatestButton();
   };
@@ -1578,6 +1622,11 @@ export function mountSpiceOwlAiPanel(container, {
     const prevScrollHeight = Number(transcript.scrollHeight) || 0;
     const prevScrollTop = Number(transcript.scrollTop) || 0;
     const wasNearBottom = isTranscriptNearBottom();
+    // While the reader is scrolled away from the bottom, pin the viewport to the same
+    // message so appends, prunes, or rebuilds cannot slide the content underneath them.
+    const viewAnchor = (!switchedThread && hadItems && !followBottom && !preserveScroll && !forceFollowBottom)
+      ? captureScrollAnchor()
+      : null;
 
     if (!items.length) {
       renderedThreadId = curId;
@@ -1663,6 +1712,8 @@ export function mountSpiceOwlAiPanel(container, {
         }
       }
     }
+
+    if (viewAnchor) restoreScrollAnchor(viewAnchor);
 
     const tailItem = visibleItems[visibleItems.length - 1] || null;
     const nextTailSig = tailItem ? `${curId}|${items.length}|${tailItem.id}|${itemRenderSig(tailItem)}` : `${curId}|0`;
@@ -1795,7 +1846,7 @@ export function mountSpiceOwlAiPanel(container, {
     const needsRecovery = Boolean(status?.recovery_required);
     const mcpReady = Boolean(currentMcpClient()?.configured);
     const headerSig = JSON.stringify([
-      densityMode, connectMode, busy, status?.state, connected, needsRecovery,
+      densityMode, connectMode, busy, status?.state, status?.last_error?.code, connected, needsRecovery,
       mcpReady, activeBackendId(), selectedModel, defaultModel, selectedEffort,
       currentPermissionMode(), models.length,
     ]);
@@ -1831,17 +1882,9 @@ export function mountSpiceOwlAiPanel(container, {
       statusPill.textContent = `${activeAgentName()} · ${mcpReady ? 'MCP 已接入' : 'MCP 待连'}`;
       statusPill.dataset.state = mcpReady ? 'ok' : 'idle';
     } else {
-      const stateText = needsRecovery
-        ? '待恢复'
-        : status?.state === 'awaiting_approval'
-          ? '待批准'
-          : isRunning()
-            ? '思考中…'
-            : connected
-              ? '已就绪'
-              : '待启动';
+      const stateText = agentStateLabel(status, isRunning());
       statusPill.textContent = `${activeAgentName()} · ${stateText}`;
-      statusPill.dataset.state = (needsRecovery || status?.state === 'awaiting_approval') ? 'warn' : connected ? 'ok' : 'idle';
+      statusPill.dataset.state = (needsRecovery || status?.state === 'failed' || status?.state === 'awaiting_approval') ? 'warn' : connected ? 'ok' : 'idle';
     }
 
     const showStop = !isMcp && isRunning();
@@ -2177,7 +2220,16 @@ export function mountSpiceOwlAiPanel(container, {
 
     if (ev.method === 'ui/workspace_patch') {
       void syncUiPatches(Number(params.revision) || 0);
+    } else if (ev.method === 'error') {
+      status = { ...status, last_error: {
+        code: params.error?.codexErrorInfo || params.error?.code,
+        message: params.error?.message,
+      } };
+      setNote(agentFailureMessage(status.last_error), true);
+      renderHeaderAndComposer();
     } else if (ev.method === 'turn/started') {
+      status = { ...status, last_error: null };
+      setNote('');
       if (!activeTurnStartedAt) activeTurnStartedAt = Date.now();
       activeTurnLastAssistantId = '';
       workflowOverlay?.setAiActivity?.({ running: true, agentName: activeAgentName(), label: '思考与规划中…' });
@@ -2304,7 +2356,7 @@ export function mountSpiceOwlAiPanel(container, {
           }
           if (targetMsg) {
             const turnStart = activeTurnStartedAt || targetMsg.startedAt || finishedAt;
-            targetMsg.status = 'completed';
+            targetMsg.status = params.turn?.status === 'failed' ? 'failed' : 'completed';
             targetMsg.startedAt = turnStart;
             targetMsg.completedAt = finishedAt;
             targetMsg.durationMs = Math.max(0, finishedAt - turnStart);
@@ -2317,7 +2369,10 @@ export function mountSpiceOwlAiPanel(container, {
       if (ev.method === 'bridge/disconnected') {
         status = { ...status, connected: false, state: 'disconnected', turn_id: null };
       } else {
-        status = { ...status, state: 'ready', turn_id: null };
+        const previousError = status.last_error;
+        status = completedAgentState(status, params.turn);
+        if (status.state === 'failed') setNote(agentFailureMessage(status.last_error || {}), true);
+        else if (previousError) setNote('');
       }
       flushSaveThreads();
       cancelTranscriptRaf();
@@ -2407,6 +2462,7 @@ export function mountSpiceOwlAiPanel(container, {
       }
       if (st && typeof st === 'object') {
         status = { ...status, ...st };
+        if (st.state === 'failed') setNote(agentFailureMessage(st.last_error || {}), true);
         // Seed SSE cursor from current bridge cursor on first load so historical events
         // from earlier server sessions don't replay and poison live uiPatchRevision/state.
         if (cursor === 0 && Number.isSafeInteger(st.cursor) && st.cursor > 0) {

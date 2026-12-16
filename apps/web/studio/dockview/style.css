@@ -2189,3 +2189,16 @@ body[data-background="dark"] .cd-wf-overlay.is-resizing .cd-wf-resize-handle.is-
 body[data-background="dark"] .cd-wf-overlay.is-resizing .cd-wf-resize-handle.is-se::after {
   border-color: #7ce6c4;
 }
+
+/* Solo / independent panel popup mode (?panel=schematic, ?panel=waveforms, ?panels=schematic,waveforms)
+ * Hides redundant workbench menubar & toolbar chrome so each independent window stays crisp and readable. */
+body.ic-solo-panel #menubar,
+body.ic-solo-panel #studio-toolbar,
+body.ic-solo-panel .statusbar {
+  display: none !important;
+}
+
+body.ic-solo-panel #studio-dockview {
+  height: 100vh !important;
+  flex: 1 1 100% !important;
+}
