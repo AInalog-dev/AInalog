@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import {
   SPICEOWL_DEFAULT_BASE,
   isLoopbackSpiceOwlUrl,
+  isRemoteSpiceOwlUrl,
+  isAllowedSpiceOwlUrl,
+  deriveSpiceOwlUserPort,
+  resolveRemoteSpiceOwlUrl,
   probeSpiceOwlConnector,
   wakeSpiceOwlConnector,
   pairSpiceOwlConnector,
@@ -55,6 +59,33 @@ test('isLoopbackSpiceOwlUrl validates loopback HTTP origins strictly', () => {
   assert.equal(isLoopbackSpiceOwlUrl('http://evil.example:8765'), false);
   assert.equal(isLoopbackSpiceOwlUrl('http://127.0.0.1:8765/extra'), false);
   assert.equal(isLoopbackSpiceOwlUrl('http://user:pass@127.0.0.1:8765'), false);
+});
+
+test('isRemoteSpiceOwlUrl and resolveRemoteSpiceOwlUrl validate remote origins and user@host ports strictly', () => {
+  assert.equal(isRemoteSpiceOwlUrl('http://10.0.0.5:8765'), true);
+  assert.equal(isRemoteSpiceOwlUrl('https://eda.example.com'), true);
+  assert.equal(isRemoteSpiceOwlUrl('https://eda.example.com/'), true);
+  assert.equal(isRemoteSpiceOwlUrl('https://eda.example.com/extra'), false);
+  assert.equal(isRemoteSpiceOwlUrl('https://user:pass@eda.example.com'), false);
+  assert.equal(isRemoteSpiceOwlUrl('https://eda.example.com?token=1'), false);
+  assert.equal(isRemoteSpiceOwlUrl('https://eda.example.com#frag'), false);
+  assert.equal(isRemoteSpiceOwlUrl('http://10.0.0.5:0'), false);
+  assert.equal(isRemoteSpiceOwlUrl('javascript:alert(1)'), false);
+  assert.equal(isRemoteSpiceOwlUrl('file:///etc/passwd'), false);
+  assert.equal(isRemoteSpiceOwlUrl('ftp://eda.example.com'), false);
+
+  assert.equal(isAllowedSpiceOwlUrl('http://127.0.0.1:8765'), true);
+  assert.equal(isAllowedSpiceOwlUrl('https://eda.example.com'), true);
+  assert.equal(isAllowedSpiceOwlUrl('https://eda.example.com/extra'), false);
+  assert.equal(isAllowedSpiceOwlUrl('javascript:alert(1)'), false);
+
+  const alicePort = deriveSpiceOwlUserPort('alice');
+  assert.ok(alicePort >= 18800 && alicePort < 27800);
+  assert.equal(resolveRemoteSpiceOwlUrl('alice@10.0.0.5'), `http://10.0.0.5:${alicePort}`);
+  assert.equal(resolveRemoteSpiceOwlUrl('10.0.0.5'), 'http://10.0.0.5:8765');
+  assert.equal(resolveRemoteSpiceOwlUrl('https://eda.example.com/'), 'https://eda.example.com');
+  assert.equal(resolveRemoteSpiceOwlUrl('https://eda.example.com/extra'), '');
+  assert.equal(resolveRemoteSpiceOwlUrl('alice@10.0.0.5/extra'), '');
 });
 
 test('probeSpiceOwlConnector detects primary 8765 and Windows fallback 18765 ports', async () => {
@@ -146,14 +177,36 @@ test('pairSpiceOwlConnector enforces exact popup origin/source and resolves toke
   await assert.rejects(pairSpiceOwlConnector({ win: blocked.win }).result, /阻止/);
 });
 
-test('session persistence stores only validated loopback SpiceOwl grants', () => {
+test('session persistence stores only validated local or remote SpiceOwl grants', () => {
   const map = new Map();
   const storage = { getItem: k => map.get(k) ?? null, setItem: (k, v) => map.set(k, v), removeItem: k => map.delete(k) };
   assert.equal(saveSpiceOwlSession({ baseUrl: 'http://127.0.0.1:8765', token: 'spw_tok_1234567890abcdef', version: '0.3.0a1' }, storage), true);
-  const loaded = loadSpiceOwlSession(storage);
-  assert.equal(loaded?.baseUrl, 'http://127.0.0.1:8765');
-  assert.equal(loaded?.token, 'spw_tok_1234567890abcdef');
-  assert.equal(saveSpiceOwlSession({ baseUrl: 'https://evil.example', token: 'spw_tok_1234567890abcdef' }, storage), false);
+  const loadedLocal = loadSpiceOwlSession(storage);
+  assert.equal(loadedLocal?.baseUrl, 'http://127.0.0.1:8765');
+  assert.equal(loadedLocal?.token, 'spw_tok_1234567890abcdef');
+
+  assert.equal(saveSpiceOwlSession({ baseUrl: 'https://eda.example.com/', token: 'spw_tok_1234567890abcdef', version: '0.3.0a1' }, storage), true);
+  const loadedRemote = loadSpiceOwlSession(storage);
+  assert.equal(loadedRemote?.baseUrl, 'https://eda.example.com');
+  assert.equal(loadedRemote?.token, 'spw_tok_1234567890abcdef');
+
+  for (const bad of [
+    { baseUrl: 'javascript:alert(1)', token: 'spw_tok_1234567890abcdef' },
+    { baseUrl: 'file:///etc/passwd', token: 'spw_tok_1234567890abcdef' },
+    { baseUrl: 'ftp://eda.example.com', token: 'spw_tok_1234567890abcdef' },
+    { baseUrl: 'https://user:pass@eda.example.com', token: 'spw_tok_1234567890abcdef' },
+    { baseUrl: 'https://eda.example.com/extra', token: 'spw_tok_1234567890abcdef' },
+    { baseUrl: 'https://eda.example.com?x=1', token: 'spw_tok_1234567890abcdef' },
+    { baseUrl: 'https://eda.example.com#frag', token: 'spw_tok_1234567890abcdef' },
+    { baseUrl: 'http://10.0.0.5:0', token: 'spw_tok_1234567890abcdef' },
+    { baseUrl: 'http://127.0.0.1:8765', token: 'too-short' },
+    { baseUrl: 'http://127.0.0.1:8765', token: 'invalid token with spaces' },
+  ]) {
+    assert.equal(saveSpiceOwlSession(bad, storage), false, JSON.stringify(bad));
+  }
+  // Rejected writes must not clobber the valid persisted session.
+  assert.equal(loadSpiceOwlSession(storage)?.baseUrl, 'https://eda.example.com');
+
   clearSpiceOwlSession(storage);
   assert.equal(loadSpiceOwlSession(storage), null);
 });
