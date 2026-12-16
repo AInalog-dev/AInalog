@@ -262,9 +262,8 @@ export async function mountStudio({ui:providedUI}={}) {
       ? [{label:'切换项目',onClick:()=>libraryManager?.show()},{label:'导入网表',onClick:()=>projectImporter?.open('local')}]
       : [{label:'打开 1G 12-bit ADC',onClick:()=>void host.openProjectCanvas({libraryId:'pipetisar-real',cellId:'TB_PIPE_RS9_N06'})},{label:'导入网表…',onClick:()=>projectImporter?.open('local')}];
   const handleSpiceOwlAskAgent=async req=>{
-    const rawPrompt=typeof req?.prompt==='string'&&req.prompt.trim()?req.prompt.trim():'请协助分析当前 SpiceOwl 仿真状态。';
-    const prompt=rawPrompt.length>650?rawPrompt.slice(0,650)+'…':rawPrompt;
-    const kind=req?.action==='watch_script_edit'?'environment':'diagnosis';
+    const prompt=typeof req?.prompt==='string'&&req.prompt.trim()?req.prompt.trim():'请协助分析当前 SpiceOwl 仿真状态。';
+    const kind=['watch_script','watch_script_edit'].includes(req?.action)?'environment':'diagnosis';
     const ctx={
       schema:'ic.simulation.agent-assistance.v1',
       origin:'runtime',
@@ -275,6 +274,8 @@ export async function mountStudio({ui:providedUI}={}) {
       scope:req?.scope||null,
       project:req?.project||null,
       testbench:req?.testbench||null,
+      host_id:req?.host_id||null,
+      mode:req?.mode||null,
     };
     return host.requestAgentAssistance({kind,prompt,context:ctx});
   };
@@ -297,7 +298,10 @@ export async function mountStudio({ui:providedUI}={}) {
       sshTarget:msg.ssh_target||null,
       remotePath:msg.remote_path||null,
       clean,
-      fromSchematic:clean?inferredRnl:Boolean(msg.from_schematic??inferredRnl),
+      iterationDraft:msg.iteration_draft===true,
+      fromSchematic:msg.iteration_draft!==undefined
+        ? Boolean(msg.ssh_target&&msg.from_schematic)
+        : (clean?inferredRnl:Boolean(msg.from_schematic??inferredRnl)),
       maestroApplied:clean?false:Boolean(msg.maestro_applied),
       maestroConfig:clean?null:(msg.maestro_config||null),
       rnlApplied:inferredRnl,
@@ -1402,30 +1406,35 @@ export async function mountStudio({ui:providedUI}={}) {
     const activeCircuit=buildSpiceOwlCircuit();
     const curText=typeof text==='string'?text:(referenceActive()?source:(importedProject?.text||activeLibrary?.bundle?.text||''));
     const rawDiags=Array.isArray(doc?.diagnostics)?doc.diagnostics:[];
-    const diagnostics=rawDiags.slice(0,24).map(d=>({
+    const allDiagnostics=rawDiags.map(d=>({
       severity:d?.severity==='warning'?'warning':(d?.severity==='hint'||d?.severity==='info'?'info':'error'),
       message:String(d?.message||'').slice(0,500),
       ...(Number.isInteger(d?.line)&&d.line>=0?{line:d.line}:{}),
       ...(d?.file?{file:String(d.file).slice(0,180)}:{}),
-    })).filter(d=>d.message);
-    if(failedError&&!diagnostics.some(d=>d.severity==='error')){
-      diagnostics.unshift({severity:'error',message:String(failedError).slice(0,500)});
+    }));
+    if(failedError&&!allDiagnostics.some(d=>d.severity==='error')){
+      allDiagnostics.unshift({severity:'error',message:String(failedError).slice(0,500)});
     }
-    const errorCount=diagnostics.filter(d=>d.severity==='error').length;
-    const warningCount=diagnostics.filter(d=>d.severity==='warning').length;
-    const rawStats=autoLayoutStats||(doc&&!doc.failed?summarizeSolvedDocument(doc):null);
+    const diagnostics=allDiagnostics.filter(d=>d.severity==='error')
+      .concat(allDiagnostics.filter(d=>d.severity!=='error')).slice(0,24);
+    const errorCount=allDiagnostics.filter(d=>d.severity==='error').length;
+    const warningCount=allDiagnostics.filter(d=>d.severity==='warning').length;
+    const rawStats=doc&&!doc.failed?summarizeSolvedDocument(doc):autoLayoutStats;
     const stats={
       levels:Number(rawStats?.levels)||0,
       instances:Number(rawStats?.instances)||0,
       placed_instances:Number(rawStats?.placedInstances??rawStats?.placed_instances)||0,
       unplaced_instances:Number(rawStats?.unplacedInstances??rawStats?.unplaced_instances)||0,
       empty_levels:Number(rawStats?.emptyLevels??rawStats?.empty_levels)||0,
-      unrouted:Number(rawStats?.unrouted)||0,
+      unrouted:Math.max(Number(rawStats?.unrouted)||0,Number(autoLayoutStats?.unrouted)||0),
+      wire_segments:Number(rawStats?.wireSegments)||0,
       duration_ms:Number(durationMs)||0,
     };
     const effStatus=status||(failedError||doc?.failed||errorCount>0?'error':'ready');
-    const effMode=layoutMode||(importedProject?(importedProject.rnlApplied?'virtuoso':(importedProject.autoLayoutApplied?'autolayout':'authored')):(activeLibrary?'library':'reference'));
-    const designVariables=curText?parseDesignVariables(curText).slice(0,32).map(v=>({name:v.name,value:v.value})):[];
+    const effMode=layoutMode||(importedProject?(importedProject.fromSchematic&&importedProject.rnlApplied?'virtuoso':(importedProject.autoLayoutApplied?'autolayout':'authored')):(activeLibrary?'library':'reference'));
+    const variables=curText?parseDesignVariables(curText):[];
+    stats.design_variable_count=variables.length;
+    const designVariables=variables.slice(0,32).map(v=>({name:v.name,value:v.value}));
     const sha=sourceSha256||(curText?await sha256(curText).catch(()=>null):null);
     const report={
       schema:'chipdock.schematic-status.v1',
@@ -1582,7 +1591,8 @@ export async function mountStudio({ui:providedUI}={}) {
             : '';
       $('studio-native-note').textContent=`${displayLabel}${depNote}${rnlNote} · ${errors.length?errors.length+' 项 RNL 诊断':'可直接编辑、保存坐标或运行仿真'}`;
       renderSimulationPage();
-      ui.notify(`已在画布打开「${payload.fileName}」${depNote}${rnlNote}；可随时导出带坐标 .scs${host.spiceowlConnector.getState().connected?'，并已同步至 SpiceOwl 仿真与 AI':''}。`);
+      const draftNote=resolved.mode==='draft'?'（迭代稿，交付前请补齐布局和走线）':'';
+      ui.notify(`已在画布打开「${payload.fileName}」${depNote}${rnlNote}${draftNote}${host.spiceowlConnector.getState().connected?'，并已同步至 SpiceOwl 仿真与 AI':''}。`);
       if(resolved.error)ui.notify(`RNL Solver 未完成自动布局（${resolved.error}），可点击画布上方「✨ Agent 优化绘图」让 Agent 协助绘制。`,{kind:'warning'});
       if(errors.length)ui.notify('原理图存在 '+errors.length+' 项 RNL 诊断；请查看左侧「问题」。',{kind:'warning'});
       void reportSchematicStatus({
@@ -1728,7 +1738,7 @@ export async function mountStudio({ui:providedUI}={}) {
   host.getWorkbenchContext=()=>{
     const activeCircuit=buildSpiceOwlCircuit();
     const curText=referenceActive()?source:(importedProject?.text||activeLibrary?.bundle?.text||'');
-    const designVariables=curText?parseDesignVariables(curText).slice(0,12).map(v=>({name:v.name,value:v.value})):[];
+    const designVariables=curText?parseDesignVariables(curText).map(v=>({name:v.name,value:v.value})):[];
     return {
       active:{
         label:activeCircuit?.label||'',

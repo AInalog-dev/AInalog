@@ -29,6 +29,12 @@ AInalog（原名 ChipDock / CircuitGit）是面向模拟与混合信号芯片设
 
 **相关项目：** [SpiceOwl · 面向工程师与 Agent 的独立仿真管理工具](https://spiceowl-dev.github.io/spiceowl/workflow.html)。通过自己的控制台、CLI 和 SDK 管理服务器资源、PDK、任务监督与结果诊断，也可将其工具集成到 AInalog。
 
+## RNL 迭代与交付
+
+搭配同版本 SpiceOwl Connector，Agent 的 `new_project` 和 `load_rnl` 默认保留无布局的 SPICE 或 Spectre 草稿，可自由添加 RNL 功能标记，已有人工布局会保留。需要调用自动布局时传 `auto_layout: true`。普通文件导入沿用原有布局行为。
+
+语法不熟时按需读取一次 SpiceOwl 的 `rnl-syntax` 技能。交付前将器件位置和走线保存进文件，用 `chipdock_workbench` 执行 `{"operation":"check_delivery","arguments":{}}`，再核对同版本画布上是否有漏连或标签遮挡。
+
 ## 仿真集成
 
 可选的 [SpiceOwl 仿真运行服务](docs/standalone-simulation-runtime.md) 会检查已注册服务器的资源，通过同一个 Runner 执行独立 Spectre、监控断线并从原生结果解析受支持的波形。CLI、本地网页和 Agent 使用操作员明确配置的权限；需安装配套固定版本，公开静态演示页本身不会执行远端仿真。

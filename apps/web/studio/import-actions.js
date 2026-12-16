@@ -144,9 +144,12 @@ export async function resolveImportedSchematic({
   }
 
   // 2. Authored RNL geometry already present -> keep verbatim!
-  if(hasAuthoredRnlGeometry(text)||!needsAutoLayout(doc,text)){
+  // Agent drafts must round-trip without synthesizing placement in the saved source.
+  const authored=hasAuthoredRnlGeometry(text);
+  const draft=payload?.iterationDraft===true&&!authored;
+  if(draft||authored||!needsAutoLayout(doc,text)){
     return {
-      mode:'authored',
+      mode:draft?'draft':'authored',
       text,
       rnlSource,
       rnlSnapshot:rnlSource?.snapshot||null,
