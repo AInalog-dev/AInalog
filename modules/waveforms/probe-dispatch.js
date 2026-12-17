@@ -9,6 +9,8 @@ export async function dispatchSchematicProbe({
   probeKind,
   direct = false,
   doc = null,
+  occurrencePath = [],
+  levelTitle = null,
   referencePath = '',
   isDirty = false,
   isLiveRun = false,
@@ -38,14 +40,14 @@ export async function dispatchSchematicProbe({
     }
     showWaveforms();
     waveformMount.controller?.openWindow?.();
-    const scope = doc?.levels?.find(l => l.host === object.level)?.kind === 'file' ? '(top)' : (object.level_title || '(top)');
+    const scope = levelTitle ?? (doc?.levels?.find(l => l.host === object.level)?.kind === 'file' ? '(top)' : (object.level_title || '(top)'));
     const selection = {
       kind: object.kind,
       name: object.name,
       scope,
       viewerSourcePath: doc?.path || '',
       nativeEntryId: status.entryId,
-      occurrencePath: [],
+      occurrencePath,
       terminalName: null,
     };
     onLiveSelection(selection);

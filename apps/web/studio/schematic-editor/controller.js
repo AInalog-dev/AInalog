@@ -61,7 +61,12 @@ function isEditableFocus(target){
   return Boolean(target.closest('input,textarea,select,[contenteditable="true"],[contenteditable=""],dialog[open]'));
 }
 
+import {bindChild,definition,dropUnusedReferences,withChild} from '../reference-source.js';
+
 export function mountSchematicEditor({
+  loadCell=null,
+  saveDesign=null,
+  openWorkingVersions=null,
   getProjectContext=()=>({}),
   getLibraries=()=>[],
   getVerilogAModels=()=>[],
@@ -71,6 +76,7 @@ export function mountSchematicEditor({
   bridge=null,
   onRequireConnector=null,
   onDocumentUpdated=()=>{},
+  onFullBuild=()=>{},
   notify=()=>{},
 }={}){
   const canvas=document.getElementById('canvas');
@@ -105,7 +111,19 @@ export function mountSchematicEditor({
   prButton.type='button';
   prButton.title='预览 RNL / 网表改动并提交 Pull Request (Ctrl+S)';
   prButton.addEventListener('click',()=>openSavePr());
-  if(provenance)provenance.append(prButton);
+  const saveButton=el('button','保存到电路库','cg-ed-prov-pr');
+  saveButton.type='button';
+  saveButton.hidden=true;
+  saveButton.onclick=async()=>{
+    saveButton.disabled=true;
+    try{
+      if(rebuilding||pendingFullSyncSource)throw Error('等待完整原理图编译后再保存。');
+      await saveDesign();
+      resetBaselines();
+    }catch(error){notify(error.message,{kind:'error'});}
+    finally{saveButton.disabled=false;}
+  };
+  if(provenance)provenance.append(saveButton,prButton);
 
   const modePill=el('div',undefined,'cg-ed-mode-pill');
   modePill.hidden=true;
@@ -130,8 +148,9 @@ export function mountSchematicEditor({
     const rawFilePath=file.path||'/circuit.scs';
     const filePath=resolveDocFilePath(doc,file);
     const canonicalPath=resolveCanonicalFilePath(filePath,activeAliases());
-    if(!baselines.has(canonicalPath))baselines.set(canonicalPath,file.text);
-    return {lv,fileIndex,file,rawFilePath,filePath,canonicalPath,text:file.text,scopeName,scale:lv.scale||1};
+    const text=currentSource()?.rawSnapshot?.[canonicalPath]??file.text;
+    if(!baselines.has(canonicalPath))baselines.set(canonicalPath,text);
+    return {lv,fileIndex,file,rawFilePath,filePath,canonicalPath,text,scopeName,scale:lv.scale||1};
   }
 
   function isFileDirty(fileKey=activeFileInfo()?.canonicalPath){
@@ -142,19 +161,21 @@ export function mountSchematicEditor({
   }
 
   function anyDirty(){
-    const info=activeFileInfo();
-    return Boolean(info&&isFileDirty(info.canonicalPath));
+    const raw=currentSource()?.rawSnapshot;
+    if(raw)return [...baselines].some(([p,t])=>Object.hasOwn(raw,p)&&raw[p]!==t);
+    return isFileDirty();
   }
 
   function resolveGitTarget(info){
     const ctx=getProjectContext()||{};
     const relPath=String(info.canonicalPath||info.filePath||'').replace(/^\/+/,'');
     const libs=getLibraries()||[];
+    const owner=ctx.activeLibrary?.bundle?.owners?.[relPath];
     for(const lib of libs){
       for(const cell of lib.cells||[]){
         const dirPrefix=(cell.directory||'').replace(/\/+$/,'')+'/';
         const listed=cell.views?.some(v=>(v.files||[]).includes(relPath)||v.entry===relPath);
-        if(listed||(dirPrefix.length>1&&relPath.startsWith(dirPrefix))){
+        if(owner?lib.id===owner[0]&&cell.id===owner[1]:listed||(dirPrefix.length>1&&relPath.startsWith(dirPrefix))){
           return {
             library_id:lib.id,
             library_name:lib.name,
@@ -316,6 +337,7 @@ export function mountSchematicEditor({
         }
         cachedPinsKey='';
         refreshUI();
+        onFullBuild();
       }catch{
         // Background sync was aborted or superseded; the already-validated local level remains active.
       }finally{
@@ -327,12 +349,12 @@ export function mountSchematicEditor({
     else{fullSyncTimer=setTimeout(()=>{void runSync();},delayMs);}
   }
 
-  async function applyTextChange(nextText,summary,{recordUndo=true}={}){
+  async function applyTextChange(nextText,summary,{recordUndo=true,bundle=null}={}){
     const info=activeFileInfo();
     if(!info||rebuilding||isLoading())return false;
     if(nextText===info.text)return true;
     const prevText=info.text;
-    const baseSource=currentSource();
+    const baseSource=bundle?withChild(currentSource(),bundle):currentSource();
     if(!baseSource)throw Error('当前没有可编辑的原理图源。');
 
     const gen=++editGeneration;
@@ -347,7 +369,7 @@ export function mountSchematicEditor({
         targetPath:info.filePath,
         rawPath:info.rawFilePath,
         nextText,
-        aliases:activeAliases(),
+        aliases:baseSource.aliases||activeAliases(),
       });
       const nextSource=patched.nextSource;
       const key=info.canonicalPath;
@@ -374,7 +396,7 @@ export function mountSchematicEditor({
         doc&&Array.isArray(doc.files)&&doc.files.length>1
         &&baseSource?.snapshot&&Object.keys(baseSource.snapshot).length>1,
       );
-      if(isMultiFile){
+      if(isMultiFile&&nextSource.snapshot[info.filePath]===nextText&&!/^(?:\s*\.?include\s)/im.test(nextText)){
         const focusedSource=buildFocusedSource(nextSource,{
           editedPath:info.filePath,
           nextText,
@@ -424,6 +446,7 @@ export function mountSchematicEditor({
                 baselineText:baselines.get(key)??prevText,
                 dirty:baselines.get(key)!==nextText,
                 source:nextSource,
+                pending:true,
                 summary,
               });
               if(summary)notify(summary);
@@ -446,7 +469,7 @@ export function mountSchematicEditor({
         throw Error(fatal[0]?.message||'修改后的 RNL/网表未能通过解析，已自动回退。');
       }
       const rebuiltFile=candidate.files?.find(f=>resolveDocFilePath(candidate,f)===info.filePath)||candidate.files?.[info.fileIndex];
-      if(!rebuiltFile||rebuiltFile.text!==nextText){
+      if(!rebuiltFile||rebuiltFile.text!==(nextSource.snapshot[info.filePath]??nextText)){
         throw Error('修改未能写入编译后的原理图文件，已自动回退。');
       }
       recordHistory();
@@ -611,7 +634,8 @@ export function mountSchematicEditor({
     if(!info||!obj)return;
     try{
       const res=deleteInstance(info.text,{scopeName:info.scopeName,instanceName:obj.name});
-      await applyTextChange(res.text,res.summary);
+      const models=parseEditableScope(res.text,info.scopeName).instances.map(i=>i.model);
+      await applyTextChange(dropUnusedReferences(res.text,models),res.summary);
     }catch(err){notify(err.message,{kind:'error'});}
   }
 
@@ -796,9 +820,37 @@ export function mountSchematicEditor({
       customGrid.append(cmModel,cmKind,cmParams,cmUse);
       customFold.append(customGrid);
 
-      const confirmPlace=()=>{
+      const confirmPlace=async()=>{
         if(!chosen)return;
-        placingSpec={...chosen,customName,customParams};
+        const spec={...chosen,customName,customParams};
+        if(spec.definitionIndex!=null){
+          const f=doc.files[spec.definitionIndex];
+          const path=resolveCanonicalFilePath(resolveDocFilePath(doc,f),activeAliases());
+          const source=currentSource();
+          const body=source.rawSnapshot?.[path]??f.text;
+          const child=definition(body);
+          if(!child||child.name!==spec.model||path===info.canonicalPath){
+            notify('请选取项目中的其他子电路定义。',{kind:'error'});return;
+          }
+          Object.assign(spec,{ports:child.ports,bundle:{source:{...source,path}},
+            inheritSymbol:/#\s+@SET-SYMBOL\b/.test(body)});
+        }
+        if(spec.cellId&&loadCell){
+          const lib=ctx.activeLibrary?.library;
+          const cell=lib?.cells.find(c=>c.id===spec.cellId);
+          const view=cell?.views.find(v=>v.id==='schematic');
+          try{
+            if(!view)throw Error('未找到子电路原理图。');
+            const bundle=await loadCell(lib,cell,view);
+            if(!dialog.open||info.canonicalPath!==activeFileInfo()?.canonicalPath)return;
+            const child=definition(bundle.text);
+            if(!child?.ports.length)throw Error('子电路缺少公开 subckt 端口定义。');
+            if(bundle.source.path===info.canonicalPath)throw Error('不能引用当前 Cell 自身。');
+            Object.assign(spec,{model:child.name,ports:child.ports,bundle,
+              inheritSymbol:/#\s+@SET-SYMBOL\b/.test(bundle.text)});
+          }catch(e){notify(e.message,{kind:'error'});return;}
+        }
+        placingSpec=spec;
         placingOrient='R0';
         dialog.close();
         tool='place';
@@ -974,6 +1026,13 @@ export function mountSchematicEditor({
     applyBtn.onclick=async()=>{const ok=await applyTextChange(area.value,'编辑网表源码');if(ok)dialog.close();};
     const prBtn=el('button','应用并提交 PR →','cg-ed-btn cg-ed-btn-primary');prBtn.type='button';
     prBtn.onclick=async()=>{const ok=await applyTextChange(area.value,'编辑网表源码');if(ok){dialog.close();openSavePr();}};
+    if(getProjectContext()?.activeLibrary?.bundle?.disk){
+      body.firstChild.textContent=info.canonicalPath+' · Ctrl+S 应用并写盘。未应用的输入不参与仿真。';
+      prBtn.textContent='应用并打开版本管理';
+      area.addEventListener('keydown',e=>{
+        if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();applyBtn.click();}
+      });
+    }
     actions.append(cancelBtn,applyBtn,prBtn);
     dialog.append(head,body,actions);
     dialog.addEventListener('keydown',e=>e.stopPropagation());
@@ -983,6 +1042,7 @@ export function mountSchematicEditor({
   }
 
   function openSavePr(){
+    if(getProjectContext()?.activeLibrary?.bundle?.disk)return openWorkingVersions?.();
     const info=activeFileInfo();
     if(!info)return;
     const key=info.canonicalPath;
@@ -1027,7 +1087,10 @@ export function mountSchematicEditor({
     if(tool==='place'&&placingSpec){
       const sx=snapCoord(sc.x,step),sy=snapCoord(sc.y,step);
       try{
-        const res=addInstance(info.text,{
+        const bundle=placingSpec.bundle;
+        const initial=bundle?bindChild(info.text,info.canonicalPath,bundle.source.path,placingSpec.model):info.text;
+        const res=addInstance(initial,{
+          inheritSymbol:placingSpec.inheritSymbol,
           scopeName:info.scopeName,
           name:placingSpec.customName||'',
           prefix:placingSpec.prefix||'X',
@@ -1043,7 +1106,7 @@ export function mountSchematicEditor({
           virtualKind:placingSpec.virtualKind||null,
         });
         placingSpec={...placingSpec,customName:''};
-        void applyTextChange(res.text,res.summary);
+        void applyTextChange(res.text,res.summary,{bundle});
       }catch(err){notify(err.message,{kind:'error'});}
       return;
     }
@@ -1156,6 +1219,7 @@ export function mountSchematicEditor({
     if(disposed)return;
     const info=activeFileInfo();
     const dirty=Boolean(info&&isFileDirty(info.canonicalPath));
+    saveButton.hidden=!!getProjectContext()?.activeLibrary?.bundle?.disk||!saveDesign||!getProjectContext()?.activeLibrary?.bundle?.manifest;
     prButton.disabled=!info||rebuilding;
     prButton.classList.toggle('is-dirty',dirty);
     prButton.textContent=dirty?'提交 PR ●':'提交 PR';
@@ -1204,6 +1268,10 @@ export function mountSchematicEditor({
 
   return {
     refresh:refreshUI,
+    markSaved(raw){
+      for(const p of baselines.keys())if(Object.hasOwn(raw,p))baselines.set(p,raw[p]);
+      refreshUI();
+    },
     resetBaselines,
     openSourceEditor,
     openSavePr,
@@ -1225,6 +1293,7 @@ export function mountSchematicEditor({
       window.removeEventListener('viewer-navigate',onViewerChange);
       window.removeEventListener('resize',renderOverlay);
       canvas.classList.remove('cg-ed-crosshair');
+      saveButton.remove();
       prButton.remove();
       modePill.remove();
       overlaySvg.remove();
