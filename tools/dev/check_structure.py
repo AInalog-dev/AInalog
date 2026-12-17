@@ -84,8 +84,9 @@ def check_cross_platform():
         if not base.is_dir():
             continue
         for path in sorted(base.rglob('*.py')):
-            rel = path.relative_to(ROOT).as_posix()
-            if any(part.startswith('.') or part in ('__pycache__', 'node_modules', 'scratch') for part in path.parts):
+            rel_path = path.relative_to(ROOT)
+            rel = rel_path.as_posix()
+            if any(part.startswith('.') or part in ('__pycache__', 'node_modules', 'scratch') for part in rel_path.parts):
                 continue
             if rel in COMPAT_MODULES or rel.startswith('tools/sim/') or path.name.startswith('test_'):
                 continue

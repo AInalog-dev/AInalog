@@ -1,6 +1,8 @@
 // Host-level schematic sidebar focused solely on Library Manager (Local & Remote)
 // and Circuit Hierarchy / Submodules — without modifying vendored RNL files.
-import {current,doc,path} from '../vendor/rnl-viewer/state.js';
+import {current,doc,path,selected} from '../vendor/rnl-viewer/state.js';
+import {showView,view} from '../vendor/rnl-viewer/drawing.js';
+import {select} from '../vendor/rnl-viewer/selection.js';
 import {uncalledRoots} from '../vendor/rnl-viewer/roots.js';
 import {navigate} from '../vendor/rnl-viewer/navigation.js';
 import {currentSource} from '../vendor/rnl-viewer/open.js';
@@ -15,6 +17,9 @@ import {
   clampSidebarWidth,
   computeWideSidebarWidth,
   filterHierarchyTree,
+  findInstanceObjectIndex,
+  findObjectSymbolCenter,
+  resolveSelectedTreePath,
 } from './sidebar-model.js';
 
 export function mountSchematicSidebar({
@@ -36,7 +41,7 @@ export function mountSchematicSidebar({
   const hideBtn=document.getElementById('hide-sidebar');
   if(!app||!sidebar||!vsplit||!paneFiles||!sideHead||!viewTabs)return {refresh(){},destroy(){}};
 
-  let disposed=false,query='',lastDocRef=null,lastDocPath=null,lastDiagnosticsKey='';
+  let disposed=false,query='',lastDocRef=null,lastDocPath=null,lastDiagnosticsKey='',docVersion=0,lastStructureKey='';
   const expandedPaths=new Set(['0']);
 
   const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
@@ -225,9 +230,15 @@ export function mountSchematicSidebar({
     }
   }
 
-  function navigateToNode(node){
-    if(node.kind==='veriloga'&&node.veriloga&&typeof onOpenVerilogA==='function'){
+  function openVerilogANode(node){
+    if(node.veriloga&&typeof onOpenVerilogA==='function'){
       void onOpenVerilogA(node.veriloga,{instanceName:node.instance,masterName:node.master,reveal:true});
+    }
+  }
+
+  function navigateToNode(node,options={}){
+    if(node.kind==='veriloga'){
+      openVerilogANode(node);
       return;
     }
     if(node.level===null||node.level===undefined||!doc)return;
@@ -237,10 +248,74 @@ export function mountSchematicSidebar({
       via:step.via??null,
       entry,
     }));
-    window.dispatchEvent(new Event('viewer-navigate'));
-    void navigate({path:steps,selection:null,reveal:true});
+    if(!options.newWindow)window.dispatchEvent(new Event('viewer-navigate'));
+    void navigate({path:steps,selection:null,reveal:true},options);
     onOpenSchematic?.();
     requestAnimationFrame(()=>renderExplorer());
+  }
+
+  function centerAndSelectOnCurrentLevel(levelIndex,instanceName,preservedScale=null){
+    if(!doc||levelIndex===null||levelIndex===undefined||current!==levelIndex)return false;
+    const objIdx=findInstanceObjectIndex(doc,levelIndex,instanceName);
+    if(objIdx<0)return false;
+    const lv=doc.levels?.[current];
+    const center=lv?findObjectSymbolCenter(lv,objIdx):null;
+    const scale=Number.isFinite(preservedScale)&&preservedScale>0
+      ?preservedScale
+      :(view&&Number.isFinite(view.k)?view.k:null);
+    if(center&&scale!==null){
+      showView({center,scale});
+    }
+    select(objIdx,'drawing');
+    return true;
+  }
+
+  function syncTreeRowStates(activePath){
+    const selectedPath=resolveSelectedTreePath(doc,activePath,current,selected);
+    for(const row of scrollBody.querySelectorAll('.cg-exp-node')){
+      const rowPath=row.dataset.path||'';
+      const hasLevel=row.dataset.level!==undefined&&row.dataset.level!=='';
+      const rowLevel=hasLevel?Number(row.dataset.level):null;
+      const isActivePath=Boolean(activePath&&rowPath===activePath);
+      const isCurrentLevel=rowLevel!==null&&rowLevel===current;
+      const isSelectedNode=Boolean(selectedPath&&rowPath===selectedPath);
+      row.classList.toggle('is-active',isActivePath);
+      row.classList.toggle('is-current',!isActivePath&&isCurrentLevel);
+      row.classList.toggle('is-selected',isSelectedNode);
+      row.setAttribute('aria-selected',isSelectedNode?'true':'false');
+    }
+  }
+
+  function focusInstanceNode(node){
+    if(!doc||node.parentLevel===null||node.parentLevel===undefined)return;
+    onOpenSchematic?.();
+    const activePath=activeTreePath();
+    const sameLevel=current===node.parentLevel;
+    const samePath=sameLevel&&(!node.parentPathKey||activePath===node.parentPathKey);
+    if(samePath){
+      centerAndSelectOnCurrentLevel(node.parentLevel,node.instance);
+      syncTreeRowStates(activePath);
+      return;
+    }
+    const preservedScale=sameLevel&&view&&Number.isFinite(view.k)?view.k:null;
+    const entry=currentSource();
+    const parentSteps=(node.parentSteps?.length?node.parentSteps:[{level:node.parentLevel,via:null}]).map(step=>({
+      level:step.level,
+      via:step.via??null,
+      entry,
+    }));
+    window.dispatchEvent(new Event('viewer-navigate'));
+    const navResult=navigate({path:parentSteps,selection:null,reveal:false},{newWindow:false});
+    const finalize=()=>{
+      if(disposed)return;
+      centerAndSelectOnCurrentLevel(node.parentLevel,node.instance,preservedScale);
+      syncTreeRowStates(activeTreePath());
+    };
+    if(navResult&&typeof navResult.then==='function'){
+      void navResult.then(finalize);
+    }else{
+      finalize();
+    }
   }
 
   function collectProjectVerilogA(state){
@@ -255,7 +330,7 @@ export function mountSchematicSidebar({
     return [];
   }
 
-  function renderTreeSection(treeModel,activePath,isFiltering){
+  function renderTreeSection(treeModel,activePath,selectedPath,isFiltering){
     const section=el('div',undefined,'cg-exp-section');
     const secHead=el('div',undefined,'cg-exp-sec-head');
     secHead.append(
@@ -277,11 +352,16 @@ export function mountSchematicSidebar({
       const row=el('div',undefined,'cg-exp-node');
       row.setAttribute('role','treeitem');
       row.dataset.path=node.pathKey;
+      row.dataset.kind=node.kind;
+      if(node.level!==null&&node.level!==undefined)row.dataset.level=String(node.level);
       row.style.setProperty('--depth',String(node.depth));
-      const isActivePath=activePath&&node.pathKey===activePath;
+      const isActivePath=Boolean(activePath&&node.pathKey===activePath);
       const isCurrentLevel=node.level!==null&&node.level===current;
+      const isSelectedNode=Boolean(selectedPath&&node.pathKey===selectedPath);
       if(isActivePath)row.classList.add('is-active');
       else if(isCurrentLevel)row.classList.add('is-current');
+      if(isSelectedNode)row.classList.add('is-selected');
+      row.setAttribute('aria-selected',isSelectedNode?'true':'false');
       if(node.kind==='undefined')row.classList.add('is-undefined');
       if(node.kind==='veriloga')row.classList.add('is-veriloga');
 
@@ -302,7 +382,7 @@ export function mountSchematicSidebar({
 
       const labelBtn=el('button',undefined,'cg-exp-node-btn');
       labelBtn.type='button';
-      labelBtn.disabled=node.kind==='undefined';
+      const isInstanceNode=node.kind==='instance'||node.kind==='undefined'||node.kind==='veriloga';
       if(node.kind==='top'){
         labelBtn.append(el('span',node.title,'cg-exp-inst'),el('span','顶层','cg-exp-tag is-top'));
         labelBtn.title=`顶层原理图：${node.title}`;
@@ -316,26 +396,45 @@ export function mountSchematicSidebar({
         }
         if(node.kind==='veriloga'){
           labelBtn.append(el('span','VA','cg-exp-tag is-va'));
-          labelBtn.title=`点击查看 Verilog-A 行为模型：${node.veriloga?.moduleName||node.master}`;
+          labelBtn.title=`单击居中并选中 ${node.instance} (${node.veriloga?.moduleName||node.master})；双击查看 Verilog-A 模型`;
         }else if(node.kind==='undefined'){
           labelBtn.append(el('span','外部','cg-exp-tag is-muted'));
-          labelBtn.title=`${node.master} 未在当前网表中定义`;
+          labelBtn.title=`单击居中并选中 ${node.instance}${node.master?` (${node.master})`:''}`;
         }else if(node.cycle){
           labelBtn.append(el('span','递归','cg-exp-tag is-muted'));
+          labelBtn.title=`单击居中并选中 ${node.instance} (${node.master})；双击进入递归子电路`;
         }else{
-          labelBtn.title=`点击进入 ${node.instance} (${node.master})`;
+          labelBtn.title=`单击居中并选中 ${node.instance} (${node.master})；双击打开子电路`;
         }
       }
       if(hasChildren&&!isOpen){
         labelBtn.append(el('span',String(node.children.length),'cg-exp-mini-count'));
       }
-      labelBtn.addEventListener('click',()=>navigateToNode(node));
-      if(hasChildren){
-        labelBtn.addEventListener('dblclick',()=>{
-          if(expandedPaths.has(node.pathKey))expandedPaths.delete(node.pathKey);
-          else expandedPaths.add(node.pathKey);
-          renderExplorer();
+      if(isInstanceNode){
+        labelBtn.addEventListener('click',event=>{
+          if((node.kind==='instance'||node.kind==='veriloga')&&event.detail>1)return;
+          focusInstanceNode(node);
         });
+        if(node.kind==='instance'){
+          labelBtn.addEventListener('dblclick',event=>{
+            event.preventDefault();
+            navigateToNode(node,{newWindow:event.shiftKey});
+          });
+        }else if(node.kind==='veriloga'){
+          labelBtn.addEventListener('dblclick',event=>{
+            event.preventDefault();
+            openVerilogANode(node);
+          });
+        }
+      }else{
+        labelBtn.addEventListener('click',event=>navigateToNode(node,{newWindow:event.shiftKey}));
+        if(hasChildren){
+          labelBtn.addEventListener('dblclick',()=>{
+            if(expandedPaths.has(node.pathKey))expandedPaths.delete(node.pathKey);
+            else expandedPaths.add(node.pathKey);
+            renderExplorer();
+          });
+        }
       }
       row.append(labelBtn);
       list.append(row);
@@ -451,6 +550,7 @@ export function mountSchematicSidebar({
       : '打开 Library Manager（本地电路库 · 远端服务器库 · 导入本地网表）';
     if(doc!==lastDocRef){
       const sameDocumentPath=Boolean(doc?.path&&doc.path===lastDocPath);
+      docVersion++;
       lastDocRef=doc;
       lastDocPath=doc?.path||null;
       if(!sameDocumentPath){
@@ -469,30 +569,58 @@ export function mountSchematicSidebar({
     const activePath=activeTreePath();
     ensureAncestorsExpanded(activePath);
 
+    const vaModels=collectProjectVerilogA(state);
+    const isFiltering=Boolean(query.trim());
+    const structureKey=JSON.stringify([
+      docVersion,
+      query,
+      isFiltering?null:[...expandedPaths].sort(),
+      summary.kind,
+      summary.library?.id||'',
+      summary.activeCellId||'',
+      summary.topLevel.map(c=>c.id),
+      summary.testbenches.map(c=>c.id),
+      summary.submodules.map(c=>c.id),
+      vaModels.map(m=>`${m.moduleName}:${m.path||''}`),
+    ]);
+    if(structureKey===lastStructureKey&&scrollBody.childElementCount>0){
+      syncTreeRowStates(activePath);
+      return;
+    }
+    lastStructureKey=structureKey;
+
     const treeModel=buildCircuitHierarchyTree(doc,{
       uncalled:doc?uncalledRoots():[],
       resolveVerilogA,
     });
-    const vaModels=collectProjectVerilogA(state);
     const totalSearchable=treeModel.totalLevels+treeModel.totalInstances+summary.submodules.length+vaModels.length;
     searchWrap.hidden=totalSearchable<=4&&!query;
 
+    const selectedPath=resolveSelectedTreePath(doc,activePath,current,selected);
     scrollBody.replaceChildren();
-    const isFiltering=Boolean(query.trim());
-    scrollBody.append(renderTreeSection(treeModel,activePath,isFiltering));
+    scrollBody.append(renderTreeSection(treeModel,activePath,selectedPath,isFiltering));
     if(summary.kind==='library'||vaModels.length){
       scrollBody.append(renderLibraryProjectSections(summary,vaModels,isFiltering));
     }
   }
 
-  // Keep explorer synced with schematic navigation, library switching, and RNL rebuilds
+  // Keep explorer synced with schematic navigation, selection, library switching, and RNL rebuilds
   let refreshFrame=0;
   const scheduleRefresh=()=>{
     if(disposed||refreshFrame)return;
     refreshFrame=requestAnimationFrame(()=>{refreshFrame=0;renderExplorer();});
   };
+  let selectionFrame=0;
+  const onSelectionEvent=()=>{
+    if(disposed||selectionFrame)return;
+    selectionFrame=requestAnimationFrame(()=>{
+      selectionFrame=0;
+      if(!disposed)syncTreeRowStates(activeTreePath());
+    });
+  };
   const onViewerEvent=()=>scheduleRefresh();
   window.addEventListener('viewer-navigate',onViewerEvent);
+  window.addEventListener('viewer-selection',onSelectionEvent);
   window.addEventListener('library-shown',onViewerEvent);
   const hierarchyPane=document.getElementById('pane-hierarchy');
   const onHierarchyClick=event=>{
@@ -514,10 +642,12 @@ export function mountSchematicSidebar({
     destroy(){
       disposed=true;
       if(refreshFrame)cancelAnimationFrame(refreshFrame);
+      if(selectionFrame)cancelAnimationFrame(selectionFrame);
       appResizeObserver.disconnect();
       pathObserver?.disconnect();
       hierarchyPane?.removeEventListener('click',onHierarchyClick);
       window.removeEventListener('viewer-navigate',onViewerEvent);
+      window.removeEventListener('viewer-selection',onSelectionEvent);
       window.removeEventListener('library-shown',onViewerEvent);
       vsplit.removeEventListener('dblclick',onSplitterDoubleClick);
       vsplit.removeEventListener('pointerup',onSplitterPointerUp);
