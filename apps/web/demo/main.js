@@ -1264,6 +1264,16 @@ export async function mountStudio({ui:providedUI}={}) {
           schematicKey:'',
           schematicLabel:'',
         },{clear:true});
+      }else if(['delete_library','delete_cell','delete_view'].includes(event?.operation)&&activeLibrary){
+        const a=event.args||{};
+        const matchesLib=activeLibrary.library?.id===a.library_id;
+        const matchesCell=!a.cell_id||activeLibrary.cell?.id===a.cell_id;
+        const matchesView=!a.view_id||activeLibrary.view?.id===a.view_id;
+        if(matchesLib&&matchesCell&&matchesView){
+          ui.notify('当前画布打开的电路库对象已从本机电路库删除；画布仍保留当前内存快照。',{kind:'warning'});
+          const note=$('studio-native-note');
+          if(note&&!note.textContent.includes('已从本机库删除'))note.textContent+=' · 已从本机库删除';
+        }
       }
     },
     onOpen:openLibrary,
