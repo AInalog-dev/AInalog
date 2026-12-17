@@ -188,10 +188,27 @@ export function mountLibraryManager({
   }
   const isWritableLibrary=lib=>Boolean(lib&&lib.origin==='working');
   const writableLibraries=()=>data.filter(isWritableLibrary);
-  function loadViewForValue(value,viewOverride,{signal}={}){
+  async function loadViewForValue(value,viewOverride,{signal}={}){
     const crossLibraryVirtual=Boolean(value.view?.virtualVerilogA&&value.view?.sourceLibraryId&&value.view.sourceLibraryId!==value.library?.id);
     const isLiveLib=value?.library?.origin==='working'||(usingLiveCatalog&&value?.library?.origin!=='published');
     if(usingLiveCatalog&&bridgeConnected()&&isLiveLib&&!crossLibraryVirtual){
+      if(viewOverride.kind==='rnl'&&!viewOverride.virtualSymbol&&viewOverride.entry===value.view.entry){
+        const bundle=await bridge.request('read_design',{library_id:value.library.id,cell_id:value.cell.id,
+          view_id:viewOverride.id});
+        const {sources,manifest}=bundle;
+        if(signal?.aborted)throw new DOMException('已取消','AbortError');
+        if(manifest?.schema!=='rnl.design.v1'||manifest.entry!==viewOverride.entry)throw Error('电路引用清单不匹配，请升级连接器并刷新。');
+        const client=createLibraryClient({baseURL:'https://circuitgit.local/',fetcher:async url=>{
+          const path=decodeURIComponent(url.pathname.slice(1));
+          if(!Object.hasOwn(sources,path))throw Error('缺少依赖 '+path);
+          return new Response(sources[path]);
+        }});
+        const loaded=await client.loadView({...viewOverride,files:Object.keys(sources),aliases:manifest.aliases},{signal});
+        const {workspace_id,workspace_revision,base_commit,branch,root}=bundle;
+        const disk=workspace_id?{ref:{...root,workspace_id,workspace_revision,base_commit,branch,design_sha256:manifest.design_sha256},
+          manifest,queue:Promise.resolve(),saving:0}:null;
+        return {...loaded,owners:bundle.owners,manifest,branch,base_commit,disk};
+      }
       return liveViewClient(value).loadView(viewOverride,{signal});
     }
     return client.loadView(viewOverride,{signal});
@@ -378,9 +395,9 @@ export function mountLibraryManager({
       chkLabel.append(chk,document.createTextNode(crudMode==='create_cell'?'创建后立即打开原理图':'创建后立即打开视图'));
       actionsRow.append(chkLabel);
     }else{
-      actionsRow.append(el('span','将自动提交到当前本地分支。','cg-library-crud-hint'));
+      actionsRow.append(el('span','创建后写入工作树，可在版本管理中选择文件提交。','cg-library-crud-hint'));
     }
-    const submitBtn=el('button',crudBusy?'提交中…':'创建并提交','cg-library-crud-submit');
+    const submitBtn=el('button',crudBusy?'写入中…':'创建并保存','cg-library-crud-submit');
     submitBtn.type='submit';submitBtn.disabled=crudBusy;
     actionsRow.append(submitBtn);
     crudDrawer.append(actionsRow);
@@ -429,6 +446,7 @@ export function mountLibraryManager({
         args=buildCreateViewArgs({libraryId:targetLib,cellId:targetCell,viewId:targetView,baseCommit,label:crudForm.label,filename:crudForm.filename,level:crudForm.level});
       }
       const key='lm-'+operation+'-'+(globalThis.crypto?.randomUUID?.()||(Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10)));
+      Object.assign(args,{workspace_id:freshCat.workspace_id,workspace_revision:freshCat.workspace_revision,branch:freshCat.branch});
       const result=await bridge.request('execute',{operation,args,idempotency_key:key});
       crudMode=null;crudError='';crudBusy=false;
       await load({force:true});
@@ -1130,7 +1148,7 @@ export function mountLibraryManager({
   });
   const offMutation=bridge?.subscribeMutation?.(event=>{
     if(disposed||crudBusy)return;
-    if(['create_library','create_cell','clone_cell','create_view','create_branch','switch_branch','restore'].includes(event?.operation)){
+    if(['create_library','create_cell','clone_cell','create_view','create_branch','switch_branch','restore','commit','register_cell','rename_cell','delete_cell','delete_library','delete_view'].includes(event?.operation)){
       loaded=false;if(dialog.open)void load({force:true});
     }
   });
@@ -1171,5 +1189,5 @@ export function mountLibraryManager({
     const bundle=await client.loadView({id:'veriloga',kind:'veriloga',label:'Verilog-A',entry:target,files:[target]},{signal});
     return bundle.text;
   }
-  return {show,openLocal:()=>show({tab:'local'}),openRemote:()=>show({tab:'remote'}),openProjectTop,ensureLoaded,readFile,getLibraries:()=>data,getClient:()=>client,destroy(){disposed=true;offBridge?.();offRemote?.();offMutation?.();request?.abort();hidePreview();dialog.remove();launcher.remove();entry.remove();css.remove();}};
+  return {show,openLocal:()=>show({tab:'local'}),openRemote:()=>show({tab:'remote'}),openProjectTop,ensureLoaded,readFile,loadCell:(library,cell,view)=>loadViewForValue({library,cell,view},view),getLibraries:()=>data,getClient:()=>client,destroy(){disposed=true;offBridge?.();offRemote?.();offMutation?.();request?.abort();hidePreview();dialog.remove();launcher.remove();entry.remove();css.remove();}};
 }

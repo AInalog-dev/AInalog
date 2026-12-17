@@ -123,7 +123,20 @@ export function createLocalCircuitVcsStore({ storage = null, seedProvider = null
     const fileName = String(opts.file_name || `${data.cell_key}.scs`);
     const prev = data.revisions[data.revisions.length - 1] || null;
     const diffInfo = createUnifiedDiff(fileName, prev ? String(prev.netlist_text || '') : '', netlistText);
+    const before=prev?.support_files||{},after=opts.support_files||{};
+    const changedFiles=prev?.netlist_text===netlistText?[]:[fileName];
+    for(const path of [...new Set([...Object.keys(before),...Object.keys(after)])].sort()){
+      if(before[path]===after[path])continue;
+      changedFiles.push(path);
+      const part=createUnifiedDiff(path,before[path]??'',after[path]??'');
+      const lines=[diffInfo.diff,part.diff].filter(Boolean).join('\n').split('\n');
+      diffInfo.added+=part.added;
+      diffInfo.removed+=part.removed;
+      diffInfo.diff=lines.slice(0,400).join('\n');
+      diffInfo.truncated||=part.truncated||lines.length>400;
+    }
     const sourceSha = fnvHashHex(netlistText);
+    const designKey=fnvHashHex(JSON.stringify([netlistText,...Object.keys(after).sort().map(p=>[p,after[p]])]));
     const revNum = Number(data.next_rev_num) || 1;
     data.next_rev_num = revNum + 1;
     const revId = `rev-${revNum}`;
@@ -139,7 +152,8 @@ export function createLocalCircuitVcsStore({ storage = null, seedProvider = null
       actor: String(opts.actor || 'user'),
       file_name: fileName,
       source_sha256: sourceSha,
-      commit_sha: sourceSha.slice(0, 40),
+      changed_files:changedFiles,
+      commit_sha: designKey.slice(0, 40),
       parent_rev_id: prev ? prev.rev_id : null,
       added: diffInfo.added,
       removed: diffInfo.removed,
@@ -190,6 +204,7 @@ export function createLocalCircuitVcsStore({ storage = null, seedProvider = null
       tb_cell: tbCell,
       tb_file: tbFile,
       tb_netlist: tbNetlist,
+      support_files:{...(payload.support_files??(payload.tb_netlist?{}:prev.support_files))},
       tb_sha256: tbNetlist ? fnvHashHex(tbNetlist) : null,
       simulator: sim,
       host_id: String(payload.host_id ?? prev.host_id ?? '').trim(),
@@ -316,8 +331,12 @@ export function createLocalCircuitVcsStore({ storage = null, seedProvider = null
     }
     for (let i = revs.length - 1; i >= 0; i--) if (String(revs[i].version || '').trim().toLowerCase() === low) return revs[i];
     if (low.length >= 6) {
-      for (let i = revs.length - 1; i >= 0; i--) {
-        if (String(revs[i].commit_sha || '').toLowerCase().startsWith(low) || String(revs[i].source_sha256 || '').toLowerCase().startsWith(low)) return revs[i];
+      for(const field of ['commit_sha','design_sha256','source_sha256']){
+        const matches=revs.filter(r=>String(r[field]||'').toLowerCase().startsWith(low));
+        if(!matches.length)continue;
+        if(new Set(matches.map(r=>r.design_sha256||r.commit_sha||r.rev_id)).size>1)
+          throw Error('多个设计匹配，指定 revision ID · '+matches.map(r=>r.rev_id).join(', '));
+        return matches.at(-1);
       }
     }
     return null;
@@ -389,24 +408,16 @@ export function createLocalCircuitVcsStore({ storage = null, seedProvider = null
       let effMetrics = metrics && typeof metrics === 'object' ? { ...metrics } : {};
       let effRunId = run_id || null;
       let targetPrNum = pr_number ? Number(pr_number) : null;
-      if (!Object.keys(effMetrics).length) {
-        for (let i = data.pull_requests.length - 1; i >= 0; i--) {
-          const pr = data.pull_requests[i];
-          if (pr.metrics && Object.keys(pr.metrics).length) {
-            effMetrics = { ...pr.metrics };
-            effRunId = effRunId || pr.run_id || null;
-            targetPrNum = targetPrNum || pr.pr_number;
-            break;
-          }
-        }
-      }
       const verdict = evaluateTbSpecs(data.ci_suite.specs || [], effMetrics);
+      if (!Object.keys(effMetrics).length) Object.assign(verdict,{status:'unverified',passed:false});
       const ciNum = Number(data.next_ci_run_num) || 1;
       data.next_ci_run_num = ciNum + 1;
-      const effPr = targetPrNum || (data.pull_requests.length ? data.pull_requests[data.pull_requests.length - 1].pr_number : null);
+      const effPr=targetPrNum;
+      const target=effPr?data.pull_requests.find(p=>Number(p.pr_number)===effPr):null;
+      if(effPr&&!target)throw Error('未找到指定 PR。');
       const ciRun = {
-        ci_run_id: `ci-${ciNum}`, pr_number: effPr, rev_id: data.head_rev_id, run_id: effRunId,
-        source_sha256: data.current_sha, corner: String(corner || 'TT'), trigger: String(trigger || 'manual'),
+        ci_run_id: `ci-${ciNum}`, pr_number: effPr, rev_id: target?.rev_id||null, run_id: effRunId,
+        source_sha256: target?.source_sha256||null, corner: String(corner || 'TT'), trigger: String(trigger || 'manual'),
         metrics: effMetrics, created_at: utcNow(), ...verdict,
       };
       data.ci_runs.push(ciRun);
@@ -420,8 +431,8 @@ export function createLocalCircuitVcsStore({ storage = null, seedProvider = null
           pr.updated_at = utcNow();
         }
       }
-      if (data.head_rev_id) {
-        const rev = data.revisions.find(r => r.rev_id === data.head_rev_id);
+      if (target?.rev_id) {
+        const rev = data.revisions.find(r => r.rev_id === target.rev_id);
         if (rev) {
           rev.ci_status = verdict.status;
           rev.ci_summary = verdict.total ? `${verdict.passed_count}/${verdict.total}` : null;

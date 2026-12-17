@@ -65,7 +65,7 @@ function resolveCircuitScope(getActiveCircuit,getSelection,getLiveSourceText){
       key:`${libKey}::${cellKey}`,lib_key:libKey,cell_key:cellKey,lib_label:libLabel,cell_label:cellLabel,
       display_title:`${active.badge||libLabel} / ${active.label||cellLabel}`,subtitle:active.meta||fileName,
       file_name:fileName,files:[fileName,...Object.keys(supportFiles)],
-      primary_text:typeof liveText==='string'&&liveText.length?liveText:String(ep.netlist_text||''),
+      primary_text:!Object.keys(supportFiles).length&&typeof liveText==='string'&&liveText.length?liveText:String(ep.netlist_text||''),
       support_files:supportFiles,
     };
   }
@@ -88,6 +88,7 @@ function resolveCircuitScope(getActiveCircuit,getSelection,getLiveSourceText){
 }
 
 /** Per-library/per-cell Circuit VCS, Milestone Pull Request, Instant Rollback, and Testbench CI panel. */
+import {workingVersions} from './working-versions.js';
 export function mountLibraryVersions({
   element,getSelection=null,subscribeSelection=null,getActiveCircuit=null,getLiveSourceText=null,
   applyRolledBackText=null,spiceowlAdapter=null,spiceowlConnector=null,liveSync=null,localVcsStore=null,
@@ -104,6 +105,7 @@ export function mountLibraryVersions({
   const root=node('section',undefined,'cg-cell-versions');
   root.setAttribute('aria-label','电路版本管理');
   element.replaceChildren(root);
+  const managed=workingVersions(root,bridge,notify);
 
   const fallbackStore=localVcsStore||createLocalCircuitVcsStore();
   let scope=null,vcsState=null,backendMode='local';
@@ -123,7 +125,8 @@ export function mountLibraryVersions({
 
   function resolveFileText(filePath){
     if(!scope)return '';
-    if(!filePath||filePath===scope.file_name||shortFileName(filePath)===scope.file_name){
+    if(!filePath||filePath===scope.file_name){
+      if(Object.keys(scope.support_files||{}).length)return scope.primary_text;
       const live=typeof getLiveSourceText==='function'?getLiveSourceText():null;
       return typeof live==='string'&&live.length?live:scope.primary_text;
     }
@@ -194,6 +197,9 @@ export function mountLibraryVersions({
 
   async function refresh({silent=false}={}){
     if(disposed)return;
+    const ref=getActiveCircuit?.()?.entryPayload?.workspace_ref;
+    if(ref){generation++;scope=null;return managed(ref,!silent);}
+    managed(null);
     const nextScope=resolveCircuitScope(getActiveCircuit,getSelection,getLiveSourceText);
     const scopeChanged=nextScope?.key!==scope?.key;
     scope=nextScope;
@@ -227,13 +233,14 @@ export function mountLibraryVersions({
   async function doSaveSnapshot(){
     if(busy||!scope)return;busy=true;error='';message='';render();
     try{
-      const isPrimary=selectedFile===scope.file_name||shortFileName(selectedFile)===scope.file_name;
+      const isPrimary=selectedFile===scope.file_name;
       const nextSupport={...scope.support_files};
       const nextNetlist=isPrimary?editorText:resolveFileText(scope.file_name);
       if(!isPrimary)nextSupport[selectedFile]=editorText;
-      if(isPrimary&&typeof applyRolledBackText==='function'){
+      if(typeof applyRolledBackText==='function'){
         await applyRolledBackText({text:nextNetlist,file_name:scope.file_name,support_files:nextSupport,cell_name:scope.cell_label,lib_name:scope.lib_label,project_name:scope.lib_label},{notifyText:`已将 ${scope.file_name} 改动应用到原理图画布并保存快照。`});
       }
+      scope.support_files=nextSupport;
       const {res}=await callVcs('snapshot',{file_name:scope.file_name,netlist_text:nextNetlist,support_files:nextSupport,title:`手动保存 ${shortFileName(selectedFile)}`,actor:'user'});
       vcsState=res.state;editorBaseline=editorText;editorDirty=false;
       message=`已保存快照 ${res.revision?.version||''}（${short(res.revision?.commit_sha)}）。`;notify(message);
@@ -289,7 +296,7 @@ export function mountLibraryVersions({
       });
       const analyses=ciDraft.analyses.split(/[,，\s]+/).map(s=>s.trim()).filter(Boolean);
       const corners=ciDraft.corners.split(/[,，\s]+/).map(s=>s.trim()).filter(Boolean);
-      const {res}=await callVcs('ci_save',{name:ciDraft.name.trim()||`${scope.cell_label} Testbench CI`,enabled:ciDraft.enabled!==false,tb_cell:ciDraft.tb_cell.trim()||scope.cell_label,tb_file:ciDraft.tb_file.trim()||scope.file_name,tb_netlist:resolveFileText(scope.file_name),simulator:ciDraft.simulator==='ngspice'?'ngspice':'spectre',analyses:analyses.length?analyses:['dcOp','ac','tran'],corners:corners.length?corners:['TT'],specs});
+      const {res}=await callVcs('ci_save',{name:ciDraft.name.trim()||`${scope.cell_label} Testbench CI`,enabled:ciDraft.enabled!==false,tb_cell:ciDraft.tb_cell.trim()||scope.cell_label,tb_file:ciDraft.tb_file.trim()||scope.file_name,tb_netlist:resolveFileText(scope.file_name),support_files:scope.support_files,simulator:ciDraft.simulator==='ngspice'?'ngspice':'spectre',analyses:analyses.length?analyses:['dcOp','ac','tran'],corners:corners.length?corners:['TT'],specs});
       vcsState=res.state;ensureCiDraft({force:true});message=`已保存 Testbench CI（${specs.length} 条验收规则）并生成 GitHub Actions 工作流。`;notify(message);
     }finally{busy=false;render();}
   }
