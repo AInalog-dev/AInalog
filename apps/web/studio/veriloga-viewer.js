@@ -405,6 +405,7 @@ export function attachSchematicVerilogAJump({
   getCanvas=()=>document.getElementById('canvas'),
   getProvenance=()=>document.getElementById('studio-provenance'),
   isProbeActive=()=>false,
+  isEditActive=()=>false,
   resolveMaster,
   openModel,
 }={}){
@@ -534,7 +535,7 @@ export function attachSchematicVerilogAJump({
   }
 
   function onCanvasDblClick(e){
-    if(isProbeActive?.())return;
+    if(isProbeActive?.()||isEditActive?.())return;
     if(e.target?.closest?.('#enter-badge, #studio-veriloga-pill'))return;
     const hit=hitObjectAtEvent(e);
     if(!hit)return;
@@ -547,7 +548,7 @@ export function attachSchematicVerilogAJump({
   }
 
   function onCanvasKeyDown(e){
-    if(isProbeActive?.())return;
+    if(isProbeActive?.()||isEditActive?.())return;
     if(e.key!=='Enter'||e.metaKey||e.ctrlKey||e.altKey)return;
     const hit=resolveObject(getSelected?.());
     if(!hit)return;

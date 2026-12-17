@@ -3,11 +3,13 @@
 // the canvas and are documented under Help; a single "提交 PR" button lives in the provenance bar.
 import {current,doc,selected,setDoc,setSelected} from '../../vendor/rnl-viewer/state.js';
 import {showLevel,view} from '../../vendor/rnl-viewer/drawing.js';
-import {hitsAt} from '../../vendor/rnl-viewer/hits.js';
+import {boxAt,hitsAt} from '../../vendor/rnl-viewer/hits.js';
 import {adoptSource,currentSource,isLoading,showBuilt} from '../../vendor/rnl-viewer/open.js';
 import {resetBuffers} from '../../vendor/rnl-viewer/edits.js';
+import {closePicker} from '../../vendor/rnl-viewer/picker.js';
 import {select} from '../../vendor/rnl-viewer/selection.js';
 import {shell} from '../../vendor/rnl-viewer/shell.js';
+import {descend,opens} from '../../vendor/rnl-viewer/subcircuits.js';
 import {editing as rnlTextEditing} from '../../vendor/rnl-viewer/editor.js';
 import {
   addInstance,
@@ -34,6 +36,12 @@ import {
   resolveDocFilePath,
   spliceLocalLevel,
 } from './source-patch.js';
+import {
+  classifyCanvasDoubleClick,
+  computeSourceSelection,
+  computeTextareaScrollTop,
+  formatSourceLocationBadge,
+} from './source-jump.js';
 
 const SVG_NS='http://www.w3.org/2000/svg';
 
@@ -47,6 +55,7 @@ export const SCHEMATIC_SHORTCUTS=[
   ['Delete','删除选中器件及其关联 RNL 连线'],
   ['Ctrl+Z / Ctrl+Y','撤销 / 重做画布修改'],
   ['Ctrl+S','保存修改并提交 Pull Request'],
+  ['双击器件','子电路下钻；Verilog-A 跳转代码；其他不可下钻器件打开并定位源码'],
   ['Esc','退出当前连线 / 放置 / 移动模式'],
 ];
 
@@ -73,6 +82,7 @@ export function mountSchematicEditor({
   getPdkSession=()=>null,
   onOpenPdkSetup=null,
   isProbeActive=()=>false,
+  isVerilogAInstance=null,
   bridge=null,
   onRequireConnector=null,
   onDocumentUpdated=()=>{},
@@ -80,7 +90,7 @@ export function mountSchematicEditor({
   notify=()=>{},
 }={}){
   const canvas=document.getElementById('canvas');
-  if(!canvas)return {refresh(){},resetBaselines(){},openSourceEditor(){},openSavePr(){},openInstancePicker(){},showShortcutsHelp(){},undo(){},redo(){},canUndo:()=>false,canRedo:()=>false,isDirty:()=>false,destroy(){}};
+  if(!canvas)return {refresh(){},resetBaselines(){},openSourceEditor(){},openSavePr(){},openInstancePicker(){},showShortcutsHelp(){},undo(){},redo(){},canUndo:()=>false,canRedo:()=>false,isDirty:()=>false,isToolActive:()=>false,destroy(){}};
 
   const css=document.createElement('link');
   css.rel='stylesheet';
@@ -98,6 +108,7 @@ export function mountSchematicEditor({
   let wireStart=null,wireWaypoints=[],wireBendHFirst=true;
   let cursorScene=null,cursorSnap=null;
   let cachedPinsKey='',cachedWorldPins=[];
+  let suppressDblClickUntil=0;
 
   const baselines=new Map();
   const undoStacks=new Map();
@@ -138,19 +149,26 @@ export function mountSchematicEditor({
     return currentSource()?.aliases||ctx.activeLibrary?.view?.aliases||null;
   }
 
-  function activeFileInfo(){
+  function fileInfoForIndex(targetFileIndex=null){
     if(!doc||!doc.levels?.length)return null;
     const lv=doc.levels[current]||doc.levels[0];
-    const fileIndex=lv?.lines?.[0]??0;
+    const lvFileIndex=lv?.lines?.[0]??0;
+    const fileIndex=Number.isInteger(targetFileIndex)&&doc.files?.[targetFileIndex]?targetFileIndex:lvFileIndex;
     const file=doc.files?.[fileIndex]||doc.files?.[0];
     if(!file||typeof file.text!=='string')return null;
-    const scopeName=current===0&&lv.kind==='file'?'(top)':(lv.title||'(top)');
+    const scopeName=fileIndex===lvFileIndex
+      ? (current===0&&lv.kind==='file'?'(top)':(lv.title||'(top)'))
+      : '(file)';
     const rawFilePath=file.path||'/circuit.scs';
     const filePath=resolveDocFilePath(doc,file);
     const canonicalPath=resolveCanonicalFilePath(filePath,activeAliases());
     const text=currentSource()?.rawSnapshot?.[canonicalPath]??file.text;
     if(!baselines.has(canonicalPath))baselines.set(canonicalPath,text);
-    return {lv,fileIndex,file,rawFilePath,filePath,canonicalPath,text,scopeName,scale:lv.scale||1};
+    return {lv,fileIndex,lvFileIndex,file,rawFilePath,filePath,canonicalPath,text,scopeName,scale:lv.scale||1};
+  }
+
+  function activeFileInfo(){
+    return fileInfoForIndex(null);
   }
 
   function isFileDirty(fileKey=activeFileInfo()?.canonicalPath){
@@ -349,8 +367,8 @@ export function mountSchematicEditor({
     else{fullSyncTimer=setTimeout(()=>{void runSync();},delayMs);}
   }
 
-  async function applyTextChange(nextText,summary,{recordUndo=true,bundle=null}={}){
-    const info=activeFileInfo();
+  async function applyTextChange(nextText,summary,{recordUndo=true,bundle=null,fileInfo=null}={}){
+    const info=fileInfo||activeFileInfo();
     if(!info||rebuilding||isLoading())return false;
     if(nextText===info.text)return true;
     const prevText=info.text;
@@ -396,7 +414,7 @@ export function mountSchematicEditor({
         doc&&Array.isArray(doc.files)&&doc.files.length>1
         &&baseSource?.snapshot&&Object.keys(baseSource.snapshot).length>1,
       );
-      if(isMultiFile&&nextSource.snapshot[info.filePath]===nextText&&!/^(?:\s*\.?include\s)/im.test(nextText)){
+      if(isMultiFile&&info.fileIndex===info.lvFileIndex&&nextSource.snapshot[info.filePath]===nextText&&!/^(?:\s*\.?include\s)/im.test(nextText)){
         const focusedSource=buildFocusedSource(nextSource,{
           editedPath:info.filePath,
           nextText,
@@ -1004,13 +1022,17 @@ export function mountSchematicEditor({
     requestAnimationFrame(()=>{inp.focus();inp.select();});
   }
 
-  function openSourceEditor(){
-    const info=activeFileInfo();
+  function openSourceEditor({fileIndex=null,location=null}={}){
+    const targetFileIndex=Number.isInteger(location?.fileIndex)?location.fileIndex:fileIndex;
+    const info=fileInfoForIndex(targetFileIndex);
     if(!info)return;
+    const selection=location?computeSourceSelection(info.text,location):null;
+    const fileBase=info.canonicalPath.split('/').pop()||info.canonicalPath;
+    const locBadge=formatSourceLocationBadge(selection?{...location,startLine:selection.startLine,endLine:selection.endLine}:location);
     const dialog=el('dialog',undefined,'cg-ed-dialog cg-ed-source-dialog');
     dialog.setAttribute('aria-label','编辑电路源码');
     const head=el('header',undefined,'cg-ed-dialog-head');
-    head.append(el('strong',`编辑源码 · ${info.canonicalPath.split('/').pop()||info.canonicalPath}`));
+    head.append(el('strong',locBadge?`编辑源码 · ${fileBase} · ${locBadge}`:`编辑源码 · ${fileBase}`));
     const closeBtn=el('button','×','cg-ed-close');closeBtn.type='button';closeBtn.onclick=()=>dialog.close();
     head.append(closeBtn);
 
@@ -1018,14 +1040,18 @@ export function mountSchematicEditor({
     body.append(el('p',`当前文件：${info.canonicalPath} · 应用到画布后按 Ctrl+S 或点「提交 PR」即可推送 Pull Request。`,'cg-ed-muted'));
     const area=document.createElement('textarea');
     area.className='cg-ed-source-area';area.spellcheck=false;area.value=info.text;
+    if(selection){
+      if(location?.instanceName)area.dataset.locatedInstance=location.instanceName;
+      area.dataset.locatedLine=String(selection.startLine);
+    }
     body.append(area);
 
     const actions=el('footer',undefined,'cg-ed-dialog-actions');
     const cancelBtn=el('button','关闭','cg-ed-btn');cancelBtn.type='button';cancelBtn.onclick=()=>dialog.close();
     const applyBtn=el('button','应用到画布','cg-ed-btn');applyBtn.type='button';
-    applyBtn.onclick=async()=>{const ok=await applyTextChange(area.value,'编辑网表源码');if(ok)dialog.close();};
+    applyBtn.onclick=async()=>{const ok=await applyTextChange(area.value,'编辑网表源码',{fileInfo:info});if(ok)dialog.close();};
     const prBtn=el('button','应用并提交 PR →','cg-ed-btn cg-ed-btn-primary');prBtn.type='button';
-    prBtn.onclick=async()=>{const ok=await applyTextChange(area.value,'编辑网表源码');if(ok){dialog.close();openSavePr();}};
+    prBtn.onclick=async()=>{const ok=await applyTextChange(area.value,'编辑网表源码',{fileInfo:info});if(ok){dialog.close();openSavePr(fileInfoForIndex(info.fileIndex));}};
     if(getProjectContext()?.activeLibrary?.bundle?.disk){
       body.firstChild.textContent=info.canonicalPath+' · Ctrl+S 应用并写盘。未应用的输入不参与仿真。';
       prBtn.textContent='应用并打开版本管理';
@@ -1039,11 +1065,31 @@ export function mountSchematicEditor({
     dialog.addEventListener('close',()=>dialog.remove());
     document.body.append(dialog);
     dialog.showModal();
+    if(selection){
+      area.focus({preventScroll:true});
+      area.setSelectionRange(selection.startOffset,selection.endOffset);
+      requestAnimationFrame(()=>{
+        if(!dialog.open)return;
+        area.focus({preventScroll:true});
+        area.setSelectionRange(selection.startOffset,selection.endOffset);
+        const cs=getComputedStyle(area);
+        const lh=parseFloat(cs.lineHeight)||(parseFloat(cs.fontSize)||12)*1.55;
+        const padTop=parseFloat(cs.paddingTop)||0;
+        area.scrollTop=computeTextareaScrollTop({
+          line:selection.startLine,
+          lineHeight:lh,
+          paddingTop:padTop,
+          clientHeight:area.clientHeight,
+          scrollHeight:area.scrollHeight,
+        });
+        area.scrollLeft=0;
+      });
+    }
   }
 
-  function openSavePr(){
+  function openSavePr(targetInfo=null){
     if(getProjectContext()?.activeLibrary?.bundle?.disk)return openWorkingVersions?.();
-    const info=activeFileInfo();
+    const info=targetInfo||activeFileInfo();
     if(!info)return;
     const key=info.canonicalPath;
     const target=resolveGitTarget(info);
@@ -1074,6 +1120,7 @@ export function mountSchematicEditor({
   const onCanvasPointerDown=e=>{
     if(disposed||tool==='select'||e.button!==0)return;
     if(e.target instanceof Element&&e.target.closest('.cg-ed-mode-pill'))return;
+    suppressDblClickUntil=performance.now()+500;
     e.preventDefault();
     e.stopImmediatePropagation();
 
@@ -1162,6 +1209,43 @@ export function mountSchematicEditor({
     }
   };
 
+  const onCanvasDblClick=e=>{
+    if(disposed)return;
+    if(e.target instanceof Element&&e.target.closest('#enter-badge, #studio-veriloga-pill, #pick-list, .cg-ed-mode-pill, .cg-sch-ctx-menu, dialog'))return;
+    const px=clientToCanvasPx(e.clientX,e.clientY);
+    const decision=classifyCanvasDoubleClick({
+      doc,
+      levelIndex:current,
+      view,
+      point:px,
+      tool,
+      probeActive:Boolean(isProbeActive()),
+      suppressDblClick:performance.now()<suppressDblClickUntil,
+      boxAt,
+      hitsAt,
+      opens,
+      isVerilogAInstance:typeof isVerilogAInstance==='function'
+        ? objIndex=>Boolean(isVerilogAInstance(objIndex,{doc,levelIndex:current}))
+        : null,
+    });
+    if(decision.action==='descend'){
+      if(decision.via==='box')return; // Preserve upstream box descent & touch-click dedup.
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      closePicker();
+      descend(decision.objectIndex,{newWindow:e.shiftKey});
+      return;
+    }
+    if(decision.action==='veriloga')return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if(decision.action==='source'){
+      closePicker();
+      select(decision.objectIndex,'drawing');
+      openSourceEditor({location:decision.location});
+    }
+  };
+
   const onKeyDown=e=>{
     if(disposed||rnlTextEditing||isProbeActive())return;
     if(isEditableFocus(e.target))return;
@@ -1245,6 +1329,7 @@ export function mountSchematicEditor({
     redoStacks.clear();
     summariesByFile.clear();
     cachedPinsKey='';
+    suppressDblClickUntil=0;
     setTool('select');
     refreshUI();
   }
@@ -1258,6 +1343,7 @@ export function mountSchematicEditor({
   };
   canvas.addEventListener('pointermove',onCanvasPointerMove);
   canvas.addEventListener('pointerdown',onCanvasPointerDown,true);
+  canvas.addEventListener('dblclick',onCanvasDblClick,true);
   document.addEventListener('keydown',onKeyDown,true);
   window.addEventListener('viewer-selection',onViewerChange);
   window.addEventListener('viewer-level',onViewerLevelChange);
@@ -1282,11 +1368,13 @@ export function mountSchematicEditor({
     canUndo:()=>{const info=activeFileInfo();return Boolean(info&&undoStacks.get(info.canonicalPath)?.length);},
     canRedo:()=>{const info=activeFileInfo();return Boolean(info&&redoStacks.get(info.canonicalPath)?.length);},
     isDirty:anyDirty,
+    isToolActive:()=>tool!=='select'||performance.now()<suppressDblClickUntil,
     destroy(){
       disposed=true;
       cancelPendingFullSync();
       canvas.removeEventListener('pointermove',onCanvasPointerMove);
       canvas.removeEventListener('pointerdown',onCanvasPointerDown,true);
+      canvas.removeEventListener('dblclick',onCanvasDblClick,true);
       document.removeEventListener('keydown',onKeyDown,true);
       window.removeEventListener('viewer-selection',onViewerChange);
       window.removeEventListener('viewer-level',onViewerLevelChange);

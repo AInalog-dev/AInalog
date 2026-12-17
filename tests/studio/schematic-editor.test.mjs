@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {loadCore} from '../../apps/web/vendor/rnl-viewer/core/core.js';
+import {boxAt,hitsAt} from '../../apps/web/vendor/rnl-viewer/hits.js';
 import {
   addInstance,
   computeWorldPins,
@@ -30,6 +31,13 @@ import {
   spliceLocalLevel,
   stubNetlistForFastBuild,
 } from '../../apps/web/studio/schematic-editor/source-patch.js';
+import {
+  classifyCanvasDoubleClick,
+  computeSourceSelection,
+  computeTextareaScrollTop,
+  formatSourceLocationBadge,
+  resolveInstanceSourceLocation,
+} from '../../apps/web/studio/schematic-editor/source-jump.js';
 
 const RC_TEXT=readFileSync(new URL('../../apps/web/demo/rc.scs',import.meta.url),'utf8');
 const BOOTSTRAP_TEXT=readFileSync(new URL('../../lib/pipetisar-real/RS9_L5_9bit_Bootstrap/schematic/RS9_L5_9bit_Bootstrap.scs',import.meta.url),'utf8');
@@ -563,4 +571,249 @@ test('fast local rebuild + spliceLocalLevel updates multi-file subcircuits witho
   const splicedChild=spliced.objects.find(o=>o.level===spliced.levels[l3Idx].host&&o.kind==='instance'&&o.name===sampleChild.name);
   assert.equal(splicedChild?.opens,sampleChild.opens,'Child subcircuit descent target preserved');
   assert.ok(fastMs<fullMs,'Local focused build must be faster than full-project rebuild');
+});
+
+test('classifyCanvasDoubleClick routes edit/probe, subcircuit, Verilog-A, non-descendable source jump, and blank canvas',()=>{
+  const doc={
+    files:[
+      {path:'/top.scs',text:'simulator lang=spectre\nXSUB (a b) SUBCELL\nXVA (a b) VA_MOD\nM1 (a b 0 0) nch w=1u l=100n\n'},
+      {path:'/included_top.scs',text:'// included top-level devices\nR_INC (a b) resistor \\\n  r=2k\n'},
+    ],
+    levels:[
+      {
+        host:0,
+        kind:'file',
+        title:'top',
+        lines:null,
+        hits:[
+          {kind:'box',points:[[10,10],[30,30]],objects:[0]},
+          {kind:'label',points:[[35,10],[55,18]],objects:[0]},
+          {kind:'box',points:[[60,10],[80,30]],objects:[1]},
+          {kind:'box',points:[[110,10],[130,30]],objects:[2]},
+          {kind:'label',points:[[135,10],[155,18]],objects:[2]},
+          {kind:'box',points:[[160,10],[180,30]],objects:[3]},
+          {kind:'box',points:[[210,10],[230,30]],objects:[4]},
+          {kind:'wire',points:[[10,60],[100,60]],objects:[5]},
+          {kind:'label',points:[[10,70],[40,80]],objects:[5]},
+        ],
+      },
+      {host:1,kind:'subckt',title:'SUBCELL',lines:[0,10,15],hits:[]},
+    ],
+    objects:[
+      {kind:'instance',name:'XSUB',level:0,level_title:'top',lines:[0,2,2],opens:1},
+      {kind:'instance',name:'XVA',level:0,level_title:'top',lines:[0,3,3],opens:null},
+      {kind:'instance',name:'M1',level:0,level_title:'top',lines:[0,4,4],opens:null},
+      {kind:'instance',name:'R_INC',level:0,level_title:'top',lines:[1,2,3],opens:null},
+      {kind:'usage',name:'gnd1',level:0,level_title:'top',lines:null,opens:null},
+      {kind:'net',name:'a',level:0,level_title:'top',lines:null,opens:null},
+    ],
+    spans:[
+      {object:2,file:0,line:4,col:1,len:2,kind:'name'},
+      {object:3,file:1,line:2,col:1,len:5,kind:'name'},
+    ],
+  };
+  const view={x:0,y:0,k:1};
+  const isVerilogAInstance=k=>k===1;
+  const run=(point,extra={})=>classifyCanvasDoubleClick({
+    doc,
+    levelIndex:0,
+    view,
+    point,
+    boxAt,
+    hitsAt,
+    isVerilogAInstance,
+    ...extra,
+  });
+
+  // 1. Edit tools (W/I/M/L), post-tool cooldown, and probe mode swallow dblclick everywhere.
+  for(const tool of ['wire','place','move','label']){
+    assert.deepEqual(run({x:20,y:20},{tool}),{action:'swallow',reason:'edit-tool'});
+    assert.deepEqual(run({x:70,y:20},{tool}),{action:'swallow',reason:'edit-tool'});
+    assert.deepEqual(run({x:120,y:20},{tool}),{action:'swallow',reason:'edit-tool'});
+  }
+  assert.deepEqual(run({x:120,y:20},{suppressDblClick:true}),{action:'swallow',reason:'edit-tool'});
+  assert.deepEqual(run({x:20,y:20},{probeActive:true}),{action:'swallow',reason:'probe'});
+  assert.deepEqual(run({x:120,y:20},{probeActive:true}),{action:'swallow',reason:'probe'});
+
+  // 2. Descendable subcircuit descends on both symbol box and text label.
+  assert.deepEqual(run({x:20,y:20}),{action:'descend',objectIndex:0,via:'box'});
+  assert.deepEqual(run({x:45,y:14}),{action:'descend',objectIndex:0,via:'label'});
+
+  // 3. Verilog-A instance yields to Verilog-A code jump.
+  assert.deepEqual(run({x:70,y:20}),{action:'veriloga',objectIndex:1,via:'box'});
+
+  // 4. Other non-descendable instances jump to source editor at exact file & line range (box or label).
+  const mosBox=run({x:120,y:20});
+  assert.equal(mosBox.action,'source');
+  assert.equal(mosBox.objectIndex,2);
+  assert.deepEqual(mosBox.location,{
+    objectIndex:2,
+    instanceName:'M1',
+    fileIndex:0,
+    startLine:4,
+    endLine:4,
+    nameCol:1,
+    nameLen:2,
+  });
+  const mosLabel=run({x:145,y:14});
+  assert.equal(mosLabel.action,'source');
+  assert.equal(mosLabel.objectIndex,2);
+  assert.equal(mosLabel.via,'label');
+
+  // Cross-file top-level include instance resolves to declaring fileIndex 1 and multi-line range 2..3.
+  const crossFile=run({x:170,y:20});
+  assert.equal(crossFile.action,'source');
+  assert.equal(crossFile.location.fileIndex,1);
+  assert.equal(crossFile.location.startLine,2);
+  assert.equal(crossFile.location.endLine,3);
+
+  // 5. Blank canvas, virtual usages, wires, and net labels swallow dblclick (fit() disabled).
+  assert.deepEqual(run({x:350,y:350}),{action:'swallow',reason:'blank'});
+  assert.deepEqual(run({x:220,y:20}),{action:'swallow',reason:'non-instance-box'});
+  assert.deepEqual(run({x:50,y:60}),{action:'swallow',reason:'blank'});
+  assert.deepEqual(run({x:25,y:75}),{action:'swallow',reason:'blank'});
+});
+
+test('computeSourceSelection, computeTextareaScrollTop, and formatSourceLocationBadge handle CRLF, multiline, and fallback matching',()=>{
+  const crlfText='simulator lang=spectre\r\n// comment\r\nM1 (d g s b) nch \\\r\n  w=1u l=100n\r\nR0 (a b) resistor r=1k\r\n';
+  const norm=crlfText.replace(/\r\n?/g,'\n');
+
+  const multi=computeSourceSelection(crlfText,{startLine:3,endLine:4,instanceName:'M1'});
+  assert.ok(multi);
+  assert.equal(multi.startLine,3);
+  assert.equal(multi.endLine,4);
+  assert.equal(norm.slice(multi.startOffset,multi.endOffset),'M1 (d g s b) nch \\\n  w=1u l=100n');
+
+  const single=computeSourceSelection(crlfText,{startLine:5,endLine:5,instanceName:'R0'});
+  assert.ok(single);
+  assert.equal(norm.slice(single.startOffset,single.endOffset),'R0 (a b) resistor r=1k');
+
+  // Fallback by instanceName when line numbers are missing (captures continuation lines too).
+  const fallback=computeSourceSelection(crlfText,{startLine:null,endLine:null,instanceName:'M1'});
+  assert.ok(fallback);
+  assert.equal(fallback.startLine,3);
+  assert.equal(fallback.endLine,4);
+  assert.equal(norm.slice(fallback.startOffset,fallback.endOffset),'M1 (d g s b) nch \\\n  w=1u l=100n');
+
+  // Scroll clamping keeps target line in upper third within valid bounds.
+  assert.equal(computeTextareaScrollTop({line:1,lineHeight:20,paddingTop:10,clientHeight:420,scrollHeight:2000}),0);
+  assert.equal(computeTextareaScrollTop({line:30,lineHeight:20,paddingTop:10,clientHeight:420,scrollHeight:2000}),450);
+  assert.equal(computeTextareaScrollTop({line:100,lineHeight:20,paddingTop:10,clientHeight:420,scrollHeight:1000}),580);
+
+  assert.equal(formatSourceLocationBadge({instanceName:'M1',startLine:3,endLine:4}),'M1 (L3–4)');
+  assert.equal(formatSourceLocationBadge({instanceName:'R0',startLine:5,endLine:5}),'R0 (L5)');
+  assert.equal(formatSourceLocationBadge({instanceName:'R0',startLine:null,endLine:null}),'R0');
+});
+
+test('real RNL WASM multi-file build resolves cross-file included instance lines for double-click source jump',async()=>{
+  const wasm=readFileSync(new URL('../../apps/web/vendor/rnl-viewer/core/rnl_runtime_wasm.wasm',import.meta.url));
+  const core=await loadCore(wasm);
+  const topText=[
+    '// test top-level circuit',
+    '// @RNL(type="header") { @VERSION("0.3") }',
+    'simulator lang=spectre',
+    'include "sub.scs"',
+    'include "extra_top.scs"',
+    'XSUB (in mid) SUB_BUF',
+    'R0 (in out) resistor r=1k',
+    'XEXT (mid out) UNDEF_SUB',
+    '// @RNL {',
+    '// %sym_box = @DEFINE-SYMBOL(box=[-2,-1.5,2,1.5]) { (-2,0) @PIN(terminal=1); (2,0) @PIN(terminal=2); (-2,-1.5) @RECTANGLE(width=4,height=3); ? @TEXT("${name}",key="name",halign="middle") => @PLACE(0,2.5) };',
+    '// #"R0" @SET-SYMBOL %sym_box; #"R0" @PLACE(12,0);',
+    '// #"C_INC" @SET-SYMBOL %sym_box; #"C_INC" @PLACE(24,0);',
+    '// #"XEXT" @SET-SYMBOL %sym_box; #"XEXT" @PLACE(36,0);',
+    '// #"XSUB" @PLACE(0,0)',
+    '// }',
+    '',
+  ].join('\n');
+  const subText=[
+    '// subcircuit file',
+    '// @RNL(type="header") { @VERSION("0.3") }',
+    'simulator lang=spectre',
+    'subckt SUB_BUF (a b)',
+    'R_IN (a b) resistor r=500',
+    '// @RNL {',
+    '// %sub_sym = @DEFINE-SYMBOL(box=[-2,-1.5,2,1.5]) { (-2,0) @PIN(terminal=1); (2,0) @PIN(terminal=2); (-2,-1.5) @RECTANGLE(width=4,height=3); ? @TEXT("${name}",key="name",halign="middle") => @PLACE(0,2.5) };',
+    '// # @SET-SYMBOL %sub_sym;',
+    '// #"R_IN" @SET-SYMBOL %sub_sym; #"R_IN" @PLACE(0,0)',
+    '// }',
+    'ends SUB_BUF',
+    '',
+  ].join('\n');
+  const extraText=[
+    '// included top-level passive file',
+    'simulator lang=spectre',
+    '// top-level included passive',
+    'C_INC (out 0) capacitor c=1p',
+    '',
+  ].join('\n');
+  const built=core.build({
+    entry:'/top.scs',
+    files:{'/top.scs':topText,'/sub.scs':subText,'/extra_top.scs':extraText},
+    dialect:'spectre',
+  });
+  assert.equal(built.failed,null);
+  assert.deepEqual(built.diagnostics.filter(d=>d.severity==='error'||d.severity==='fatal'),[]);
+
+  const lv=built.levels[0];
+  const view={x:0,y:0,k:1};
+  const centerOf=name=>{
+    const idx=built.objects.findIndex(o=>o.kind==='instance'&&o.level===lv.host&&o.name===name);
+    assert.ok(idx>=0,`missing instance ${name}`);
+    const box=lv.hits.find(h=>h.kind==='box'&&h.objects.includes(idx));
+    assert.ok(box,`missing hit box for ${name}`);
+    return {idx,pt:{x:(box.points[0][0]+box.points[1][0])/2,y:(box.points[0][1]+box.points[1][1])/2}};
+  };
+
+  // XSUB is descendable (both symbol box and outside name label)
+  const xsub=centerOf('XSUB');
+  const dSub=classifyCanvasDoubleClick({doc:built,levelIndex:0,view,point:xsub.pt,boxAt,hitsAt});
+  assert.equal(dSub.action,'descend');
+  assert.equal(dSub.objectIndex,xsub.idx);
+  assert.equal(dSub.via,'box');
+  const xsubLabel=lv.hits.find(h=>h.kind==='label'&&h.objects.includes(xsub.idx));
+  assert.ok(xsubLabel,'expected XSUB name label hit');
+  const xsubLabelPt={x:(xsubLabel.points[0][0]+xsubLabel.points[1][0])/2,y:(xsubLabel.points[0][1]+xsubLabel.points[1][1])/2};
+  const dSubLabel=classifyCanvasDoubleClick({doc:built,levelIndex:0,view,point:xsubLabelPt,boxAt,hitsAt});
+  assert.equal(dSubLabel.action,'descend');
+  assert.equal(dSubLabel.objectIndex,xsub.idx);
+  assert.equal(dSubLabel.via,'label');
+
+  // R0 is non-descendable in /top.scs line 7
+  const r0=centerOf('R0');
+  const dR0=classifyCanvasDoubleClick({doc:built,levelIndex:0,view,point:r0.pt,boxAt,hitsAt});
+  assert.equal(dR0.action,'source');
+  assert.equal(dR0.objectIndex,r0.idx);
+  assert.equal(resolveDocFilePath(built,built.files[dR0.location.fileIndex]),'/top.scs');
+  assert.equal(dR0.location.startLine,7);
+  const r0Sel=computeSourceSelection(built.files[dR0.location.fileIndex].text,dR0.location);
+  assert.equal(built.files[dR0.location.fileIndex].text.slice(r0Sel.startOffset,r0Sel.endOffset),'R0 (in out) resistor r=1k');
+
+  // XEXT is an unresolved subcircuit instance in /top.scs line 8 -> opens source at line 8
+  const xext=centerOf('XEXT');
+  const dXext=classifyCanvasDoubleClick({doc:built,levelIndex:0,view,point:xext.pt,boxAt,hitsAt});
+  assert.equal(dXext.action,'source');
+  assert.equal(dXext.objectIndex,xext.idx);
+  assert.equal(resolveDocFilePath(built,built.files[dXext.location.fileIndex]),'/top.scs');
+  assert.equal(dXext.location.startLine,8);
+  const xextSel=computeSourceSelection(built.files[dXext.location.fileIndex].text,dXext.location);
+  assert.equal(built.files[dXext.location.fileIndex].text.slice(xextSel.startOffset,xextSel.endOffset),'XEXT (mid out) UNDEF_SUB');
+
+  // C_INC is declared in included /extra_top.scs line 4 (different fileIndex from /top.scs)
+  const cinc=centerOf('C_INC');
+  const dCinc=classifyCanvasDoubleClick({doc:built,levelIndex:0,view,point:cinc.pt,boxAt,hitsAt});
+  assert.equal(dCinc.action,'source');
+  assert.equal(dCinc.objectIndex,cinc.idx);
+  assert.equal(resolveDocFilePath(built,built.files[dCinc.location.fileIndex]),'/extra_top.scs');
+  assert.equal(dCinc.location.startLine,4);
+  const cSel=computeSourceSelection(built.files[dCinc.location.fileIndex].text,dCinc.location);
+  assert.equal(built.files[dCinc.location.fileIndex].text.slice(cSel.startOffset,cSel.endOffset),'C_INC (out 0) capacitor c=1p');
+
+  // resolveInstanceSourceLocation returns null for non-instance objects
+  const netIdx=built.objects.findIndex(o=>o.kind==='net');
+  assert.equal(resolveInstanceSourceLocation(built,netIdx,0),null);
+
+  // Blank space far from all symbols swallows dblclick instead of fit()
+  const dBlank=classifyCanvasDoubleClick({doc:built,levelIndex:0,view,point:{x:-9999,y:-9999},boxAt,hitsAt});
+  assert.deepEqual(dBlank,{action:'swallow',reason:'blank'});
 });
