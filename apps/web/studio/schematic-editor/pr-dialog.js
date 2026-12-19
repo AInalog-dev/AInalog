@@ -122,8 +122,8 @@ export function openSavePrDialog({
       }
       const modeBar=el('div',undefined,'cg-ed-diff-modes');
       for(const [id,label,disabled] of [
-        ['rnl',`仅 RNL 变动 (${parsedDiff.rnlAdded+parsedDiff.rnlRemoved})`,!parsedDiff.hasRnlChanges],
-        ['circuit',`网表与 RNL (${parsedDiff.circuitAdded+parsedDiff.circuitRemoved})`,!parsedDiff.hasCircuitChanges],
+        ['rnl',`仅图形布局变动 (${parsedDiff.rnlAdded+parsedDiff.rnlRemoved})`,!parsedDiff.hasRnlChanges],
+        ['circuit',`电路与布局全部变动 (${parsedDiff.circuitAdded+parsedDiff.circuitRemoved})`,!parsedDiff.hasCircuitChanges],
       ]){
         const btn=el('button',label,'cg-ed-mode-btn'+(diffMode===id?' is-active':''));
         btn.type='button';btn.disabled=disabled;
@@ -157,8 +157,8 @@ export function openSavePrDialog({
     const canBridge=connected()&&hasCellScope;
     const modeSwitch=el('div',undefined,'cg-ed-diff-modes');
     for(const [id,label,disabled] of [
-      ['bridge','本机 / 远端 Connector（复用 gh / SSH）',!canBridge],
-      ['github-api','纯网页直连 GitHub API（免装软件）',false],
+      ['bridge','通过本机连接器推送（复用本机 Git / SSH）',!canBridge],
+      ['github-api','网页直连 GitHub 提交（无需本机环境）',false],
     ]){
       const btn=el('button',label,'cg-ed-mode-btn'+(submitMode===id?' is-active':''));
       btn.type='button';btn.disabled=disabled||busy;

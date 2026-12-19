@@ -18,7 +18,7 @@ export const ONBOARDING_ILLUSTRATIONS = Object.freeze({
       <text x="29" y="18.5" fill="#162831" font-size="7.5" font-weight="700" font-family="sans-serif">AInalog</text>
       <rect x="108" y="11" width="84" height="10" rx="5" fill="#e7f6f0" stroke="#afd8c7" stroke-width="0.8"/>
       <circle cx="115" cy="16" r="2.2" fill="#178868"/>
-      <text x="152" y="18.5" text-anchor="middle" fill="#115e48" font-size="6.5" font-weight="600" font-family="sans-serif">ACP 网页内置协同</text>
+      <text x="152" y="18.5" text-anchor="middle" fill="#115e48" font-size="6.5" font-weight="600" font-family="sans-serif">网页内置设计协同</text>
       <rect x="250" y="11" width="36" height="10" rx="5" fill="#e7f6f0"/>
       <circle cx="257" cy="16" r="2" fill="#178868"/>
       <text x="272" y="18.5" text-anchor="middle" fill="#115e48" font-size="6" font-weight="600" font-family="sans-serif">已连接</text>
@@ -47,7 +47,7 @@ export const ONBOARDING_ILLUSTRATIONS = Object.freeze({
       <rect x="192" y="32" width="96" height="118" rx="6" fill="#f3fbf7" stroke="#178868" stroke-width="1.8"/>
       <rect x="192" y="32" width="96" height="18" rx="6" fill="#178868"/>
       <rect x="192" y="42" width="96" height="8" fill="#178868"/>
-      <text x="200" y="44" fill="#ffffff" font-size="7" font-weight="700" font-family="sans-serif">AI Agent · ACP</text>
+      <text x="200" y="44" fill="#ffffff" font-size="7" font-weight="700" font-family="sans-serif">AI 设计助手</text>
       <rect x="199" y="56" width="82" height="14" rx="4" fill="#ffffff" stroke="#d8e3dd" stroke-width="0.8"/>
       <text x="205" y="65" fill="#162831" font-size="6.2" font-family="sans-serif">✓ 优化五管运放尺寸</text>
       <rect x="199" y="75" width="82" height="22" rx="4" fill="#ffffff" stroke="#afd8c7" stroke-width="0.9"/>
@@ -72,26 +72,26 @@ export const ONBOARDING_ILLUSTRATIONS = Object.freeze({
       <circle cx="16" cy="19" r="2.6" fill="#e58a7e"/>
       <circle cx="24" cy="19" r="2.6" fill="#e8be6b"/>
       <circle cx="32" cy="19" r="2.6" fill="#6bc49c"/>
-      <text x="42" y="21.5" fill="#3c545d" font-size="6.8" font-weight="700" font-family="sans-serif">Agent 客户端</text>
+      <text x="42" y="21.5" fill="#3c545d" font-size="6.8" font-weight="700" font-family="sans-serif">桌面 AI 客户端</text>
       <!-- Chat messages & mini preview inside external client -->
       <rect x="14" y="34" width="106" height="14" rx="4" fill="#f5f9f7" stroke="#d8e3dd" stroke-width="0.8"/>
-      <text x="19" y="43" fill="#162831" font-size="6" font-family="sans-serif">调用 MCP 调整运放偏置…</text>
+      <text x="19" y="43" fill="#162831" font-size="6" font-family="sans-serif">调整五管运放偏置与尺寸…</text>
       <rect x="14" y="53" width="106" height="34" rx="5" fill="#f8fbf9" stroke="#afd8c7" stroke-width="0.9"/>
       <path d="M24 70 H48 M60 70 H88 M88 62 V78" stroke="#3c545d" stroke-width="1.2" stroke-linecap="round"/>
       <rect x="48" y="65" width="12" height="10" rx="2" fill="#e7f6f0" stroke="#178868"/>
       <path d="M94 78 C100 78, 104 64, 114 66" stroke="#2563eb" stroke-width="1.3" fill="none"/>
       <rect x="14" y="93" width="106" height="22" rx="4" fill="#edf4ff" stroke="#bfdbfe" stroke-width="0.8"/>
-      <text x="20" y="103" fill="#1d4ed8" font-size="6" font-weight="700" font-family="monospace">mcp: run_sim ✓</text>
+      <text x="20" y="103" fill="#1d4ed8" font-size="6" font-weight="700" font-family="sans-serif">✓ 仿真验证完成</text>
       <text x="20" y="111" fill="#3c545d" font-size="5.6" font-family="sans-serif">已同步原理图与波形</text>
       <!-- External client input -->
       <rect x="14" y="122" width="106" height="22" rx="6" fill="#ffffff" stroke="#b7ccc1" stroke-width="1"/>
-      <text x="20" y="135" fill="#83979f" font-size="6" font-family="sans-serif">Ask anything…</text>
+      <text x="20" y="135" fill="#83979f" font-size="6" font-family="sans-serif">输入电路设计需求…</text>
       <circle cx="110" cy="133" r="5" fill="#162831"/>
 
-      <!-- Center: MCP Bridge Arrow -->
+      <!-- Center: Bridge Arrow -->
       <path d="M130 81 H168" stroke="#178868" stroke-width="2" stroke-dasharray="4 3"/>
-      <rect x="134" y="69" width="30" height="24" rx="7" fill="#178868"/>
-      <text x="149" y="84" text-anchor="middle" fill="#ffffff" font-size="8" font-weight="800" font-family="sans-serif">MCP</text>
+      <rect x="133" y="69" width="32" height="24" rx="7" fill="#178868"/>
+      <text x="149" y="84" text-anchor="middle" fill="#ffffff" font-size="7.5" font-weight="800" font-family="sans-serif">联动</text>
 
       <!-- Right Window: AInalog Browser Workbench -->
       <rect x="172" y="10" width="122" height="142" rx="9" fill="#eef4f1" stroke="var(--cd-line-strong, #b7ccc1)" stroke-width="1.5"/>
@@ -121,19 +121,17 @@ export const ONBOARDING_ILLUSTRATIONS = Object.freeze({
       <line x1="6" y1="26" x2="294" y2="26" stroke="var(--cd-line, #d8e3dd)" stroke-width="1"/>
       <rect x="14" y="11" width="10" height="10" rx="2.5" fill="#178868"/>
       <text x="19" y="18.5" text-anchor="middle" fill="#ffffff" font-size="7" font-weight="800" font-family="sans-serif">A</text>
-      <text x="29" y="18.5" fill="#162831" font-size="7.5" font-weight="700" font-family="sans-serif">AI · 灵动工作台</text>
-      <rect x="234" y="11" width="24" height="10" rx="4" fill="#e7f6f0" stroke="#178868" stroke-width="0.8"/>
-      <text x="246" y="18" text-anchor="middle" fill="#115e48" font-size="6" font-weight="700" font-family="sans-serif">ACP</text>
-      <rect x="261" y="11" width="24" height="10" rx="4" fill="#f5f9f7" stroke="#d8e3dd" stroke-width="0.8"/>
-      <text x="273" y="18" text-anchor="middle" fill="#60767e" font-size="6" font-family="sans-serif">MCP</text>
+      <text x="29" y="18.5" fill="#162831" font-size="7.5" font-weight="700" font-family="sans-serif">AI · 精简起步</text>
+      <rect x="230" y="11" width="55" height="10" rx="4" fill="#e7f6f0" stroke="#178868" stroke-width="0.8"/>
+      <text x="257.5" y="18" text-anchor="middle" fill="#115e48" font-size="5.8" font-weight="700" font-family="sans-serif">按需展开面板</text>
 
       <!-- Main Agent Stream (Left 72%) -->
       <rect x="14" y="32" width="198" height="92" rx="6" fill="#ffffff" stroke="#d8e3dd"/>
-      <!-- Green tool call rows -->
+      <!-- Green step rows -->
       <rect x="21" y="39" width="184" height="11" rx="3" fill="#f5f9f7"/>
-      <text x="26" y="47" fill="#178868" font-size="6.2" font-family="monospace">✓ spiceowl_direct_control</text>
+      <text x="26" y="47" fill="#178868" font-size="6.2" font-family="sans-serif">✓ 自动优化器件尺寸与偏置电流</text>
       <rect x="21" y="53" width="184" height="11" rx="3" fill="#f5f9f7"/>
-      <text x="26" y="61" fill="#178868" font-size="6.2" font-family="monospace">✓ chipdock_workbench · 展开原理图/波形</text>
+      <text x="26" y="61" fill="#178868" font-size="6.2" font-family="sans-serif">✓ 按需展开原理图与波形对比</text>
       <!-- Metric Result Table -->
       <rect x="21" y="68" width="184" height="49" rx="4" fill="#f9fcfb" stroke="#e6efea"/>
       <text x="27" y="79" fill="#162831" font-size="6.5" font-weight="700" font-family="sans-serif">5T-OTA 五工艺角验证通过</text>
@@ -265,9 +263,9 @@ export const ONBOARDING_ILLUSTRATIONS = Object.freeze({
       <path d="M96 69 H148" stroke="#178868" stroke-width="2" stroke-linecap="round"/>
       <path d="M142 63 L149 69 L142 75" stroke="#178868" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
 
-      <!-- Remote spiceowl-server with Night Watch -->
+      <!-- Remote server with Night Watch -->
       <rect x="154" y="24" width="124" height="86" rx="9" fill="#e7f6f0" stroke="#178868" stroke-width="1.8"/>
-      <text x="216" y="43" text-anchor="middle" fill="#115e48" font-size="9" font-weight="800" font-family="monospace">spiceowl-server</text>
+      <text x="216" y="43" text-anchor="middle" fill="#115e48" font-size="8.5" font-weight="800" font-family="sans-serif">远端常驻仿真服务</text>
       <rect x="166" y="51" width="100" height="16" rx="4" fill="#ffffff"/>
       <circle cx="176" cy="59" r="3.2" fill="#178868"/>
       <text x="184" y="62" fill="#162831" font-size="7.5" font-weight="600" font-family="sans-serif">24h 夜间值守运行</text>

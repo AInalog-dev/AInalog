@@ -368,7 +368,7 @@ export function mountSpiceOwlPanel(container, {
           watch: { ...(state.summary.watch || {}), enabled: confirmed },
         };
       }
-      notify(confirmed ? '已开启 SpiceOwl 夜间值守脚本 (night_watch.py)。' : '已关闭 SpiceOwl 夜间值守脚本。');
+      notify(confirmed ? '已开启 SpiceOwl 远端后台值守。' : '已关闭 SpiceOwl 远端后台值守。');
       await refresh({ silent: true });
     } catch (error) {
       notify('切换夜间值守失败：' + (error?.message || error), { kind: 'error' });
@@ -768,8 +768,8 @@ export function mountSpiceOwlPanel(container, {
       watchBtn.setAttribute('aria-pressed', String(watchEnabled));
       watchBtn.disabled = state.togglingWatch;
       watchBtn.title = watchEnabled
-        ? '夜间值守已开启 · 点击一键关闭值守脚本 (night_watch.py)'
-        : '夜间值守已关闭 · 点击一键开启值守脚本 (night_watch.py)';
+        ? '夜间后台值守已开启 · 点击一键关闭'
+        : '夜间后台值守已关闭 · 点击一键开启';
       watchBtn.append(
         el('span', `cg-so-watch-track ${watchEnabled ? 'is-on' : ''}`, ''),
         el('span', 'cg-so-watch-text', state.togglingWatch ? '切换中…' : `值守: ${watchEnabled ? '开' : '关'}`),
@@ -834,9 +834,10 @@ export function mountSpiceOwlPanel(container, {
     if (!state.connected) {
       const card = el('section', 'cg-so-card cg-so-hero');
       const pageMeta = SPICEOWL_PAGES.find(p => p.id === activePage) || SPICEOWL_PAGES[0];
+      const expandHint = state.density === 'expanded' ? '' : '；放大或弹出面板可切换完整仿真工作台';
       card.append(
         el('strong', 'cg-so-subhead', pageMeta.label),
-        el('p', 'cg-so-note', '连接本机 SpiceOwl Connector（127.0.0.1:8765）即可管理 SSH 服务器池、查看运行状态与打开仿真波形和报告；拉大或弹出窗口将自动展开完整界面。'),
+        el('p', 'cg-so-note', `连接本机 SpiceOwl 服务即可管理远端 EDA 服务器、提交与监控仿真任务，并直接打开波形与分析报告${expandHint}。`),
       );
       const connBtn = el('button', 'cg-so-primary cg-so-expand-btn', '连接本机 SpiceOwl');
       connBtn.type = 'button';

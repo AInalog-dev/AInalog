@@ -311,13 +311,15 @@ export async function mountDockview(ui){
         ai?.api?.setActive?.();
       }else{
         const s=open('schematic');
-        api.addPanel({id:'simulation',component:'simulation',title:TITLES.simulation,renderer:'always',position:{referencePanel:s,direction:'right'},initialWidth:340,minimumWidth:260});
-        api.addPanel({id:'waveforms',component:'waveforms',title:TITLES.waveforms,renderer:'always',position:{referencePanel:s,direction:'below'},initialHeight:300});
-        api.addPanel({id:'ai',component:'ai',title:TITLES.ai,renderer:'always',position:{referencePanel:'simulation',direction:'below'},initialHeight:300,minimumWidth:260});
+        const rightW=Math.min(336,Math.max(264,Math.round(area.clientWidth*0.25)));
+        const bottomH=Math.max(240,Math.round(area.clientHeight*0.38));
+        api.addPanel({id:'simulation',component:'simulation',title:TITLES.simulation,renderer:'always',position:{referencePanel:s,direction:'right'},initialWidth:rightW,minimumWidth:260});
+        api.addPanel({id:'waveforms',component:'waveforms',title:TITLES.waveforms,renderer:'always',position:{referencePanel:s,direction:'below'},initialHeight:bottomH});
+        api.addPanel({id:'ai',component:'ai',title:TITLES.ai,renderer:'always',position:{referencePanel:'simulation',direction:'below'},initialHeight:bottomH,minimumWidth:260});
         api.layout(area.clientWidth,area.clientHeight);
-        api.getPanel('simulation').api.setSize({width:Math.min(360,area.clientWidth*.28)});
-        api.getPanel('waveforms').api.setSize({height:Math.round(area.clientHeight*.40)});
-        api.getPanel('ai').api.setSize({height:Math.round(area.clientHeight*.40)});
+        api.getPanel('simulation').api.setSize({width:rightW});
+        api.getPanel('waveforms').api.setSize({height:bottomH});
+        api.getPanel('ai').api.setSize({height:Math.round(area.clientHeight*0.44)});
         s.api.setActive();
       }
     }finally{restoring=false;}
@@ -345,11 +347,20 @@ export async function mountDockview(ui){
   if(brand&&menubar)menubar.before(brand);
   const menu=document.createElement('details');menu.className='studio-view-menu';const summary=document.createElement('summary');summary.textContent='窗口';menu.append(summary);
   const choices=document.createElement('div');
-  for(const id of Object.keys(TITLES)){const b=document.createElement('button');b.textContent=TITLES[id];b.type='button';b.onclick=()=>{open(id);menu.open=false;};choices.append(b);}
+  const syncWindowMenuState=()=>{
+    for(const btn of choices.querySelectorAll('button[data-panel-id]')){
+      const pid=btn.dataset.panelId;
+      btn.dataset.panelOpen=api?.getPanel?.(pid)?'true':'false';
+    }
+  };
+  menu.addEventListener('toggle',()=>{if(menu.open)syncWindowMenuState();});
+  for(const id of Object.keys(TITLES)){const b=document.createElement('button');b.textContent=TITLES[id];b.type='button';b.dataset.panelId=id;b.onclick=()=>{open(id);menu.open=false;};choices.append(b);}
+  const viewSep=document.createElement('div');viewSep.className='studio-view-sep';viewSep.setAttribute('role','separator');choices.append(viewSep);
   const reset=document.createElement('button');reset.type='button';reset.textContent='恢复默认布局';reset.onclick=()=>{resetLayout();menu.open=false;};choices.append(reset);menu.append(choices);toolbar.append(menu);
   const dockAll=document.createElement('button');dockAll.type='button';dockAll.textContent='收回所有浮动面板';dockAll.onclick=()=>{const ids=api.groups.filter(g=>g.api.location.type==='floating').map(g=>g.panels[0]?.id);for(const id of ids){const group=api.getPanel(id)?.group;if(group)dockGroup(group);}menu.open=false;};choices.insertBefore(dockAll,reset);
   const tileBtn=document.createElement('button');tileBtn.type='button';tileBtn.textContent='平铺整理独立弹窗';tileBtn.onclick=()=>{tilePopouts();menu.open=false;};choices.insertBefore(tileBtn,reset);
   const recallBtn=document.createElement('button');recallBtn.type='button';recallBtn.textContent='收回独立弹窗回工作台';recallBtn.onclick=()=>{recallPopouts();menu.open=false;};choices.insertBefore(recallBtn,reset);
+  panelLayoutListeners.add(syncWindowMenuState);
   let restored=false;
   if(soloPanels){
     restoring=true;
@@ -423,11 +434,11 @@ export async function mountDockview(ui){
       };
       ui.slots[spec.id]=slot;
       if(spec.mount){try{spec.mount(content,{id:spec.id,open,close:closePanel,floatPanel,dockPanel,ui});}catch{}}
-      if(choices&&dockAll){
+      if(choices&&viewSep){
         const b=document.createElement('button');
-        b.type='button';b.textContent=spec.title;b.dataset.pluginMenu=spec.id;
+        b.type='button';b.textContent=spec.title;b.dataset.pluginMenu=spec.id;b.dataset.panelId=spec.id;
         b.onclick=()=>{if(spec.floatDefault)floatPanel(spec.id);else open(spec.id);menu.open=false;};
-        choices.insertBefore(b,dockAll);
+        choices.insertBefore(b,viewSep);
       }
     }
     return spec;

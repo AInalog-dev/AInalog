@@ -8,6 +8,21 @@ export const node = (tag, text, cls) => {
   return el;
 };
 export const note = (text, cls = 'cg-cv-note') => node('p', text, cls);
+export function richNote(text, cls = 'cg-cv-note') {
+  const p = node('p', undefined, cls);
+  const parts = String(text ?? '').split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/g);
+  for (const part of parts) {
+    if (!part) continue;
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      p.append(node('strong', part.slice(2, -2)));
+    } else if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      p.append(node('code', part.slice(1, -1)));
+    } else {
+      p.append(part);
+    }
+  }
+  return p;
+}
 export const row = (...items) => { const el = node('div', undefined, 'cg-cv-row'); el.append(...items); return el; };
 export const pill = (text, cls = '') => node('span', text, `cg-cv-pill ${cls}`.trim());
 
@@ -45,8 +60,8 @@ export function renderStructuredDiff(ctx, rawDiff, { label = '版本差异', fal
   }
   const bar = node('div', undefined, 'cg-cv-diff-modes');
   for (const [id, text, disabled] of [
-    ['rnl', `仅 RNL 变动 (${parsed.rnlAdded + parsed.rnlRemoved})`, !parsed.hasRnlChanges],
-    ['circuit', `网表与 RNL (${parsed.circuitAdded + parsed.circuitRemoved})`, !parsed.hasCircuitChanges],
+    ['rnl', `仅图形布局变动 (${parsed.rnlAdded + parsed.rnlRemoved})`, !parsed.hasRnlChanges],
+    ['circuit', `电路与布局全部变动 (${parsed.circuitAdded + parsed.circuitRemoved})`, !parsed.hasCircuitChanges],
   ]) {
     const b = ctx.btn(text, () => ctx.setDiffView(id, false), { disabled });
     b.setAttribute('aria-pressed', String(activeMode === id));
@@ -117,7 +132,7 @@ export function renderFilesTab(ctx) {
   const grid = node('div', undefined, 'cg-cv-editor-grid');
   grid.append(area, liveDiff);
   root.append(
-    note(`${ctx.getSelectedFile()}${ctx.isEditorDirty() ? ' · 有未保存修改' : ' · 与当前原理图同步'} · 当前 HEAD ${short(vcsState?.current_sha)}`),
+    note(`${ctx.getSelectedFile()}${ctx.isEditorDirty() ? ' · 有未保存修改' : ' · 与当前原理图同步'} · 当前基线版本 ${vcsState?.head_rev_id || short(vcsState?.current_sha)}`),
     grid,
     row(saveBtn, resetBtn),
   );
@@ -133,12 +148,15 @@ export function renderHistoryTab(ctx) {
       node('strong', `${inspectDiff.version ? `[${inspectDiff.version}] ` : ''}${inspectDiff.title}`),
     );
     root.append(head);
-    if (inspectDiff.body) root.append(note(inspectDiff.body));
+    if (inspectDiff.body) root.append(richNote(inspectDiff.body));
     const mRow = renderMetricsChips(inspectDiff.metrics);
     if (mRow) root.append(mRow);
     root.append(renderStructuredDiff(ctx, inspectDiff.diff || '', { label: '版本差异', fallbackPath: inspectDiff.file_name || scope.file_name }));
     if (inspectDiff.rollbackTarget) {
-      root.append(row(ctx.btn(`↩ 回档到此版本 (${inspectDiff.version || inspectDiff.rollbackTarget})`, () => ctx.doRollback(inspectDiff.rollbackTarget, inspectDiff.version), { cls: 'cg-cv-warn', disabled: busy })));
+      const isInspectHead = inspectDiff.rollbackTarget === vcsState?.head_rev_id;
+      const inspectRbBtn = ctx.btn(`↩ 回档到此版本 (${inspectDiff.version || inspectDiff.rollbackTarget})`, () => ctx.doRollback(inspectDiff.rollbackTarget, inspectDiff.version), { cls: 'cg-cv-warn', disabled: busy || isInspectHead });
+      if (isInspectHead) inspectRbBtn.title = '当前已处于该版本';
+      root.append(row(inspectRbBtn));
     }
     return;
   }
@@ -156,15 +174,17 @@ export function renderHistoryTab(ctx) {
     const card = node('article', undefined, `cg-cv-card${isHead ? ' is-head' : ''}`);
     const top = node('div', undefined, 'cg-cv-card-top');
     top.append(pill(rev.version || rev.rev_id, rev.kind === 'rollback' ? 'is-warn' : 'is-ver'), node('strong', rev.title || '电路更新', 'cg-cv-card-title'));
-    if (isHead) top.append(pill('HEAD', 'is-pass'));
+    if (isHead) top.append(pill('当前版本', 'is-pass'));
     if (rev.ci_status) top.append(pill(ciBadgeText(rev.ci_status, rev.ci_summary), ciBadgeClass(rev.ci_status)));
     card.append(top);
-    card.append(node('div', [rev.actor === 'ai' ? 'AI' : '人工', short(rev.commit_sha), rev.pr_number ? `PR #${rev.pr_number}` : '', `+${rev.added || 0}/-${rev.removed || 0}`, formatTime(rev.created_at)].filter(Boolean).join(' · '), 'cg-cv-card-meta'));
+    card.append(node('div', [rev.actor === 'ai' ? 'AI' : '人工', rev.pr_number ? `PR #${rev.pr_number}` : '', `+${rev.added || 0}/-${rev.removed || 0}`, formatTime(rev.created_at)].filter(Boolean).join(' · '), 'cg-cv-card-meta'));
     const mRow = renderMetricsChips(rev.metrics);
     if (mRow) card.append(mRow);
+    const rbBtn = ctx.btn('↩ 回档到此版本', () => ctx.doRollback(rev.rev_id, rev.version), { cls: 'cg-cv-warn', disabled: busy || isHead });
+    if (isHead) rbBtn.title = '当前已处于该版本';
     card.append(row(
       ctx.btn('查看差异', () => ctx.openInspectDiff({ ...rev, rollbackTarget: rev.rev_id })),
-      ctx.btn('↩ 回档到此版本', () => ctx.doRollback(rev.rev_id, rev.version), { cls: 'cg-cv-warn', disabled: busy }),
+      rbBtn,
     ));
     list.append(card);
   }
@@ -253,7 +273,7 @@ export function renderCiTab(ctx) {
   root.append(row(...toolbar));
 
   if (!ciDraft) {
-    root.append(note('当前单元尚未将 Testbench 写成 CI。点击「⚡ 从当前电路一键生成 TB CI」，或让 AI 按 `spiceowl-circuit-vcs-ci` 自动生成并保存。'));
+    root.append(note('当前单元尚未配置自动验收规则。点击上方「⚡ 从当前电路一键生成 TB CI」，或在 AI 面板中让助手自动生成回归指标。'));
     return;
   }
 
@@ -274,7 +294,7 @@ export function renderCiTab(ctx) {
   const simLab = node('label', '仿真器引擎');
   const simSel = node('select');
   simSel.add(new Option('Spectre (商业 PDK / 远端主机)', 'spectre'));
-  simSel.add(new Option('ngspice (开源 / GitHub Runner)', 'ngspice'));
+  simSel.add(new Option('ngspice (开源电路仿真)', 'ngspice'));
   simSel.value = ciDraft.simulator === 'ngspice' ? 'ngspice' : 'spectre';
   simSel.onchange = () => { ciDraft.simulator = simSel.value; };
   simLab.append(simSel); grid.append(simLab);
@@ -332,7 +352,7 @@ export function renderCiTab(ctx) {
     const det = node('details', undefined, 'cg-cv-yaml-box');
     det.open = ctx.isYamlOpen();
     det.ontoggle = () => ctx.setYamlOpen(det.open);
-    det.append(node('summary', `GitHub Actions 工作流 YAML (${vcsState.ci_suite.workflow_path || '.github/workflows/testbench-ci.yml'})`));
+    det.append(node('summary', `导出自动化回归配置 (GitHub Actions YAML)`));
     det.append(row(
       ctx.btn('复制 YAML', async () => {
         try { await navigator.clipboard.writeText(yaml); notify('已复制 Testbench CI 工作流 YAML。'); }

@@ -120,7 +120,7 @@
   min-width: 0;
 }
 .cg-so-mini-tab:hover {
-  background: rgba(255, 255, 255, 0.72) !important;
+  background: var(--cd-surface-hover, rgba(255, 255, 255, 0.72)) !important;
   color: var(--so-brand-ink) !important;
 }
 .cg-so-mini-tab.is-active {
@@ -459,7 +459,7 @@
   gap: 6px;
 }
 
-.cg-so-circuit { background: #fbfdfc; }
+.cg-so-circuit { background: var(--cd-surface-subtle, #fbfdfc); }
 .cg-so-circuit-meta {
   margin: 0;
   font-size: 11px;

@@ -14,7 +14,7 @@ import { buildTrainRouteTimeline, buildSchematicGroupedTimeline } from '../../..
 
 const TRANSPARENCY_STORAGE_KEY = 'ainalog.workflow-overlay.transparency.v1';
 const SIZE_STORAGE_KEY = 'ainalog.workflow-overlay.size.v1';
-const DEFAULT_TRANSPARENCY = 84;
+const DEFAULT_TRANSPARENCY = 18;
 const MIN_TRANSPARENCY = 0;
 const MAX_TRANSPARENCY = 95;
 const MIN_OVERLAY_WIDTH = 360;
@@ -42,20 +42,20 @@ export function computeOverlayGlassVars(transparencyPercent = DEFAULT_TRANSPAREN
     ? Math.max(MIN_TRANSPARENCY, Math.min(MAX_TRANSPARENCY, Math.round(raw)))
     : DEFAULT_TRANSPARENCY;
   const density = (100 - transparency) / 100;
-  // Keep blur near 0 at high transparency (>=80%) so thin 1px schematic wires & labels stay sharp,
-  // while smoothly deepening frosted-glass blur as the user lowers transparency toward solid glass.
+  // Default to readable frosted ceramic glass (~18% transparency), while still allowing users to drag
+  // up to 90-95% ultra-sheer mode (0px blur) when inspecting fine schematic wires directly underneath.
   const blurPx = transparency >= 90
     ? 0
-    : Number((((90 - transparency) / 90) ** 1.35 * 10).toFixed(1));
+    : Number((((90 - transparency) / 90) ** 1.15 * 10).toFixed(1));
   return {
     transparency,
-    '--wf-bg-alpha': (density * 0.92).toFixed(3),
-    '--wf-head-alpha': Math.min(0.96, density * 0.94 + 0.08).toFixed(3),
-    '--wf-card-alpha': (density * 0.50).toFixed(3),
-    '--wf-card-active-alpha': (density * 0.62).toFixed(3),
-    '--wf-callout-alpha': (density * 0.56 + 0.05).toFixed(3),
-    '--wf-chip-alpha': (density * 0.58 + 0.12).toFixed(3),
-    '--wf-border-alpha': (0.18 + density * 0.24).toFixed(3),
+    '--wf-bg-alpha': (density * 0.94).toFixed(3),
+    '--wf-head-alpha': Math.min(0.97, density * 0.95 + 0.08).toFixed(3),
+    '--wf-card-alpha': Math.min(0.94, density * 0.88 + 0.04).toFixed(3),
+    '--wf-card-active-alpha': Math.min(0.96, density * 0.92 + 0.05).toFixed(3),
+    '--wf-callout-alpha': Math.min(0.95, density * 0.88 + 0.06).toFixed(3),
+    '--wf-chip-alpha': Math.min(0.95, density * 0.86 + 0.10).toFixed(3),
+    '--wf-border-alpha': (0.18 + density * 0.26).toFixed(3),
     '--wf-blur': `${blurPx}px`,
   };
 }
@@ -185,7 +185,7 @@ function renderSingleTimelineContent(target, {
     head.append(
       el('span', 'cd-wf-version', st.version),
       el('strong', 'cd-wf-station-title', st.title),
-      el('span', `cd-wf-status-pill ${meta.cls}`, isCurrent && st.status === 'in_progress' ? '当前站点 · 进行中' : meta.label),
+      el('span', `cd-wf-status-pill ${meta.cls}`, isCurrent && st.status === 'in_progress' ? '当前阶段 · 进行中' : meta.label),
     );
     if (st.runId || st.ts) {
       const subMeta = el('div', 'cd-wf-station-meta');
@@ -315,7 +315,7 @@ export function renderTrainRouteBody(container, {
           'span',
           'cd-wf-schem-summary',
           group.totalStations > 0
-            ? `${group.totalStations} 大站 · ${group.totalMinorSteps} 步`
+            ? `${group.totalStations} 阶段 · ${group.totalMinorSteps} 步`
             : '暂无步骤',
         ),
       );
@@ -361,8 +361,8 @@ export function renderTrainRouteBody(container, {
   if (!stations.length) {
     const empty = el('div', 'cd-wf-empty');
     empty.append(
-      el('strong', '', libLabel ? `「${libLabel}」列车式协同工作流已就绪` : '列车式协同工作流已就绪'),
-      el('p', '', '每个项目库独立保存协同轨迹：切换或新建其他库会自动清空隔离，切回本库自动恢复；同一库内切换新原理图时，旧原理图轨迹会自动收起。'),
+      el('strong', '', libLabel ? `「${libLabel}」设计迭代记录已就绪` : '设计迭代记录已就绪'),
+      el('p', '', '每个项目库独立保存设计迭代记录：切换或新建其他库会自动隔离，切回本库自动恢复；同一库内切换新原理图时，旧原理图记录会自动折叠收起。'),
     );
     container.append(empty);
     return;
@@ -399,7 +399,7 @@ export function mountWorkflowOverlay({
   ticker.type = 'button';
   ticker.setAttribute('aria-expanded', 'false');
   ticker.setAttribute('aria-controls', 'studio-workflow-overlay');
-  ticker.title = '点击展开 / 收起透明悬浮列车式协同轨迹（不阻塞画布操作）';
+  ticker.title = '点击展开 / 收起设计迭代记录（悬浮窗口不遮挡画布操作）';
 
   const tickerDot = el('span', 'studio-ai-ticker-dot', '');
   const tickerMajor = el('span', 'studio-ai-ticker-major', 'AI 协同轨迹');
@@ -424,16 +424,16 @@ export function mountWorkflowOverlay({
   const overlay = el('section', 'cd-wf-overlay');
   overlay.id = 'studio-workflow-overlay';
   overlay.setAttribute('role', 'region');
-  overlay.setAttribute('aria-label', 'AI 协同工作流列车轨迹');
+  overlay.setAttribute('aria-label', '设计迭代与仿真记录');
   overlay.hidden = true;
 
   const head = el('header', 'cd-wf-overlay-head');
   const headLeft = el('div', 'cd-wf-overlay-head-left');
   const headDot = el('span', 'cd-wf-live-dot', '');
-  const headTitle = el('strong', 'cd-wf-overlay-title', 'AI 协同工作流轨迹');
+  const headTitle = el('strong', 'cd-wf-overlay-title', '设计迭代记录');
   const headLibPill = el('span', 'cd-wf-lib-pill', '');
   headLibPill.hidden = true;
-  const headBadge = el('span', 'cd-wf-overlay-badge', '透明悬浮 · 不阻塞操作');
+  const headBadge = el('span', 'cd-wf-overlay-badge', '可拖动 · 不阻塞画布');
   headLeft.append(headDot, headTitle, headLibPill, headBadge);
 
   const headRight = el('div', 'cd-wf-overlay-head-right');
@@ -934,8 +934,8 @@ export function mountWorkflowOverlay({
     if (!open) return;
 
     headTitle.textContent = grouped.totalStations
-      ? `AI 协同工作流轨迹（${grouped.totalStations} 大站 · ${grouped.totalMinorSteps} 步）`
-      : 'AI 协同工作流轨迹';
+      ? `设计迭代记录（${grouped.totalStations} 个阶段 · ${grouped.totalMinorSteps} 步）`
+      : '设计迭代记录';
     if (libLabel) {
       headLibPill.hidden = false;
       headLibPill.textContent = libLabel;

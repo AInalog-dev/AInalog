@@ -133,17 +133,17 @@ export function mountWorkspaceHub({
     pill.dataset.state = mode === 'live' ? 'live' : anyConnected ? 'connected' : s.connecting ? 'connecting' : 'disconnected';
     if (mode === 'live') {
       pillText.textContent = s.ai ? '本机 · AI' : '本机就绪';
-      pill.title = '查看本机工作台、AI / MCP 与远端仿真连接状态';
+      pill.title = '查看本机工作台、AI 助手与远端仿真连接状态';
     } else if (s.connecting) {
       pillText.textContent = '连接中…';
-      pill.title = '正在与本机 SpiceOwl Connector 配对';
+      pill.title = '正在连接本机 SpiceOwl 服务';
     } else if (anyConnected) {
-      const active = [s.simulation && 'SpiceOwl 仿真', s.ai && 'AI / ACP', s.library && '本地 Git'].filter(Boolean);
+      const active = [s.simulation && '远端仿真', s.ai && 'AI 助手', s.library && '本地版本库'].filter(Boolean);
       pillText.textContent = '已连接';
-      pill.title = '已复用本机 SpiceOwl Connector（' + (active.join(' / ') || '本机') + '）；点击查看状态或断开';
+      pill.title = '已连接本机 SpiceOwl 服务（' + (active.join(' / ') || '本机') + '）；点击查看状态或断开';
     } else {
       pillText.textContent = '连接本机';
-      pill.title = '直接复用本机 SpiceOwl Connector（127.0.0.1:8765），无需安装第二套连接器';
+      pill.title = '连接本机或远端 SpiceOwl 仿真与 AI 协同服务';
     }
   }
 
@@ -153,7 +153,7 @@ export function mountWorkspaceHub({
     const anyConnected = Boolean(s.ai || s.simulation || s.library);
     dialog.replaceChildren();
     const head = el('header', 'cg-hub-head');
-    head.append(el('strong', '', '本机连接（复用 SpiceOwl Connector）'));
+    head.append(el('strong', '', '连接本机与远端仿真服务'));
     const close = el('button', 'cg-hub-close', '关闭');
     close.type = 'button';
     close.onclick = () => { requiredFeature = ''; dialog.close(); };
@@ -161,26 +161,26 @@ export function mountWorkspaceHub({
     dialog.append(head);
 
     if (requiredFeature && !anyConnected && mode === 'demo') {
-      const banner = el('p', 'cg-hub-feature-note', `继续「${requiredFeature}」需要连接本机 SpiceOwl Connector（无需额外安装 AInalog 专用连接器）。`);
+      const banner = el('p', 'cg-hub-feature-note', `继续「${requiredFeature}」需要连接本机或远端 SpiceOwl 服务。`);
       dialog.append(banner);
     }
 
     dialog.append(el('p', 'cg-hub-desc',
       mode === 'live'
-        ? '当前运行在本机工作台模式：远端仿真、Git 与原理图网关已同源连接。AI 可通过内置桥接或外部 MCP 客户端接入。'
-        : 'AInalog 直接复用同一个本机 SpiceOwl Connector（127.0.0.1:8765 / spiceowl://start）：已装过 SpiceOwl 连接器即可直接秒连，一次授权同时解锁远端 SSH 仿真、Virtuoso 导入、波形读取与 AI Agent / MCP。'));
+        ? '当前运行在本机工作台模式：远端仿真、版本管理与原理图服务已就绪，可直接协同编辑与运行仿真。'
+        : '通过本机 SpiceOwl 连接器即可一次打通远端 EDA 服务器仿真、工程导入、波形读取与 AI 设计助手，无需重复配置。'));
 
     const list = el('div', 'cg-hub-services');
     const rows = mode === 'live'
       ? [
-          ['远端仿真与 PDK（SpiceOwl / SSH）', s.simulation !== false ? '已接入本机网关' : '未启用', s.simulation !== false ? 'ok' : 'muted'],
-          ['AI Agent 调度（Codex / ACP / MCP）', s.ai ? '内置桥接已启用' : '使用外部 MCP 或配置 Agent', s.ai ? 'ok' : 'muted'],
-          ['工程源码与 Git 版本', s.library !== false ? '本机工作区就绪' : '只读模式', s.library !== false ? 'ok' : 'muted'],
+          ['远端 EDA 仿真与工艺库（SSH / SpiceOwl）', s.simulation !== false ? '已就绪' : '未启用', s.simulation !== false ? 'ok' : 'muted'],
+          ['AI 设计助手协同', s.ai ? '内置桥接已启用' : '可接入外部 AI 客户端', s.ai ? 'ok' : 'muted'],
+          ['电路源码与版本快照', s.library !== false ? '本机工作区就绪' : '只读模式', s.library !== false ? 'ok' : 'muted'],
         ]
       : [
-          ['远端仿真、波形与 Virtuoso 导入（SSH / SpiceOwl）', s.simulation ? '已连接' : '需连接 SpiceOwl Connector', s.simulation ? 'ok' : 'muted'],
-          ['AI 助手与持久化 MCP（Codex / Claude / Gemini / ACP）', s.ai ? '已连接' : '需连接 SpiceOwl Connector', s.ai ? 'ok' : 'muted'],
-          ['源码与 PR 协作', s.library ? '已连接本地 Git 仓库' : (anyConnected ? '网页编辑 / 由已连 Agent 提交 PR' : '网页浏览与源码编辑'), (s.library || anyConnected) ? 'ok' : 'muted'],
+          ['远端仿真、波形读取与 Virtuoso 导入', s.simulation ? '已连接' : '待连接', s.simulation ? 'ok' : 'muted'],
+          ['AI 设计助手（Codex / Claude / Gemini 等）', s.ai ? '已连接' : '待连接', s.ai ? 'ok' : 'muted'],
+          ['电路版本与评审记录', s.library ? '已同步本地仓库' : (anyConnected ? '网页编辑与协同提交' : '网页浏览与本地快照'), (s.library || anyConnected) ? 'ok' : 'muted'],
         ];
     for (const [name, stateLabel, kind] of rows) {
       const row = el('div', 'cg-hub-service');
@@ -192,13 +192,13 @@ export function mountWorkspaceHub({
     if (mode === 'demo' && !anyConnected) {
       const tabBar = el('div', 'cg-hub-mode-tabs');
       tabBar.setAttribute('role', 'tablist');
-      const tabLocal = el('button', 'cg-hub-mode-tab' + (activeConnectTab === 'ssh' ? ' is-active' : ''), '本机 Connector（SSH 直连）');
+      const tabLocal = el('button', 'cg-hub-mode-tab' + (activeConnectTab === 'ssh' ? ' is-active' : ''), '本机连接（SSH 直连）');
       tabLocal.type = 'button';
       tabLocal.setAttribute('role', 'tab');
       tabLocal.setAttribute('aria-selected', String(activeConnectTab === 'ssh'));
       tabLocal.onclick = () => { activeConnectTab = 'ssh'; renderDialog(); };
 
-      const tabRemote = el('button', 'cg-hub-mode-tab' + (activeConnectTab === 'spiceowl-server' ? ' is-active' : ''), '远端 spiceowl-server（夜间值守）');
+      const tabRemote = el('button', 'cg-hub-mode-tab' + (activeConnectTab === 'spiceowl-server' ? ' is-active' : ''), '远端常驻服务（后台值守）');
       tabRemote.type = 'button';
       tabRemote.setAttribute('role', 'tab');
       tabRemote.setAttribute('aria-selected', String(activeConnectTab === 'spiceowl-server'));
@@ -209,43 +209,26 @@ export function mountWorkspaceHub({
       if (activeConnectTab === 'spiceowl-server') {
         const remoteBox = el('div', 'cg-hub-remote-box');
         remoteBox.append(
-          el('strong', '', '远端部署 spiceowl-server-lite（Linux 零依赖 · 24h 夜间值守）'),
-          el('p', '', '在远端 Linux 服务器解压运行 ./start-server.sh start（退出 SSH 不中断）；终端会显示短配对码（如 K7M9-P4QX），也可用 ./start-server.sh passwd 设置自定义密码：'),
+          el('strong', '', '配对连接远端常驻仿真服务（支持断开电脑后持续值守）'),
+          el('p', '', '输入远端服务器地址及服务端显示的配对码（或自定义密码）即可建立连接：'),
         );
-        const cmdWrap = el('div', 'cg-hub-remote-cmd-wrap');
-        cmdWrap.append(el('pre', 'cg-hub-install-cmd', SPICEOWL_SERVER_CMD));
-        const copyRemoteBtn = el('button', '', '复制远端命令');
-        copyRemoteBtn.type = 'button';
-        copyRemoteBtn.onclick = async () => {
-          try { await win.navigator?.clipboard?.writeText?.(SPICEOWL_SERVER_CMD); copyRemoteBtn.textContent = '✓ 已复制'; }
-          catch { copyRemoteBtn.textContent = '请手动复制'; }
-          setTimeout(() => { if (!destroyed) copyRemoteBtn.textContent = '复制远端命令'; }, 2800);
-        };
-        const rLinks = el('div', 'cg-hub-install-actions');
-        const rTar = el('a', 'cg-hub-download', '下载 spiceowl-server-lite.tar.gz ↗');
-        rTar.href = SPICEOWL_SERVER_TARBALL_URL; rTar.target = '_blank'; rTar.rel = 'noopener noreferrer';
-        const rRel = el('a', 'cg-hub-doc-link', '全部版本 Releases ↗');
-        rRel.href = SPICEOWL_RELEASES_URL; rRel.target = '_blank'; rRel.rel = 'noopener noreferrer';
-        rLinks.append(copyRemoteBtn, rTar, rRel);
-        cmdWrap.append(rLinks);
-        remoteBox.append(cmdWrap);
 
         const form = el('form', 'cg-hub-remote-form');
         const urlLbl = el('label', 'cg-hub-field');
         urlLbl.append(el('span', '', '远端服务器地址（填 user@主机 即可免填端口）'));
         const urlInput = el('input', 'cg-hub-input');
         urlInput.type = 'text';
-        urlInput.placeholder = '例如 alice@10.0.0.5（自动算端口）或 http://10.0.0.5:8765';
+        urlInput.placeholder = '例如 alice@10.0.0.5 或 http://10.0.0.5:8765';
         urlInput.value = remoteUrlDraft;
         urlInput.oninput = () => { remoteUrlDraft = urlInput.value; };
         urlLbl.append(urlInput);
 
         const codeLbl = el('label', 'cg-hub-field');
-        codeLbl.append(el('span', '', '配对码 / 自定义密码 / Token'));
+        codeLbl.append(el('span', '', '配对码 / 访问密码'));
         const codeInput = el('input', 'cg-hub-input cg-hub-code-input');
         codeInput.type = 'text';
         codeInput.autocomplete = 'one-time-code';
-        codeInput.placeholder = '输入短配对码（如 K7M9-P4QX）、自定义密码或 Token';
+        codeInput.placeholder = '输入终端显示的短配对码（如 K7M9-P4QX）或自定义密码';
         codeInput.value = remoteCodeDraft;
         codeInput.oninput = () => { remoteCodeDraft = codeInput.value; };
         codeLbl.append(codeInput);
@@ -277,26 +260,50 @@ export function mountWorkspaceHub({
             renderPill();
           } catch (err) {
             remoteBusy = false;
-            remoteError = err?.message || '远端配对失败，请检查地址与 6 位配对码。';
+            remoteError = err?.message || '远端配对失败，请检查服务器地址与配对码。';
             renderDialog();
           }
         };
 
         form.append(urlLbl, codeLbl, submitBtn);
         remoteBox.append(form);
+
+        const deployFold = el('details', 'cg-hub-remote-deploy');
+        deployFold.append(
+          el('summary', '', '首次部署：在远端 Linux 服务器启动常驻服务'),
+          el('p', '', '在远端服务器执行以下一键启动命令（退出 SSH 后仍可在后台持续值守，终端将打印配对码）：'),
+        );
+        const cmdWrap = el('div', 'cg-hub-remote-cmd-wrap');
+        cmdWrap.append(el('pre', 'cg-hub-install-cmd', SPICEOWL_SERVER_CMD));
+        const copyRemoteBtn = el('button', '', '复制启动命令');
+        copyRemoteBtn.type = 'button';
+        copyRemoteBtn.onclick = async () => {
+          try { await win.navigator?.clipboard?.writeText?.(SPICEOWL_SERVER_CMD); copyRemoteBtn.textContent = '✓ 已复制'; }
+          catch { copyRemoteBtn.textContent = '请手动复制'; }
+          setTimeout(() => { if (!destroyed) copyRemoteBtn.textContent = '复制启动命令'; }, 2800);
+        };
+        const rLinks = el('div', 'cg-hub-install-actions');
+        const rTar = el('a', 'cg-hub-download', '下载服务端压缩包 ↗');
+        rTar.href = SPICEOWL_SERVER_TARBALL_URL; rTar.target = '_blank'; rTar.rel = 'noopener noreferrer';
+        const rRel = el('a', 'cg-hub-doc-link', '历史版本 ↗');
+        rRel.href = SPICEOWL_RELEASES_URL; rRel.target = '_blank'; rRel.rel = 'noopener noreferrer';
+        rLinks.append(copyRemoteBtn, rTar, rRel);
+        cmdWrap.append(rLinks);
+        deployFold.append(cmdWrap);
+        remoteBox.append(deployFold);
         dialog.append(remoteBox);
       } else if (connectorState === 'waking') {
-        dialog.append(el('p', 'cg-hub-wake-status', '正在通过 spiceowl://start 唤起本机 SpiceOwl Connector… 若浏览器弹出确认框，请点击「允许」。'));
+        dialog.append(el('p', 'cg-hub-wake-status', '正在唤起本机 SpiceOwl 连接服务… 若浏览器弹出应用打开提示，请点击「允许」。'));
       } else if (connectorState === 'ready') {
         const label = detectedKind === 'spiceowl'
-          ? `✓ 已检测到本机 SpiceOwl Connector（${detectedEndpoint || 'http://127.0.0.1:8765'}），直接点击下方按钮授权复用。`
-          : `✓ 已检测到本机连接服务（${detectedEndpoint}），点击下方按钮立即完成授权。`;
+          ? '✓ 已检测到本机 SpiceOwl 连接服务就绪，点击下方按钮即可完成授权连接。'
+          : '✓ 已检测到本机连接服务就绪，点击下方按钮立即完成授权。';
         dialog.append(el('p', 'cg-hub-wake-status is-ready', label));
       } else if (connectorState === 'missing') {
         const guide = el('div', 'cg-hub-install-guide');
         guide.append(
-          el('strong', '', '首次使用：安装 SpiceOwl Connector（与 SpiceOwl 共用这唯一一个连接器）'),
-          el('p', '', `无需额外安装 AInalog 连接器。下载 SpiceOwl Connector 安装包并解压后双击 ${installerName} 一次（注册 spiceowl:// 并在 127.0.0.1:8765 后台运行），装好后回本页点「我已启动，重新检测」即可同时供 SpiceOwl 与 AInalog 复用。`),
+          el('strong', '', '未检测到本机连接器：首次使用请先安装 SpiceOwl Connector'),
+          el('p', '', `下载安装包并解压后双击 ${installerName} 完成一次初始化，随后返回本页点击「我已启动，重新检测」即可完成连接。`),
         );
         const guideActions = el('div', 'cg-hub-install-actions');
         const dlBtn = el('a', 'cg-hub-download', '下载 SpiceOwl Connector (.zip) ↗');

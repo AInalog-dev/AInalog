@@ -103,9 +103,12 @@ export function mountSchematicSidebar({
   });
   appResizeObserver.observe(app);
 
-  // Restore saved user width (defaulting to a comfortable 280px instead of cramped 200px).
+  // Restore saved user width (adapting proportionally on compact containers so the schematic canvas stays roomy).
   const storedWidth=load('sidebar-width',null);
-  applyWidth(storedWidth&&Number(storedWidth)>=200?Number(storedWidth):SIDEBAR_DEFAULT_WIDTH,{persist:false});
+  const initialDefault=app.clientWidth>0&&app.clientWidth<780
+    ?Math.max(216,Math.round(app.clientWidth*0.29))
+    :SIDEBAR_DEFAULT_WIDTH;
+  applyWidth(storedWidth&&Number(storedWidth)>=200?Number(storedWidth):initialDefault,{persist:false});
 
   // --- 2. Compact header: distinctive iconic Library Manager button + width/hide controls (hide unused RNL tabs) ---
   sidebar.classList.add('cg-sidebar-clean');
@@ -398,12 +401,12 @@ export function mountSchematicSidebar({
           labelBtn.append(el('span','VA','cg-exp-tag is-va'));
           labelBtn.title=`单击居中并选中 ${node.instance} (${node.veriloga?.moduleName||node.master})；双击查看 Verilog-A 模型`;
         }else if(node.kind==='undefined'){
-          labelBtn.append(el('span','外部','cg-exp-tag is-muted'));
-          labelBtn.title=`单击居中并选中 ${node.instance}${node.master?` (${node.master})`:''}`;
+          labelBtn.title=`单击居中并选中 ${node.instance}${node.master?` (${node.master})`:''}；双击定位网表源码`;
         }else if(node.cycle){
           labelBtn.append(el('span','递归','cg-exp-tag is-muted'));
           labelBtn.title=`单击居中并选中 ${node.instance} (${node.master})；双击进入递归子电路`;
         }else{
+          labelBtn.append(el('span','子电路','cg-exp-tag'));
           labelBtn.title=`单击居中并选中 ${node.instance} (${node.master})；双击打开子电路`;
         }
       }

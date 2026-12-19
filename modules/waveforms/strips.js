@@ -119,6 +119,34 @@ export function visibleComparisonTraces(strip, prevStrip, { isLog = false } = {}
   return out;
 }
 
+const SI_PREFIX_EXP = {
+  f: -15,
+  p: -12,
+  n: -9,
+  µ: -6,
+  μ: -6,
+  u: -6,
+  m: -3,
+  k: 3,
+  K: 3,
+  M: 6,
+  G: 9,
+  T: 12,
+};
+const SI_EXP_PREFIX = {
+  '-15': 'f',
+  '-12': 'p',
+  '-9': 'n',
+  '-6': 'µ',
+  '-3': 'm',
+  '0': '',
+  '3': 'k',
+  '6': 'M',
+  '9': 'G',
+  '12': 'T',
+};
+const SI_PREFIXED_UNIT_RE = /^([fpnµμumkKMGT])(V(?:\/(?:\u221aHz|sqrt\(Hz\)|µs|us|ns|ms|s))?|A(?:\/(?:\u221aHz|sqrt\(Hz\)))?|Hz|F|H|Ω|Ohm|ohm|S|s|W)$/;
+
 export function fmtEng(value, unit = '', sig = 4) {
   if (value === null || value === undefined || !Number.isFinite(value)) return '—';
   if (unit === 'dB' || unit === '°' || unit === 'deg' || unit === '%') {
@@ -126,10 +154,22 @@ export function fmtEng(value, unit = '', sig = 4) {
     return `${value.toFixed(Math.abs(value) >= 100 ? 1 : 2)} ${u}`.trim();
   }
   if (value === 0) return unit ? `0 ${unit}` : '0';
-  const exp = Math.max(-15, Math.min(9, Math.floor(Math.log10(Math.abs(value)) / 3) * 3));
-  const prefix = ({ '-15': 'f', '-12': 'p', '-9': 'n', '-6': 'µ', '-3': 'm', '0': '', '3': 'k', '6': 'M', '9': 'G' })[exp] || '';
-  const scaled = Number((value / (10 ** exp)).toPrecision(sig));
-  return `${scaled}${prefix || unit ? ' ' : ''}${prefix}${unit}`;
+  let baseUnit = unit;
+  let unitExp = 0;
+  const m = unit ? SI_PREFIXED_UNIT_RE.exec(unit) : null;
+  if (m && Object.prototype.hasOwnProperty.call(SI_PREFIX_EXP, m[1])) {
+    unitExp = SI_PREFIX_EXP[m[1]];
+    baseUnit = m[2];
+  }
+  const absBase = Math.abs(value) * (10 ** unitExp);
+  let exp = Math.max(-15, Math.min(12, Math.floor(Math.log10(absBase) / 3) * 3));
+  let scaled = Number((value * (10 ** (unitExp - exp))).toPrecision(sig));
+  if (Math.abs(scaled) >= 1000 && exp < 12) {
+    exp += 3;
+    scaled = Number((value * (10 ** (unitExp - exp))).toPrecision(sig));
+  }
+  const prefix = SI_EXP_PREFIX[exp] || '';
+  return `${scaled}${prefix || baseUnit ? ' ' : ''}${prefix}${baseUnit}`;
 }
 
 export function fmtAxisTick(value, unit = '', isLog = false) {
@@ -351,7 +391,8 @@ export function mountMultiStripView(container, {
     const isLog = view.x_scale === 'log';
     const isLogY = strip.y_scale === 'log';
     const compactH = height < 140;
-    const left = compactH ? 48 : 54;
+    const wideUnitPad = (strip.y_unit || '').length >= 5 ? 8 : 0;
+    const left = (compactH ? 48 : 54) + wideUnitPad;
     const right = Math.max(left + 30, width - 10);
     const top = compactH ? 5 : 8;
     const bottom = Math.max(top + 22, height - (compactH ? 17 : 20));
@@ -509,10 +550,22 @@ export function mountMultiStripView(container, {
       }
     }
 
+    // Pre-measure top-left unit badge width so top Y-axis tick text never overlaps it (e.g. `nV/√Hz` vs `1 k`)
+    let unitRightPx = 0;
+    if (strip.y_unit) {
+      c.font = '600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      unitRightPx = 6 + (c.measureText?.(strip.y_unit)?.width || (strip.y_unit.length * 6)) + 5;
+    }
+
     // Horizontal Y gridlines & tabular ticks
     c.font = '10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     c.textAlign = 'right';
     c.textBaseline = 'middle';
+    const collidesUnitTag = (py, tickTxt) => {
+      if (!unitRightPx || py >= top + 16) return false;
+      const tw = c.measureText?.(tickTxt)?.width || (tickTxt.length * 6);
+      return (left - 6 - tw) < unitRightPx;
+    };
     if (isLogY) {
       const { major, minor } = logTicks(dYMin, dYMax);
       c.strokeStyle = theme.gridMinor;
@@ -529,9 +582,10 @@ export function mountMultiStripView(container, {
         c.strokeStyle = theme.gridMajor;
         c.lineWidth = 1;
         c.beginPath(); c.moveTo(left + 1, py); c.lineTo(right - 1, py); c.stroke();
-        if (Math.abs(lastPy - py) > 13) {
+        const tickTxt = fmtAxisTick(yv, '', true);
+        if (Math.abs(lastPy - py) > 13 && !collidesUnitTag(py, tickTxt)) {
           c.fillStyle = theme.axis;
-          c.fillText(fmtAxisTick(yv, '', true), left - 6, py);
+          c.fillText(tickTxt, left - 6, py);
           lastPy = py;
         }
       }
@@ -543,8 +597,11 @@ export function mountMultiStripView(container, {
         c.strokeStyle = yv === 0 ? theme.zero : theme.grid;
         c.lineWidth = 1;
         c.beginPath(); c.moveTo(left + 1, py); c.lineTo(right - 1, py); c.stroke();
-        c.fillStyle = theme.axis;
-        c.fillText(fmtAxisTick(yv, strip.y_unit || '', false), left - 6, py);
+        const tickTxt = fmtAxisTick(yv, strip.y_unit || '', false);
+        if (!collidesUnitTag(py, tickTxt)) {
+          c.fillStyle = theme.axis;
+          c.fillText(tickTxt, left - 6, py);
+        }
       }
     }
 
@@ -1462,6 +1519,14 @@ export function mountMultiStripView(container, {
     setCompare(enabled) {
       comparePrev = Boolean(enabled);
       render();
+    },
+    setDcConfig(nextCfg) {
+      if (!nextCfg) return;
+      dcConfig = { ...dcConfig, ...nextCfg };
+      dcControl?.setConfig?.(dcConfig);
+      const view = activeView();
+      const x = cursorA ?? defaultCursorFor(view);
+      updateInspector(view, x);
     },
     setPlotMode(nextMode) {
       plotMode = nextMode === 'voltage' || nextMode === 'current' ? nextMode : 'none';

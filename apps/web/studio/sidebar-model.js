@@ -164,7 +164,7 @@ export function buildProjectExplorerSummary({activeLibrary=null,importedProject=
       kind:'reference',
       title:'5T-OTA · 五管跨导运放',
       subtitle:'five-t-ota.scs',
-      badge:'ngspice 实跑',
+      badge:'ngspice 实测',
       library:null,
       activeCellId:null,
       topLevel:[],

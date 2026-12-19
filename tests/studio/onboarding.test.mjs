@@ -46,7 +46,7 @@ test('onboarding preferences default, persist, notify subscribers, and reset', (
   assert.equal(isOnboardingCompleted(storage), true);
   assert.ok(storage.getItem(ONBOARDING_STORAGE_KEY));
   assert.equal(seen.length, 1);
-  assert.equal(formatOnboardingSummary(saved), 'MCP 客户端 · Agent 单窗起步 · SSH 直连');
+  assert.equal(formatOnboardingSummary(saved), '外部客户端协同 · 对话单窗起步 · 本机 SSH 直连');
 
   off();
   const afterReset = resetOnboardingPrefs(storage);

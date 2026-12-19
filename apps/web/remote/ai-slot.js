@@ -34,7 +34,7 @@ export function mountAiSlot(host) {
   offlineHead.className = 'cg-ai-offline-head';
   const title = doc.createElement('strong');
   title.className = 'cg-ai-offline-title';
-  title.textContent = '连接本机 SpiceOwl Connector 以启用 AI 助手';
+  title.textContent = '连接本机服务以启用 AI 设计助手';
 
   const offlineHistoryBtn = doc.createElement('button');
   offlineHistoryBtn.type = 'button';
@@ -56,7 +56,7 @@ export function mountAiSlot(host) {
 
   const desc = doc.createElement('p');
   desc.className = 'cg-ai-offline-desc';
-  desc.textContent = '复用同一个本机 SpiceOwl Connector（127.0.0.1:8765），即可在 AInalog 内直接调用 Codex / Claude / Gemini / OpenCode 与 MCP 工具协同编辑原理图、运行仿真并回放波形。';
+  desc.textContent = '连接本机 SpiceOwl 服务后，即可在工作台内直接调用主流 AI 助手（Codex / Claude / Gemini 等）协同调整原理图参数、提交电路仿真并联动对比波形。';
 
   const actions = doc.createElement('div');
   actions.className = 'cg-ai-offline-actions';
@@ -71,7 +71,7 @@ export function mountAiSlot(host) {
   installLink.href = SPICEOWL_ZIP_URL;
   installLink.target = '_blank';
   installLink.rel = 'noopener noreferrer';
-  installLink.textContent = '下载 Connector (.zip) ↗';
+  installLink.textContent = '下载本机连接器 ↗';
 
   const guideLink = doc.createElement('a');
   guideLink.className = 'cg-welcome-btn';

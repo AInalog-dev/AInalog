@@ -10,7 +10,7 @@ export const ARCHIVED_CELL_IDS=new Set(['rc-smoke']);
 export const BUILTIN_FIVE_T_OTA_CELL=Object.freeze({
   id:'five-t-ota',
   name:'5T-OTA · 五管跨导运放',
-  description:'0.18 µm BSIM3v3 对称五管跨导运算放大器（apps/web/demo/five-t-ota.scs），附带本机 ngspice-47 实跑 AC / TRAN / DC / CMRR / PSRR / Noise 全套波形与 Virtuoso 风格 DC 工作点标注。',
+  description:'0.18 µm CMOS 对称五管跨导运算放大器，附带实测 AC 波特图、瞬态阶跃、直流扫描、共模与电源抑制比、噪声波形及原理图直流工作点标注。',
   kind:'circuit',
   directory:'apps/web/demo',
   readme:'apps/web/demo/five-t-ota.scs',
@@ -20,14 +20,14 @@ export const BUILTIN_FIVE_T_OTA_CELL=Object.freeze({
   views:Object.freeze([
     Object.freeze({
       id:'schematic',
-      label:'5T-OTA 原理图 (ngspice-47 实跑)',
+      label:'原理图 (含实测仿真数据)',
       kind:'rnl',
       entry:'apps/web/demo/five-t-ota.scs',
       files:Object.freeze(['apps/web/demo/five-t-ota.scs','apps/web/demo/ota-results.json']),
     }),
     Object.freeze({
       id:'netlist',
-      label:'RNL / Spectre 源码 (five-t-ota.scs)',
+      label:'Spectre 网表源码 (five-t-ota.scs)',
       kind:'spectre',
       entry:'apps/web/demo/five-t-ota.scs',
       files:Object.freeze(['apps/web/demo/five-t-ota.scs']),

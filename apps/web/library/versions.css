@@ -15,6 +15,8 @@
 .cg-cell-versions :focus-visible{outline:2px solid #438462;outline-offset:2px}
 .cg-cv-identity{margin:8px 0 2px;font-weight:600;overflow-wrap:anywhere}
 .cg-cv-note,.cg-cv-error,.cg-cv-ok{font-size:11px;color:#687a70;margin:4px 0 8px;white-space:pre-wrap;overflow-wrap:anywhere}
+.cg-cv-note strong{color:#1d4232;font-weight:600}
+.cg-cv-note code{padding:1px 4px;border-radius:3px;background:#edf4f0;color:#1d4e3a;font:10.5px ui-monospace,SFMono-Regular,Consolas,monospace}
 .cg-cv-error{color:#a3392a;background:#fdf2f0;border:1px solid #f0cac3;border-radius:5px;padding:6px 8px}
 .cg-cv-ok{color:#155e41;background:#eef9f3;border:1px solid #bfe3cf;border-radius:5px;padding:6px 8px}
 .cg-cell-versions label{display:grid;gap:4px;margin:7px 0;font-size:11.5px;color:#3d5649}
@@ -93,9 +95,14 @@ body[data-background="dark"] .cg-cell-versions nav,
 body[data-background="dark"] .cg-cv-spec-table th,
 body[data-background="dark"] .cg-cv-spec-table td{border-color:var(--cd-line-soft)}
 body[data-background="dark"] .cg-cell-versions button{background:var(--cd-surface-subtle);border-color:var(--cd-line);color:var(--cd-ink-2)}
+body[data-background="dark"] .cg-cell-versions button:hover:not(:disabled){background:var(--cd-surface-hover);border-color:var(--cd-accent-line);color:var(--cd-accent-ink)}
 body[data-background="dark"] .cg-cell-versions button[aria-pressed=true]{background:var(--cd-accent-soft);border-color:var(--cd-accent-line);color:var(--cd-accent-ink)}
 body[data-background="dark"] .cg-cell-versions button.cg-cv-primary{background:#1a7a54;border-color:#26986a;color:#fff}
+body[data-background="dark"] .cg-cell-versions button.cg-cv-primary:hover:not(:disabled){background:#219165;border-color:#2dad7a;color:#fff}
 body[data-background="dark"] .cg-cell-versions button.cg-cv-warn{background:rgba(180,83,9,.18);border-color:rgba(245,158,11,.45);color:#fcd34d}
+body[data-background="dark"] .cg-cell-versions button.cg-cv-warn:hover:not(:disabled){background:rgba(217,119,6,.28);border-color:rgba(251,191,36,.6);color:#fde68a}
+body[data-background="dark"] .cg-cv-note strong{color:var(--cd-ink)}
+body[data-background="dark"] .cg-cv-note code{background:var(--cd-surface-subtle);color:var(--cd-accent-ink)}
 body[data-background="dark"] .cg-cell-versions input,
 body[data-background="dark"] .cg-cell-versions select,
 body[data-background="dark"] .cg-cell-versions textarea,

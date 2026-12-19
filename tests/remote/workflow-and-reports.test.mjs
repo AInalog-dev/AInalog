@@ -275,15 +275,15 @@ test('mountWorkflowOverlay mounts top-center live ticker and non-blocking toggle
   const callouts = overlay.queryAll(n => n.classList.contains('cd-wf-callout'));
   assert.equal(callouts.length, 2);
 
-  // Header transparency slider defaults to clear glass (84%), updates CSS vars live & persists
+  // Header transparency slider defaults to readable frosted ceramic glass (18%), updates CSS vars live & persists
   const slider = overlay.queryAll(n => n.dataset?.action === 'workflow-overlay-transparency')[0];
   const readout = overlay.queryAll(n => n.classList.contains('cd-wf-alpha-val'))[0];
   assert.ok(slider, 'expected live transparency range slider in overlay header');
-  assert.equal(wf.getTransparency(), 84);
-  assert.equal(slider.value, '84');
-  assert.equal(readout.textContent, '84%');
-  assert.ok(Number(overlay.style['--wf-bg-alpha']) < 0.2, 'default overlay background should be very sheer');
-  assert.ok(parseFloat(overlay.style['--wf-blur']) <= 0.5, 'default blur should keep schematic wires sharp');
+  assert.equal(wf.getTransparency(), 18);
+  assert.equal(slider.value, '18');
+  assert.equal(readout.textContent, '18%');
+  assert.ok(Number(overlay.style['--wf-bg-alpha']) > 0.7, 'default overlay background should be readable frosted glass');
+  assert.ok(parseFloat(overlay.style['--wf-blur']) >= 6, 'default blur should diffuse underlying panel text cleanly');
 
   // Dragging slider to 95% drops blur to 0px and persists to localStorage
   const ultraClear = computeOverlayGlassVars(95);

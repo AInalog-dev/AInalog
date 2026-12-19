@@ -14,6 +14,23 @@ import {
 } from './model.js';
 import {verilogaModuleBasename} from './veriloga.js';
 
+const MANIFEST_DESC_ZH=Object.freeze({
+  'Native read-only snapshot of the 1 GS/s pipeline plus time-interleaved SAR project.':'1 GS/s 12-bit 流水线–时间交织 SAR ADC 完整多层级设计快照（含顶层测试台、子电路原理图与 Verilog-A 行为模型）。',
+  'Native symbol snapshot; no electrical implementation.':'仅包含电路符号视图，无内部晶体管级实现。',
+  'Original SAR, bootstrap, comparator, CDAC and logic snapshot; separate from later adapted variants.':'原始 9-bit SAR、自举开关、比较器、电容阵列与逻辑单元归档快照。',
+  'Preserved native schematic using simulator primitives; no replay configuration supplied.':'已保留完整原理图与基础仿真原语器件；未附带预设仿真运行配置。',
+  'Preserved native schematic; external device models are not included.':'已保留完整层级原理图与连线坐标；仿真时需在仿真面板绑定对应工艺 PDK 模型。',
+  'Primitive RC transient example; existing source and TRAN configuration.':'基础 RC 一阶瞬态响应示例电路（含激励源与瞬态仿真配置）。',
+  'RC reference and an independent two-device inverter starting point.':'内置基础模拟电路示例集，包含五管跨导运放（5T-OTA）与 CMOS 反相器。',
+  'Saved flash, MDAC, ideal and actual-SAR research cells and symbol-only models.':'流水线 ADC 研究过程单元归档（含 Flash、MDAC、理想及晶体管级 SAR 子模块）。',
+  'Two public-source MOS devices with readable geometry. Configure your own model and experiment before simulation.':'标准双管 CMOS 反相器原理图示例；仿真前可按需绑定目标工艺模型与激励参数。',
+});
+
+function localizeManifestDescription(raw){
+  const s=String(raw||'').trim();
+  return MANIFEST_DESC_ZH[s]||s;
+}
+
 function formatBytes(bytes){
   if(!Number.isFinite(bytes)||bytes<0)return '';
   if(bytes<1024)return `${bytes} B`;
@@ -44,7 +61,7 @@ export function mountLibraryManager({
   const dialog=el('dialog',undefined,'cg-library-manager');dialog.setAttribute('aria-label','Library Manager');
 
   // Header with Local vs Remote Library tabs + Import Local Netlist unified in one Library Manager
-  const head=el('header'),headLeft=el('div',undefined,'cg-library-head-left'),title=el('h2','Library Manager');
+  const head=el('header'),headLeft=el('div',undefined,'cg-library-head-left'),title=el('h2','电路库管理');
   const scopeTabs=el('div',undefined,'cg-library-scope-tabs');scopeTabs.setAttribute('role','tablist');
   const localTabBtn=el('button',undefined,'cg-library-scope-tab is-active');localTabBtn.type='button';localTabBtn.setAttribute('role','tab');localTabBtn.setAttribute('aria-selected','true');localTabBtn.dataset.scope='local';localTabBtn.append(document.createTextNode('本地电路库'));
   const remoteTabBtn=el('button',undefined,'cg-library-scope-tab');remoteTabBtn.type='button';remoteTabBtn.setAttribute('role','tab');remoteTabBtn.setAttribute('aria-selected','false');remoteTabBtn.dataset.scope='remote';
@@ -77,7 +94,7 @@ export function mountLibraryManager({
   const status=el('p',undefined,'cg-library-status');status.setAttribute('role','status');
   const columns=el('div',undefined,'cg-library-columns');
   function column(label,key){const box=el('label'),name=el('span',label),select=el('select');select.size=10;select.dataset.libraryField=key;select.setAttribute('aria-label',label);box.append(name,select);columns.append(box);return select;}
-  const libraries=column('Project / Library · 本地项目','library'),cells=column('Hierarchy · 顶层与模块','cell'),views=column('View · 视图','view');
+  const libraries=column('项目 / 电路库','library'),cells=column('电路层级与模块','cell'),views=column('视图类型','view');
   const description=el('div',undefined,'cg-library-description'),crumb=el('strong'),summary=el('p');description.append(crumb,summary);
   const preview=el('section',undefined,'cg-library-preview');preview.hidden=true;const previewTitle=el('h3'),previewText=el('pre'),previewFiles=el('label','视图文件'),previewFile=el('select');previewFile.setAttribute('aria-label','视图文件');previewFiles.style.cssText='display:grid;gap:5px';previewFile.style.cssText='width:100%;font:inherit;padding:5px';previewFiles.append(previewFile);preview.append(previewFiles,previewTitle,previewText);
   const footer=el('footer'),basis=el('span','本地 / 内置电路库；打开顶层原理图后可双击下钻任意子模块'),footerActions=el('div',undefined,'cg-library-footer-actions'),openTop=button('打开项目顶层',()=>void openProjectTop()),open=button('打开视图',()=>void openSelected());footerActions.append(openTop,open);footer.append(basis,footerActions);
@@ -255,13 +272,13 @@ export function mountLibraryManager({
     if(!connected){
       crudDrawer.hidden=true;
       if(remoteConnected()){
-        crudBar.append(el('span','本机 SpiceOwl Connector 已连接；远端 Virtuoso / SSH 电路库请在上方「远端服务器库」中直接浏览。','cg-library-crud-hint'));
+        crudBar.append(el('span','本机服务已连接；远端 Virtuoso / SSH 电路库请在上方「远端服务器库」标签页中浏览。','cg-library-crud-hint'));
         const goRemote=button('打开远端服务器库 →',()=>setActiveScope('remote'));
         goRemote.disabled=busy||loading||crudBusy;
         crudBar.append(goRemote);
         return;
       }
-      crudBar.append(el('span','连接本机工作台后可直接新建本地电路库、单元与视图，或浏览远端 Virtuoso 服务器库。','cg-library-crud-hint'));
+      crudBar.append(el('span','连接本机服务后可直接新建本地电路库、单元与视图，或浏览远端 Virtuoso 服务器库。','cg-library-crud-hint'));
       if(typeof onConnect==='function'){
         const connectBtn=button('连接本机',()=>void onConnect());
         connectBtn.disabled=busy||loading||crudBusy;
@@ -697,11 +714,11 @@ export function mountLibraryManager({
     if(!remoteConnected()){
       const card=el('div',undefined,'cg-library-remote-connect');
       card.append(
-        el('strong','连接本机 SpiceOwl Connector 以浏览远端 Virtuoso / SSH 电路库'),
-        el('p','连接后可像 Cadence Library Manager 一样直接浏览远端 EDA 服务器上的 cds.lib、Virtuoso Library / Cell / Schematic / Maestro 视图与 Spectre/SPICE 网表，并一键保留原图 RNL 坐标打开到 AInalog 画布。'),
+        el('strong','连接本机服务以浏览远端 Virtuoso / SSH 电路库'),
+        el('p','连接后可直接浏览远端 EDA 服务器上的 cds.lib、Virtuoso Library / Cell / Schematic / Maestro 视图与 Spectre/SPICE 网表，并一键保留原图坐标打开到画布。'),
       );
       const act=el('div',undefined,'cg-library-remote-connect-actions');
-      const connBtn=button('连接本机 SpiceOwl Connector',()=>void remoteLibrary.onConnect?.());
+      const connBtn=button('连接本机服务',()=>void remoteLibrary.onConnect?.());
       connBtn.className='is-primary';
       act.append(connBtn,button('返回本地电路库',()=>setActiveScope('local')));
       card.append(act);
@@ -979,12 +996,12 @@ export function mountLibraryManager({
     const nextKey=JSON.stringify([exact.library?.id,exact.cell?.id,canonicalView?.id]);if(nextKey!==selectionKey){selectionKey=nextKey;onSelection(canonicalView?{library:exact.library,cell:exact.cell,view:canonicalView}:null);}
     crumb.textContent=exact.cell?[formatLibraryName(exact.library),exact.cell.name,exact.view?formatViewLabel(exact.view):''].filter(Boolean).join(' / '):loaded?'没有匹配的单元':'按项目、顶层与视图浏览';
     const summaryText=exact.view?.virtualSymbol
-      ?'该单元的符号（@DEFINE-SYMBOL）内嵌于 RNL 原理图源码中；打开后可查看 SVG 符号与定义代码。'
+      ?'该单元的电路符号内嵌于原理图文件中；打开后可查看符号图形与引脚定义。'
       :exact.view?.id==='veriloga'
         ?(exact.view.files?.length>1
           ?`包含本单元引用的 ${exact.view.files.length} 个 Verilog-A (.va) 行为模型。`
           :`Verilog-A 行为模型源码（${exact.view.entry.split('/').pop()}）。`)
-        :(exact.cell?.description||exact.library?.description||'');
+        :localizeManifestDescription(exact.cell?.description||exact.library?.description||'');
     summary.textContent=summaryText;
     summary.hidden=!summaryText;
     const topCell=hierarchy?.primary||null,topRnl=topCell?.views?.find(v=>v.kind==='rnl')||null;

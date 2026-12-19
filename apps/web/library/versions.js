@@ -319,7 +319,7 @@ export function mountLibraryVersions({
     const head=node('header');
     head.append(node('strong','电路版本管理'),row(pill(backendMode==='spiceowl'?'SpiceOwl Git':'本地持久库',backendMode==='spiceowl'?'is-pass':'is-muted'),btn('刷新',()=>refresh(),{disabled:busy||loading})));
     root.append(head);
-    if(!scope){root.append(note('打开任意电路原理图或网表后，可在此管理版本快照、AI 大节点 PR、一键回档与 Testbench CI。'),btn('打开 Library Manager',onBrowse));return;}
+    if(!scope){root.append(note('打开任意电路原理图或网表后，可在此管理版本快照、迭代评审记录、一键回档与自动化指标验收。'),btn('打开电路库',onBrowse));return;}
     root.append(node('p',scope.display_title,'cg-cv-identity'),note(`${scope.subtitle}${vcsState?.git_branch?` · 分支 ${vcsState.git_branch}`:''} · ${vcsState?.revisions?.length||0} 版本 · ${vcsState?.pull_requests?.length||0} PR`));
     if(error)root.append(note(error,'cg-cv-error'));
     if(message)root.append(note(message,'cg-cv-ok'));

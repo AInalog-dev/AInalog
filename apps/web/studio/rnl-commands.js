@@ -47,8 +47,9 @@ export function setEnabled(id, enabled) {
 
 export function isEnabled(id) {
   if (extensions.has(id)) return extensions.get(id).enabled?.() ?? true;
-  if (id === 'descend') return opens(selected) !== null;
-  if (id === 'ascend') return path.length > 0;
+  const showingVa = Boolean($('app')?.classList?.contains('cg-showing-veriloga'));
+  if (id === 'descend') return !showingVa && opens(selected) !== null;
+  if (id === 'ascend') return !showingVa && path.length > 0;
   if (id === 'panel-hide') return !$('app')?.classList?.contains('sidebar-hidden');
   if (id === 'save' || id === 'export-svg' || id === 'export-png') return Boolean(doc);
   return enabledOverrides.get(id) ?? true;

@@ -12,7 +12,7 @@ export const ONBOARDING_STORAGE_KEY = 'ainalog.onboarding.v1';
 export const DEFAULT_ONBOARDING_PREFS = Object.freeze({
   completed: false,
   agentMode: 'acp',
-  workspaceStart: 'agent-first',
+  workspaceStart: 'full-workbench',
   remoteMode: 'spiceowl-server',
   updatedAt: null,
 });
@@ -114,8 +114,8 @@ export function subscribeOnboardingPrefs(listener) {
 
 export function formatOnboardingSummary(prefs) {
   const p = normalizeOnboardingPrefs(prefs);
-  const agentLabel = p.agentMode === 'mcp' ? 'MCP 客户端' : 'ACP 网页端';
-  const layoutLabel = p.workspaceStart === 'agent-first' ? 'Agent 单窗起步' : '全功能四窗工作台';
-  const remoteLabel = p.remoteMode === 'ssh' ? 'SSH 直连' : 'spiceowl-server 夜间值守';
+  const agentLabel = p.agentMode === 'mcp' ? '外部客户端协同' : '网页内置助手';
+  const layoutLabel = p.workspaceStart === 'agent-first' ? '对话单窗起步' : '全功能工作台';
+  const remoteLabel = p.remoteMode === 'ssh' ? '本机 SSH 直连' : '远端常驻值守';
   return `${agentLabel} · ${layoutLabel} · ${remoteLabel}`;
 }

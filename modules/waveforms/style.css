@@ -278,20 +278,20 @@ body[data-background="dark"] .wf-panel {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 5px 5px 4px;
+  gap: 1.5px;
+  padding: 4px 4px 3px;
   scrollbar-width: thin;
 }
 .cd-ms-tab {
   width: 100%;
-  min-height: 24px;
-  padding: 3px 7px;
+  min-height: 21px;
+  padding: 2px 7px;
   border: 1px solid transparent;
   border-left: 2.5px solid transparent;
   border-radius: 5px;
   background: transparent;
   color: var(--cd-ink-2, #3c545d);
-  font: 500 11px/1.25 var(--cd-font-sans, system-ui, sans-serif);
+  font: 500 11px/1.2 var(--cd-font-sans, system-ui, sans-serif);
   text-align: left;
   white-space: nowrap;
   overflow: hidden;
@@ -315,13 +315,17 @@ body[data-background="dark"] .wf-panel {
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 5px;
+  gap: 3.5px;
+  padding: 4px;
   border-top: 1px solid var(--cd-line-soft, #e2ece7);
   background: var(--cd-surface-subtle, #f5f9f7);
 }
 .cd-ms-rail-foot .cd-dc-ctrl {
   width: 100%;
+}
+.cd-ms-rail-foot .cd-dc-btn,
+.cd-ms-rail-foot .cd-dc-caret {
+  height: 20px;
 }
 .cd-ms-rail-foot .cd-dc-btn {
   flex: 1 1 auto;
@@ -331,7 +335,7 @@ body[data-background="dark"] .wf-panel {
 }
 .cd-ms-cmp-btn {
   width: 100%;
-  height: 22px;
+  height: 20px;
   padding: 0 7px;
   border: 1px solid var(--cd-line, #d8e3dd);
   border-radius: 5px;
@@ -367,16 +371,16 @@ body[data-background="dark"] .wf-panel {
 .cd-ms-toggles {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
 }
 .cd-ms-tool-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 3px;
+  gap: 2.5px;
 }
 .cd-ms-tool-grid .cd-ms-tool-btn {
   width: 100%;
-  padding: 3px 4px;
+  padding: 2px 4px;
   text-align: center;
   white-space: nowrap;
   overflow: hidden;
@@ -703,12 +707,12 @@ body[data-background="dark"] .wf-panel {
 }
 .cd-ms-inspector[hidden] { display: none !important; }
 .cd-ms-ins-sec {
+  flex: none;
   background: var(--cd-surface, #ffffff);
   border: 1px solid var(--cd-line-soft, #e6efea);
   border-radius: 7px;
   padding: 7px 8px;
   min-width: 0;
-  overflow: hidden;
 }
 .cd-ms-ins-head {
   display: flex;
@@ -894,7 +898,8 @@ body[data-background="dark"] .wf-panel {
   border-color: var(--cd-accent-line, #afd8c7);
   color: var(--cd-accent-ink, #115e48);
 }
-.cd-dc-preset.is-active {
+.cd-dc-preset.is-active,
+.cd-dc-preset.is-active:hover:not(:disabled) {
   background: var(--cd-accent, #178868);
   border-color: var(--cd-accent, #178868);
   color: #ffffff;

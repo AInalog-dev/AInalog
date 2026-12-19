@@ -52,10 +52,10 @@ export const SCHEMATIC_SHORTCUTS=[
   ['R / Shift+R','逆时针旋转选中器件 90° / 水平镜像翻转（放置或移动中同样生效）'],
   ['Q','编辑选中器件属性（名称、型号、端口网络与 Spectre 参数）'],
   ['L','重命名网络并添加网络标号（同步更新当前层级所有引脚与导线）'],
-  ['Delete','删除选中器件及其关联 RNL 连线'],
+  ['Delete','删除选中器件及其关联连线'],
   ['Ctrl+Z / Ctrl+Y','撤销 / 重做画布修改'],
-  ['Ctrl+S','保存修改并提交 Pull Request'],
-  ['双击器件','子电路下钻；Verilog-A 跳转代码；其他不可下钻器件打开并定位源码'],
+  ['Ctrl+S','打开变更预览与提交 Pull Request'],
+  ['双击器件','子电路下钻；Verilog-A 跳转模型代码；基础器件定位到对应网表行'],
   ['Esc','退出当前连线 / 放置 / 移动模式'],
 ];
 
@@ -81,6 +81,7 @@ export function mountSchematicEditor({
   getVerilogAModels=()=>[],
   getPdkSession=()=>null,
   onOpenPdkSetup=null,
+  onFit=null,
   isProbeActive=()=>false,
   isVerilogAInstance=null,
   bridge=null,
@@ -90,7 +91,7 @@ export function mountSchematicEditor({
   notify=()=>{},
 }={}){
   const canvas=document.getElementById('canvas');
-  if(!canvas)return {refresh(){},resetBaselines(){},openSourceEditor(){},openSavePr(){},openInstancePicker(){},showShortcutsHelp(){},undo(){},redo(){},canUndo:()=>false,canRedo:()=>false,isDirty:()=>false,isToolActive:()=>false,destroy(){}};
+  if(!canvas)return {refresh(){},resetBaselines(){},openSourceEditor(){},openSavePr(){},openInstancePicker(){},openPropertiesDialog(){},startWireMode(){},startMoveMode(){},startLabelMode(){},rotateSelected(){},deleteSelected(){},hasSelectedInstance:()=>false,showShortcutsHelp(){},undo(){},redo(){},canUndo:()=>false,canRedo:()=>false,isDirty:()=>false,isToolActive:()=>false,destroy(){}};
 
   const css=document.createElement('link');
   css.rel='stylesheet';
@@ -115,12 +116,12 @@ export function mountSchematicEditor({
   const redoStacks=new Map();
   const summariesByFile=new Map();
 
-  // --- Minimal Chrome: ONLY one "提交 PR" button in `.studio-provenance` + transient mode pill ---
+  // --- Schematic Header PR Action + Compact Floating Quick Tool Strip ---
   const provenance=document.getElementById('studio-provenance');
   const prButton=el('button','提交 PR','cg-ed-prov-pr');
   prButton.id='studio-pr-button';
   prButton.type='button';
-  prButton.title='预览 RNL / 网表改动并提交 Pull Request (Ctrl+S)';
+  prButton.title='预览电路改动并提交 Pull Request (Ctrl+S)';
   prButton.addEventListener('click',()=>openSavePr());
   const saveButton=el('button','保存到电路库','cg-ed-prov-pr');
   saveButton.type='button';
@@ -136,12 +137,55 @@ export function mountSchematicEditor({
   };
   if(provenance)provenance.append(saveButton,prButton);
 
+  const palette=el('div',undefined,'cg-ed-palette');
+  palette.setAttribute('role','toolbar');
+  palette.setAttribute('aria-label','原理图快捷编辑工具');
+  palette.addEventListener('pointerdown',e=>e.stopPropagation());
+  palette.addEventListener('dblclick',e=>e.stopPropagation());
+
+  function toolIcon(pathD){
+    const s=svgEl('svg',{viewBox:'0 0 16 16',width:'13',height:'13',fill:'none',stroke:'currentColor','stroke-width':'1.5','stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true'});
+    s.append(svgEl('path',{d:pathD}));
+    return s;
+  }
+
+  const toolButtons=new Map();
+  function addPaletteBtn(id,label,tip,pathD,onClick){
+    const b=el('button',undefined,'cg-ed-tool-btn');
+    b.type='button';
+    b.dataset.tool=id;
+    b.title=tip;
+    b.setAttribute('aria-label',tip);
+    b.append(toolIcon(pathD),el('span',label,'cg-ed-tool-lbl'));
+    b.onclick=onClick;
+    palette.append(b);
+    toolButtons.set(id,b);
+    return b;
+  }
+
+  addPaletteBtn('select','选择','选择与框选 (Esc)','M3.5 2.5l8.5 5.2-4 .9-.9 4z',()=>setTool('select'));
+  addPaletteBtn('place','器件','插入器件 / 子电路 (I)','M8 3v10M3 8h10',()=>openInstancePicker());
+  addPaletteBtn('wire','连线','正交连线 (W)','M2.5 12.5h5v-9h6M2.5 12.5a1 1 0 1 0 0 .01M13.5 3.5a1 1 0 1 0 0 .01',()=>tool==='wire'?setTool('select'):startWireMode());
+  addPaletteBtn('move','移动','移动器件 (M)','M8 2v12M2 8h12M8 2L6.2 3.8M8 2l1.8 1.8M8 14l-1.8-1.8M8 14l1.8-1.8',()=>tool==='move'?setTool('select'):startMoveMode());
+  addPaletteBtn('rotate','旋转','逆时针旋转 90° (R)','M12.5 6.5A5 5 0 1 0 13 9.5M12.5 3v3.5H9',()=>void handleRotate('rotate'));
+  addPaletteBtn('label','标号','添加或重命名网络标号 (L)','M2.5 8.5l5-5h6v6l-5 5zM10.5 5.5h.01',()=>tool==='label'?setTool('select'):startLabelMode());
+  addPaletteBtn('props','属性','编辑选中器件属性 (Q)','M3 4.5h10M3 8h10M3 11.5h10M6 3v3M10.5 6.5v3M5.5 10v3',()=>openPropertiesDialog());
+  const palSep=el('span',undefined,'cg-ed-palette-sep');
+  palSep.setAttribute('aria-hidden','true');
+  palette.append(palSep);
+  addPaletteBtn('fit','适配','缩放适配画布 (F)','M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10',()=>onFit?.());
+
   const modePill=el('div',undefined,'cg-ed-mode-pill');
   modePill.hidden=true;
   modePill.addEventListener('pointerdown',e=>e.stopPropagation());
 
   const overlaySvg=svgEl('svg',{class:'cg-ed-overlay','aria-hidden':'true'});
-  canvas.append(overlaySvg,modePill);
+  if(canvas.parentElement){
+    canvas.parentElement.insertBefore(palette,canvas);
+    canvas.append(overlaySvg,modePill);
+  }else{
+    canvas.append(overlaySvg,palette,modePill);
+  }
 
   // --- Helpers ---
   function activeAliases(){
@@ -217,7 +261,7 @@ export function mountSchematicEditor({
     }
     return {
       library_id:null,
-      library_name:ctx.importedProject?.name||'RC · 入门电路',
+      library_name:ctx.importedProject?.name||'5T-OTA · 五管跨导运放',
       cell_id:null,
       cell_name:info.scopeName==='(top)'?(relPath.split('/').pop()||'circuit.scs'):info.scopeName,
       path:relPath,
@@ -349,7 +393,7 @@ export function mountSchematicEditor({
           resetBuffers(fullCandidate);
           showBuilt(fullCandidate,true);
           adoptSource(nextSource);
-          document.title='ChipDock';
+          document.title='AInalog';
         }finally{
           internalRedraw=false;
         }
@@ -456,7 +500,7 @@ export function mountSchematicEditor({
               }finally{
                 internalRedraw=false;
               }
-              document.title='ChipDock';
+              document.title='AInalog';
               cachedPinsKey='';
               onDocumentUpdated({
                 filePath:info.canonicalPath,
@@ -499,7 +543,7 @@ export function mountSchematicEditor({
       }finally{
         internalRedraw=false;
       }
-      document.title='ChipDock';
+      document.title='AInalog';
       cachedPinsKey='';
       onDocumentUpdated({
         filePath:info.canonicalPath,
@@ -691,7 +735,7 @@ export function mountSchematicEditor({
     head.append(closeBtn);
 
     const body=el('div',undefined,'cg-ed-dialog-body');
-    body.append(el('p','在原理图画布中直接按键即可编辑（无需切换到额外编辑栏）；修改完成后按 Ctrl+S 或点画布右上角「提交 PR」即可预览 RNL 差异并提交 Pull Request。','cg-ed-muted'));
+    body.append(el('p','可使用画布右上角快捷工具条或直接在原理图画布中按键编辑；修改完成后按 Ctrl+S 或点「提交 PR」即可预览改动并提交。','cg-ed-muted'));
     const table=el('table',undefined,'cg-ed-shortcuts-table');
     const tbody=document.createElement('tbody');
     for(const [k,desc] of SCHEMATIC_SHORTCUTS){
@@ -1036,8 +1080,8 @@ export function mountSchematicEditor({
     const closeBtn=el('button','×','cg-ed-close');closeBtn.type='button';closeBtn.onclick=()=>dialog.close();
     head.append(closeBtn);
 
-    const body=el('div',undefined,'cg-ed-dialog-body');
-    body.append(el('p',`当前文件：${info.canonicalPath} · 应用到画布后按 Ctrl+S 或点「提交 PR」即可推送 Pull Request。`,'cg-ed-muted'));
+    const body=el('div',undefined,'cg-ed-dialog-body cg-ed-source-body');
+    body.append(el('p',`当前文件：${fileBase} · 修改后点击「应用到画布」（或按 Ctrl+Enter）立即刷新原理图。`,'cg-ed-muted'));
     const area=document.createElement('textarea');
     area.className='cg-ed-source-area';area.spellcheck=false;area.value=info.text;
     if(selection){
@@ -1052,12 +1096,14 @@ export function mountSchematicEditor({
     applyBtn.onclick=async()=>{const ok=await applyTextChange(area.value,'编辑网表源码',{fileInfo:info});if(ok)dialog.close();};
     const prBtn=el('button','应用并提交 PR →','cg-ed-btn cg-ed-btn-primary');prBtn.type='button';
     prBtn.onclick=async()=>{const ok=await applyTextChange(area.value,'编辑网表源码',{fileInfo:info});if(ok){dialog.close();openSavePr(fileInfoForIndex(info.fileIndex));}};
+    area.addEventListener('keydown',e=>{
+      if((e.ctrlKey||e.metaKey)&&(e.key==='Enter'||(getProjectContext()?.activeLibrary?.bundle?.disk&&e.key.toLowerCase()==='s'))){
+        e.preventDefault();applyBtn.click();
+      }
+    });
     if(getProjectContext()?.activeLibrary?.bundle?.disk){
-      body.firstChild.textContent=info.canonicalPath+' · Ctrl+S 应用并写盘。未应用的输入不参与仿真。';
+      body.firstChild.textContent=`当前文件：${fileBase} · 按 Ctrl+S 或 Ctrl+Enter 应用并写盘（未应用的输入不参与仿真）。`;
       prBtn.textContent='应用并打开版本管理';
-      area.addEventListener('keydown',e=>{
-        if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();applyBtn.click();}
-      });
     }
     actions.append(cancelBtn,applyBtn,prBtn);
     dialog.append(head,body,actions);
@@ -1119,7 +1165,7 @@ export function mountSchematicEditor({
 
   const onCanvasPointerDown=e=>{
     if(disposed||tool==='select'||e.button!==0)return;
-    if(e.target instanceof Element&&e.target.closest('.cg-ed-mode-pill'))return;
+    if(e.target instanceof Element&&e.target.closest('.cg-ed-mode-pill, .cg-ed-palette'))return;
     suppressDblClickUntil=performance.now()+500;
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -1211,7 +1257,7 @@ export function mountSchematicEditor({
 
   const onCanvasDblClick=e=>{
     if(disposed)return;
-    if(e.target instanceof Element&&e.target.closest('#enter-badge, #studio-veriloga-pill, #pick-list, .cg-ed-mode-pill, .cg-sch-ctx-menu, dialog'))return;
+    if(e.target instanceof Element&&e.target.closest('#enter-badge, #studio-veriloga-pill, #pick-list, .cg-ed-mode-pill, .cg-ed-palette, .cg-sch-ctx-menu, dialog'))return;
     const px=clientToCanvasPx(e.clientX,e.clientY);
     const decision=classifyCanvasDoubleClick({
       doc,
@@ -1303,10 +1349,23 @@ export function mountSchematicEditor({
     if(disposed)return;
     const info=activeFileInfo();
     const dirty=Boolean(info&&isFileDirty(info.canonicalPath));
+    const hasDoc=Boolean(info);
+    const hasSelInst=Boolean(selectedInstanceObject());
     saveButton.hidden=!!getProjectContext()?.activeLibrary?.bundle?.disk||!saveDesign||!getProjectContext()?.activeLibrary?.bundle?.manifest;
     prButton.disabled=!info||rebuilding;
     prButton.classList.toggle('is-dirty',dirty);
     prButton.textContent=dirty?'提交 PR ●':'提交 PR';
+
+    palette.hidden=!hasDoc;
+    for(const [id,btn] of toolButtons){
+      const isModeActive=(id==='select'&&tool==='select')||(id===tool);
+      btn.classList.toggle('is-active',isModeActive);
+      btn.setAttribute('aria-pressed',String(isModeActive));
+      if(id==='props')btn.disabled=!hasDoc||rebuilding||!hasSelInst;
+      else if(id==='rotate')btn.disabled=!hasDoc||rebuilding||(!hasSelInst&&tool!=='place'&&tool!=='move');
+      else btn.disabled=!hasDoc||rebuilding;
+    }
+    window.dispatchEvent(new Event('studio-commands-changed'));
 
     if(tool==='select'){
       modePill.hidden=true;
@@ -1362,6 +1421,13 @@ export function mountSchematicEditor({
     openSourceEditor,
     openSavePr,
     openInstancePicker,
+    openPropertiesDialog,
+    startWireMode,
+    startMoveMode,
+    startLabelMode,
+    rotateSelected:(mode='rotate')=>handleRotate(mode),
+    deleteSelected:()=>handleDelete(),
+    hasSelectedInstance:()=>Boolean(selectedInstanceObject()),
     showShortcutsHelp,
     undo:()=>handleUndo(),
     redo:()=>handleRedo(),
@@ -1383,6 +1449,7 @@ export function mountSchematicEditor({
       canvas.classList.remove('cg-ed-crosshair');
       saveButton.remove();
       prButton.remove();
+      palette.remove();
       modePill.remove();
       overlaySvg.remove();
       css.remove();

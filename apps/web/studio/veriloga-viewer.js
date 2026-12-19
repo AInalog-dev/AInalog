@@ -101,7 +101,7 @@ export function mountVerilogAPanel({
     emptyBox.replaceChildren();
 
     const heading=el('h3',undefined,'尚未打开 Verilog-A 模块');
-    const desc=el('p',undefined,'在原理图中单击或双击 Verilog-A 元件（例如 PIPE_RailClamp、PIPE_Clock250_250_500、RS9_IO_N06 等），或在 Library Manager 的视图栏中选择「Verilog-A 行为模型 (veriloga)」，即可在此查看行为模型源码。');
+    const desc=el('p',undefined,'在原理图中单击或双击 Verilog-A 元件（例如 PIPE_RailClamp、PIPE_Clock250_250_500、RS9_IO_N06 等），或在「电路库」的视图栏中选择「Verilog-A 行为模型 (veriloga)」，即可在此查看行为模型源码。');
     emptyBox.append(heading,desc);
 
     if(available.length){
@@ -206,9 +206,11 @@ export function mountVerilogAPanel({
     copyBtn.disabled=!current.text;
     downloadBtn.disabled=!current.text;
 
+    const rawOrigin=String(current.origin||'').trim();
+    const cleanOrigin=/PIPE-TI-SAR real SAR snapshot/i.test(rawOrigin)?'1G 12-bit PIPE-TI-SAR ADC':rawOrigin;
     const metaParts=[
-      current.origin?`来源：${current.origin}`:'',
-      current.path||fileBase,
+      cleanOrigin?`所属项目：${cleanOrigin}`:'',
+      fileBase,
       `${parsed.lineCount} 行`,
     ].filter(Boolean);
     provenanceText.textContent=metaParts.join(' · ');

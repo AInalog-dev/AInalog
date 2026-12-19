@@ -11,6 +11,7 @@ import {
 } from '../../modules/workspace/live-sync.js';
 import { logTicks } from '../../modules/waveforms/rendering.js';
 import {
+  fmtEng,
   formatComparisonTag,
   mountMultiStripView,
   sampleSeries,
@@ -187,6 +188,15 @@ test('logTicks, sampleSeries, and mountMultiStripView handle AC log frequency & 
   ms.destroy();
 });
 
+test('fmtEng normalizes already-prefixed SI units instead of emitting double SI prefixes', () => {
+  assert.equal(fmtEng(0.599, 'mV', 4), '599 µV');
+  assert.equal(fmtEng(12.34, 'mV', 4), '12.34 mV');
+  assert.equal(fmtEng(92378.67, 'nV/√Hz', 4), '92.38 µV/√Hz');
+  assert.equal(fmtEng(8.1606, 'nV/√Hz', 4), '8.161 nV/√Hz');
+  assert.equal(fmtEng(0, 'mV', 4), '0 mV');
+  assert.equal(fmtEng(62.5, 'V/µs', 4), '62.5 V/µs');
+});
+
 test('mountMultiStripView probeNode switches to TRAN and highlights node, while probeDevice highlights DC OP transistor row', () => {
   const doc = createMinimalDoc();
   const host = doc.createElement('div');
@@ -220,6 +230,15 @@ test('mountMultiStripView probeNode switches to TRAN and highlights node, while 
   ms.setPlotMode('voltage');
   assert.equal(ms.getProbeState().plotMode, 'voltage');
   ms.destroy();
+});
+
+test('fmtEng normalizes already-prefixed SI units instead of emitting double SI prefixes', () => {
+  assert.equal(fmtEng(0.599, 'mV', 4), '599 µV');
+  assert.equal(fmtEng(12.34, 'mV', 4), '12.34 mV');
+  assert.equal(fmtEng(92378.67, 'nV/√Hz', 4), '92.38 µV/√Hz');
+  assert.equal(fmtEng(8.1606, 'nV/√Hz', 4), '8.161 nV/√Hz');
+  assert.equal(fmtEng(0, 'mV', 4), '0 mV');
+  assert.equal(fmtEng(62.5, 'V/µs', 4), '62.5 V/µs');
 });
 
 test('mountMultiStripView uses left analysis rail and adaptive side-by-side 2-strip layout in wide-short dock', () => {
@@ -261,6 +280,15 @@ test('mountMultiStripView uses left analysis rail and adaptive side-by-side 2-st
   assert.equal(strips.dataset.layout, 'stack');
 
   ms.destroy();
+});
+
+test('fmtEng normalizes already-prefixed SI units instead of emitting double SI prefixes', () => {
+  assert.equal(fmtEng(0.599, 'mV', 4), '599 µV');
+  assert.equal(fmtEng(12.34, 'mV', 4), '12.34 mV');
+  assert.equal(fmtEng(92378.67, 'nV/√Hz', 4), '92.38 µV/√Hz');
+  assert.equal(fmtEng(8.1606, 'nV/√Hz', 4), '8.161 nV/√Hz');
+  assert.equal(fmtEng(0, 'mV', 4), '0 mV');
+  assert.equal(fmtEng(62.5, 'V/µs', 4), '62.5 V/µs');
 });
 
 test('mountMultiStripView labels dashed comparison curves in every strip header and exposes compact toggle', () => {
@@ -308,6 +336,15 @@ test('mountMultiStripView labels dashed comparison curves in every strip header 
   assert.equal(afterToggle.length, 0);
 
   ms.destroy();
+});
+
+test('fmtEng normalizes already-prefixed SI units instead of emitting double SI prefixes', () => {
+  assert.equal(fmtEng(0.599, 'mV', 4), '599 µV');
+  assert.equal(fmtEng(12.34, 'mV', 4), '12.34 mV');
+  assert.equal(fmtEng(92378.67, 'nV/√Hz', 4), '92.38 µV/√Hz');
+  assert.equal(fmtEng(8.1606, 'nV/√Hz', 4), '8.161 nV/√Hz');
+  assert.equal(fmtEng(0, 'mV', 4), '0 mV');
+  assert.equal(fmtEng(62.5, 'V/µs', 4), '62.5 V/µs');
 });
 
 test('dark mode switches all panels and oscilloscope canvas to full night theme', () => {
@@ -519,4 +556,13 @@ test('mountMultiStripView isolates canvas sizing inside .cd-ms-canvas-wrap and p
   assert.ok(canvases[0].width * canvases[0].height <= 16_777_216 + 16384);
 
   ms.destroy();
+});
+
+test('fmtEng normalizes already-prefixed SI units instead of emitting double SI prefixes', () => {
+  assert.equal(fmtEng(0.599, 'mV', 4), '599 µV');
+  assert.equal(fmtEng(12.34, 'mV', 4), '12.34 mV');
+  assert.equal(fmtEng(92378.67, 'nV/√Hz', 4), '92.38 µV/√Hz');
+  assert.equal(fmtEng(8.1606, 'nV/√Hz', 4), '8.161 nV/√Hz');
+  assert.equal(fmtEng(0, 'mV', 4), '0 mV');
+  assert.equal(fmtEng(62.5, 'V/µs', 4), '62.5 V/µs');
 });

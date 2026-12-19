@@ -16,6 +16,7 @@
  */
 
 import {
+  createDcAnnotateControl,
   createDcAnnotationConfig,
   formatDeviceCallout,
   pickDeviceCalloutRect,
@@ -30,7 +31,11 @@ function parseViewBox(svg) {
   return { x: parts[0], y: parts[1], w: parts[2], h: parts[3] };
 }
 
-export function mountSchematicLiveOverlay(canvasHost, { getViewer = null } = {}) {
+export function mountSchematicLiveOverlay(canvasHost, {
+  getViewer = null,
+  headerHost = null,
+  onDcConfigChange = null,
+} = {}) {
   if (!canvasHost) {
     return {
       showChanges() {},
@@ -77,6 +82,30 @@ export function mountSchematicLiveOverlay(canvasHost, { getViewer = null } = {})
   let annotationsVisible = true;
   let dcData = null;
   let dcConfig = createDcAnnotationConfig('compact');
+  let headerDcControl = null;
+  if (headerHost) {
+    headerDcControl = createDcAnnotateControl(doc, {
+      hasData: false,
+      config: dcConfig,
+      onChange: (nextCfg) => {
+        dcConfig = { ...dcConfig, ...nextCfg };
+        renderDcLayer();
+        onDcConfigChange?.({ ...dcConfig });
+      },
+    });
+    headerDcControl.element.classList.add('cd-schem-prov-dc');
+    headerDcControl.element.hidden = true;
+    const refBtn = headerHost.querySelector?.('#studio-source-button') || null;
+    if (refBtn && refBtn.parentNode === headerHost) headerHost.insertBefore(headerDcControl.element, refBtn);
+    else headerHost.append(headerDcControl.element);
+  }
+  function syncHeaderDcControl() {
+    if (!headerDcControl) return;
+    const has = Boolean(dcData && ((dcData.nodes && dcData.nodes.length) || (dcData.devices && dcData.devices.length)));
+    headerDcControl.element.hidden = !has;
+    headerDcControl.setAvailable(has);
+    headerDcControl.setConfig(dcConfig);
+  }
   let placedInPlaceCount = 0;
   let pulseTimer = null;
   let rafId = null;
@@ -100,7 +129,7 @@ export function mountSchematicLiveOverlay(canvasHost, { getViewer = null } = {})
     const head = doc.createElement('div');
     head.className = 'cd-dc-tip-head';
     const title = doc.createElement('strong');
-    title.textContent = `${dev.displayName} · DC Operating Point`;
+    title.textContent = `${dev.displayName} · 直流工作点详情`;
     const badge = doc.createElement('span');
     badge.className = `cd-dc-reg is-${dev.region === 'SAT' ? 'ok' : dev.region === 'CUT' ? 'err' : 'warn'}`;
     badge.textContent = dev.region || 'DC';
@@ -287,7 +316,7 @@ export function mountSchematicLiveOverlay(canvasHost, { getViewer = null } = {})
       renderAnnotations();
       return;
     }
-    const ultraCompact = medianSymW < 30;
+    const ultraCompact = medianSymW < 38;
     const placed = [];
 
     // 1. Pin DC Node Voltage badges right next to net labels / wires
@@ -330,8 +359,8 @@ export function mountSchematicLiveOverlay(canvasHost, { getViewer = null } = {})
           (dev.id.length + (callout.region ? callout.region.length + 2 : 0)),
           ...callout.lines.map(l => l.length),
         );
-        const estW = Math.min(182, Math.max(76, Math.round(longest * 5.8 + 16)));
-        const estH = 18 + callout.lines.length * 13;
+        const estW = Math.min(168, Math.max(68, Math.round(longest * 5.4 + 14)));
+        const estH = 16 + callout.lines.length * 12;
         const symScreen = {
           x: offsetX + inst.rect.x,
           y: offsetY + inst.rect.y,
@@ -456,11 +485,13 @@ export function mountSchematicLiveOverlay(canvasHost, { getViewer = null } = {})
     setDcAnnotation(nextData, nextConfig = null) {
       dcData = nextData || null;
       if (nextConfig) dcConfig = { ...dcConfig, ...nextConfig };
+      syncHeaderDcControl();
       renderDcLayer();
     },
     setDcConfig(nextConfig) {
       if (!nextConfig) return;
       dcConfig = { ...dcConfig, ...nextConfig };
+      syncHeaderDcControl();
       renderDcLayer();
     },
     refreshDcLayout() {
@@ -477,6 +508,7 @@ export function mountSchematicLiveOverlay(canvasHost, { getViewer = null } = {})
       svgObserver?.disconnect?.();
       hostChildObserver?.disconnect?.();
       hostResizeObserver?.disconnect?.();
+      headerDcControl?.destroy?.();
       dcLayer.remove();
       dcTooltip.remove();
       hud.remove();

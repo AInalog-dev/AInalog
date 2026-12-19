@@ -51,7 +51,7 @@ export const DC_ANNOTATE_PRESETS = Object.freeze({
     showRoGain: false,
   }),
   full: Object.freeze({
-    label: '完整 Virtuoso OP',
+    label: '完整工作点参数',
     enabled: true,
     showNodes: true,
     showRegion: true,
@@ -315,21 +315,19 @@ export function formatDeviceCallout(dev, config, { ultraCompact = false } = {}) 
     : (dev.regionWarn || dev.lowMargin ? 'warn' : 'ok');
 
   const lines = [];
-  const headParts = [];
-  if (config.showRegion && dev.region) headParts.push(dev.region);
-  if (config.showId && Number.isFinite(dev.id_A)) headParts.push(`Id ${fmtEngUnit(Math.abs(dev.id_A), 'A', 3)}`);
-
   if (ultraCompact) {
-    if (!headParts.length) {
-      if (config.showGm && Number.isFinite(dev.gm_S)) headParts.push(`gm ${fmtEngUnit(dev.gm_S, 'S', 3)}`);
-      else if (config.showBias && Number.isFinite(dev.vgs_V)) headParts.push(`Vgs ${fmtVoltageCompact(dev.vgs_V)}`);
+    const compactParts = [];
+    if (config.showId && Number.isFinite(dev.id_A)) compactParts.push(`Id ${fmtEngUnit(Math.abs(dev.id_A), 'A', 3)}`);
+    if (config.showGm && Number.isFinite(dev.gm_S)) compactParts.push(`gm ${fmtEngUnit(dev.gm_S, 'S', 3)}`);
+    if (!compactParts.length && config.showBias && Number.isFinite(dev.vgs_V)) {
+      compactParts.push(`Vgs ${fmtVoltageCompact(dev.vgs_V)}`);
     }
-    if (!headParts.length) return null;
+    if (!compactParts.length && !(config.showRegion && dev.region)) return null;
     return {
       id: dev.id,
       status,
       region: config.showRegion ? dev.region : '',
-      lines: [headParts.join(' · ')],
+      lines: compactParts.length ? [compactParts.join(' · ')] : [dev.region],
       tooltipRows: buildTooltipRows(dev),
     };
   }
@@ -528,16 +526,25 @@ function overlapArea(a, b) {
 export function pickDeviceCalloutRect(symbolRect, size, { centerX, viewport, placed = [], obstacles = [] }) {
   const gap = 6;
   const cx = symbolRect.x + symbolRect.w / 2;
+  const cy = symbolRect.y + (symbolRect.h - size.h) / 2;
   const preferLeft = cx < centerX;
+  const outX = preferLeft ? symbolRect.x - size.w - gap : symbolRect.x + symbolRect.w + gap;
+  const inX = preferLeft ? symbolRect.x + symbolRect.w + gap : symbolRect.x - size.w - gap;
+  const outSide = preferLeft ? 'left' : 'right';
+  const inSide = preferLeft ? 'right' : 'left';
+  const farOutX = preferLeft ? symbolRect.x - size.w - gap * 3.5 : symbolRect.x + symbolRect.w + gap * 3.5;
+
   const candidates = [
-    preferLeft
-      ? { x: symbolRect.x - size.w - gap, y: symbolRect.y + (symbolRect.h - size.h) / 2, side: 'left' }
-      : { x: symbolRect.x + symbolRect.w + gap, y: symbolRect.y + (symbolRect.h - size.h) / 2, side: 'right' },
+    { x: outX, y: cy, side: outSide },
     { x: cx - size.w / 2, y: symbolRect.y + symbolRect.h + gap, side: 'bottom' },
-    preferLeft
-      ? { x: symbolRect.x + symbolRect.w + gap, y: symbolRect.y + (symbolRect.h - size.h) / 2, side: 'right' }
-      : { x: symbolRect.x - size.w - gap, y: symbolRect.y + (symbolRect.h - size.h) / 2, side: 'left' },
+    { x: inX, y: cy, side: inSide },
     { x: cx - size.w / 2, y: symbolRect.y - size.h - gap, side: 'top' },
+    { x: outX, y: symbolRect.y - size.h * 0.55, side: outSide },
+    { x: outX, y: symbolRect.y + symbolRect.h - size.h * 0.45, side: outSide },
+    { x: preferLeft ? symbolRect.x - size.w * 0.78 : symbolRect.x + symbolRect.w - size.w * 0.22, y: symbolRect.y + symbolRect.h + gap, side: 'bottom' },
+    { x: preferLeft ? symbolRect.x - size.w * 0.78 : symbolRect.x + symbolRect.w - size.w * 0.22, y: symbolRect.y - size.h - gap, side: 'top' },
+    { x: farOutX, y: cy, side: outSide },
+    { x: inX, y: symbolRect.y + symbolRect.h - size.h * 0.4, side: inSide },
   ];
 
   const vw = viewport?.width || 1200;
@@ -548,19 +555,25 @@ export function pickDeviceCalloutRect(symbolRect, size, { centerX, viewport, pla
   candidates.forEach((cand, idx) => {
     const rect = { x: cand.x, y: cand.y, w: size.w, h: size.h };
     let penalty = idx * 4;
-    if (rect.x < 4) penalty += (4 - rect.x) * 40;
-    if (rect.y < 4) penalty += (4 - rect.y) * 40;
-    if (rect.x + rect.w > vw - 4) penalty += (rect.x + rect.w - (vw - 4)) * 40;
-    if (rect.y + rect.h > vh - 4) penalty += (rect.y + rect.h - (vh - 4)) * 40;
-    for (const p of placed) penalty += overlapArea(rect, p) * 5;
-    for (const obs of obstacles) penalty += overlapArea(rect, obs) * 1.6;
+    if (rect.x < 4) penalty += (4 - rect.x) * 45;
+    if (rect.y < 4) penalty += (4 - rect.y) * 45;
+    if (rect.x + rect.w > vw - 4) penalty += (rect.x + rect.w - (vw - 4)) * 45;
+    if (rect.y + rect.h > vh - 4) penalty += (rect.y + rect.h - (vh - 4)) * 45;
+    for (const p of placed) penalty += overlapArea(rect, p) * 14;
+    for (const obs of obstacles) penalty += overlapArea(rect, obs) * 2.2;
     if (penalty < bestPenalty) {
       bestPenalty = penalty;
       best = { ...rect, side: cand.side };
     }
   });
 
-  return best;
+  const maxX = Math.max(4, vw - size.w - 4);
+  const maxY = Math.max(4, vh - size.h - 4);
+  return {
+    ...best,
+    x: Math.max(4, Math.min(maxX, best.x)),
+    y: Math.max(4, Math.min(maxY, best.y)),
+  };
 }
 
 /**
@@ -646,7 +659,7 @@ export function createDcAnnotateControl(doc, {
     const head = doc.createElement('div');
     head.className = 'cd-dc-pop-head';
     const title = doc.createElement('strong');
-    title.textContent = '原理图 DC 标注 (Virtuoso)';
+    title.textContent = '原理图直流工作点标注';
     const closeBtn = doc.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'cd-dc-pop-close';
@@ -703,7 +716,7 @@ export function createDcAnnotateControl(doc, {
     } else {
       const anyField = DC_FIELD_DEFS.some(f => state[f.key]);
       if (anyField) {
-        const matched = Object.entries(DC_PRESETS).find(([id, p]) => (
+        const matched = Object.entries(DC_ANNOTATE_PRESETS).find(([id, p]) => (
           id !== 'off' && DC_FIELD_DEFS.every(f => Boolean(state[f.key]) === Boolean(p[f.key]))
         ));
         emit({ ...state, enabled: true, preset: matched ? matched[0] : 'custom' });

@@ -317,7 +317,7 @@
   color: var(--cd-muted, #60767e);
 }
 
-.cg-onb-btn-ghost:hover {
+.cg-onb-btn-ghost:hover:not(:disabled) {
   background: var(--cd-surface-hover, #e8f3ee);
   color: var(--cd-ink, #162831);
 }
@@ -328,17 +328,20 @@
   color: var(--cd-ink, #162831);
 }
 
-.cg-onb-btn-secondary:hover {
+.cg-onb-btn-secondary:hover:not(:disabled) {
   background: var(--cd-surface-hover, #e8f3ee);
 }
 
 .cg-onb-btn-primary {
   background: var(--cd-accent, #178868);
+  border-color: var(--cd-accent, #178868);
   color: #ffffff;
 }
 
-.cg-onb-btn-primary:hover {
+.cg-onb-btn-primary:hover:not(:disabled) {
   background: var(--cd-accent-hover, #126f54);
+  border-color: var(--cd-accent-hover, #126f54);
+  color: #ffffff;
 }
 
 @media (max-width: 680px) {

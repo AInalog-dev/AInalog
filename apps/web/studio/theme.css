@@ -6,28 +6,28 @@
  */
 :root {
   /* Core surfaces */
-  --cd-shell: #ecf2ef;
+  --cd-shell: #e8f0ec;
   --cd-surface: #ffffff;
-  --cd-surface-subtle: #f5f9f7;
-  --cd-surface-inset: #eff5f2;
-  --cd-surface-hover: #e8f3ee;
-  --cd-surface-active: #dff0e8;
+  --cd-surface-subtle: #f4f8f6;
+  --cd-surface-inset: #edf3f0;
+  --cd-surface-hover: #e6f2ec;
+  --cd-surface-active: #dceee5;
 
   /* Ink & typography */
-  --cd-ink: #162831;
-  --cd-ink-2: #3c545d;
-  --cd-muted: #60767e;
-  --cd-subtle: #83979f;
-  --cd-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Segoe UI', system-ui, sans-serif;
+  --cd-ink: #14262f;
+  --cd-ink-2: #385059;
+  --cd-muted: #5d737c;
+  --cd-subtle: #80949c;
+  --cd-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Microsoft YaHei UI', 'Segoe UI', system-ui, sans-serif;
   --cd-font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace;
 
   /* Borders & shadows */
-  --cd-line: #d8e3dd;
-  --cd-line-soft: #e6efea;
-  --cd-line-strong: #b7ccc1;
-  --cd-shadow-panel: 0 1px 2px rgba(18, 38, 32, 0.045), 0 0 0 1px rgba(18, 38, 32, 0.02);
-  --cd-shadow-float: 0 18px 46px rgba(15, 34, 28, 0.17), 0 4px 12px rgba(15, 34, 28, 0.07);
-  --cd-shadow-pop: 0 10px 30px rgba(15, 34, 28, 0.14);
+  --cd-line: #d3e0d9;
+  --cd-line-soft: #e3ece7;
+  --cd-line-strong: #b2c8bc;
+  --cd-shadow-panel: 0 1px 3px rgba(16, 36, 30, 0.05), 0 0 0 1px rgba(16, 36, 30, 0.02);
+  --cd-shadow-float: 0 20px 48px rgba(14, 32, 26, 0.18), 0 4px 14px rgba(14, 32, 26, 0.08);
+  --cd-shadow-pop: 0 12px 32px rgba(14, 32, 26, 0.15);
 
   /* Brand & semantic accents */
   --cd-accent: #178868;
@@ -57,6 +57,41 @@
   --cd-radius-pill: 999px;
 }
 
+/* Isolate explicit Studio Light/Dark theme from OS prefers-color-scheme so native form controls never invert */
+:root:has(body.ic-studio:not([data-background="dark"])),
+body.ic-studio:not([data-background="dark"]) {
+  color-scheme: light;
+  --panel: var(--cd-surface);
+  --bg: var(--cd-surface-subtle);
+  --fg: var(--cd-ink);
+  --muted: var(--cd-muted);
+  --line: var(--cd-line);
+  --hover: var(--cd-surface-hover);
+  --tab: var(--cd-surface);
+  --accent: var(--cd-accent);
+  --error: var(--cd-err);
+  --warning: var(--cd-warn);
+  --hint: var(--cd-accent);
+  --out-of-scope: #edf2ef;
+  --netlist-background: #fcfdfc;
+  --netlist-text: #14262f;
+  --netlist-rnl: #e8f7f0;
+  --syn-comment: #64757d;
+  --syn-marker: #97a6ad;
+  --syn-keyword: #6d28d9;
+  --syn-string: #0e7490;
+  --syn-number: #0f766e;
+  --syn-host: #1d4ed8;
+  --syn-def: #3730a3;
+  --syn-local: #15803d;
+  --syn-param: #4c51bf;
+  --syn-inst: #1d4ed8;
+  --syn-directive: #b91c1c;
+}
+:root:has(body.ic-studio[data-background="dark"]) {
+  color-scheme: dark;
+}
+
 /* Harmonize host & RNL shell variables without touching SVG circuit ink */
 body.ic-studio.ic-dockview {
   font-family: var(--cd-font-sans);
@@ -81,6 +116,7 @@ body.ic-studio.ic-dockview {
   --grid-major: #dce7e1;
   --grid-axis: #b8cac1;
   --netlist-background: #fcfdfc;
+  --netlist-text: #14262f;
   --netlist-rnl: #e8f7f0;
 }
 
@@ -153,6 +189,14 @@ body.ic-studio.ic-dockview[data-background="dark"] {
   --netlist-rnl: #173028;
 }
 
+/* Consistent form control color-scheme & crisp checkbox/radio accent */
+body.ic-studio :is(input, select, textarea) {
+  color-scheme: inherit;
+}
+body.ic-studio :is(input[type="checkbox"], input[type="radio"]) {
+  accent-color: var(--cd-accent);
+}
+
 /* Consistent focus ring across all workbench controls */
 body.ic-studio :is(button, input, select, textarea, summary, a):focus-visible {
   outline: 2px solid var(--cd-accent);
@@ -165,7 +209,8 @@ body.ic-studio * {
   scrollbar-color: rgba(96, 118, 126, 0.28) transparent;
 }
 body.ic-studio.dark *,
-body.ic-studio[data-theme="dark"] * {
+body.ic-studio[data-theme="dark"] *,
+body.ic-studio[data-background="dark"] * {
   scrollbar-color: rgba(148, 175, 188, 0.34) transparent;
 }
 body.ic-studio ::-webkit-scrollbar {
@@ -180,7 +225,8 @@ body.ic-studio ::-webkit-scrollbar-thumb {
   border-radius: 999px;
 }
 body.ic-studio.dark ::-webkit-scrollbar-thumb,
-body.ic-studio[data-theme="dark"] ::-webkit-scrollbar-thumb {
+body.ic-studio[data-theme="dark"] ::-webkit-scrollbar-thumb,
+body.ic-studio[data-background="dark"] ::-webkit-scrollbar-thumb {
   background: rgba(148, 175, 188, 0.32);
 }
 body.ic-studio ::-webkit-scrollbar-thumb:hover {

@@ -46,6 +46,7 @@ import {createLibraryBridge} from '../remote/library-bridge.js';
 import {openSpiceOwlRunWaveforms,extractSpiceOwlRunDcData} from '../remote/spiceowl-waveforms.js';
 import {mountSpiceOwlPanel} from '../../../modules/simulation/spiceowl-panel.js';
 import {mountMultiStripView} from '../../../modules/waveforms/strips.js';
+import {extractDcAnnotationData} from '../../../modules/waveforms/dc-annotation.js';
 import {dispatchSchematicProbe} from '../../../modules/waveforms/probe-dispatch.js';
 import {applyDesignVariableEdit,createLiveCoDesignSync,normalizeScopeKey,parseDesignVariables,resolveTrajectoryScope} from '../../../modules/workspace/live-sync.js';
 import {buildFiveTOtaSeedState,createLocalCircuitVcsStore} from '../../../modules/workspace/circuit-vcs.js';
@@ -108,7 +109,7 @@ export async function mountStudio({ui:providedUI}={}) {
   const brand=document.querySelector('.studio-brand');
   brand.replaceChildren();const image=document.createElement('img');image.src=new URL('../branding/ainalog.svg',import.meta.url);image.alt='';const brandLabel=document.createElement('span');brandLabel.innerHTML='<em class="brand-ai">AI</em>nalog';brand.append(image,brandLabel);
   $('studio-project').replaceChildren(new Option('5T-OTA · 五管跨导运放','five-t-ota'));$('studio-project').disabled=true;
-  $('studio-entry').replaceChildren(new Option('RNL 原理图 (0.18µm BSIM3)','five-t-ota'));$('studio-entry').disabled=true;
+  $('studio-entry').replaceChildren(new Option('原理图 (0.18µm CMOS)','five-t-ota'));$('studio-entry').disabled=true;
   $('studio-run').replaceChildren(new Option('ngspice-47 · v2 优化版','ota-5t-ngspice-v2'));$('studio-run').disabled=true;
   $('studio-identity').textContent='网页模式';$('studio-identity').className='demo-badge';
   const repository=document.createElement('a');repository.href=REPO;repository.target='_blank';repository.rel='noopener';repository.className='demo-link';repository.title='打开 AInalog GitHub 仓库';repository.setAttribute('aria-label','GitHub');repository.innerHTML='<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>';$('studio-toolbar').append(repository);
@@ -238,8 +239,8 @@ export async function mountStudio({ui:providedUI}={}) {
     }
     return {
       label:'5T-OTA · 五管跨导运放',
-      badge:'ngspice-47 实跑',
-      meta:'0.18 µm BSIM3v3 对称五管 OTA，已验证 AC/TRAN/DC/CMRR/PSRR/Noise 全套指标；可同步到 SpiceOwl 跑商业 PDK。',
+      badge:'ngspice-47 实测',
+      meta:'0.18 µm BSIM3v3 对称五管 OTA，已完成 AC / TRAN / DC / CMRR / PSRR / 噪声全项验证；可同步至远端商业 PDK 复核。',
       entryPayload:{
         project_id:'five-t-ota',
         project_name:'5T-OTA 五管跨导运放',
@@ -472,7 +473,17 @@ export async function mountStudio({ui:providedUI}={}) {
   });
   window.addEventListener('pagehide',()=>{clearTimeout(panelReportTimer);stopTitleGuard?.();offPanelLayout?.();workflowOverlay?.destroy();liveSync?.destroy();schematicOverlay?.destroy();offConnectorState?.();spiceowlPanel?.destroy();host.spiceowl?.destroy();verilogaJump?.destroy();verilogaPanel?.destroy();importedLayoutActions?.destroy();projectImporter?.destroy();workspaceHub?.destroy();aiLoader?.dispose();versionLoader?.dispose();},{once:true});
   let waveModule=null,waveMountTask=null;
-  schematicOverlay=mountSchematicLiveOverlay(document.getElementById('canvas')||document.getElementById('app'));
+  schematicOverlay=mountSchematicLiveOverlay(document.getElementById('canvas')||document.getElementById('app'),{
+    headerHost:$('studio-provenance'),
+    onDcConfigChange:cfg=>{
+      multiStripMount?.setDcConfig?.(cfg);
+      waveformMount?.setDcConfig?.(cfg);
+    },
+  });
+  if(otaResults){
+    const seedDc=extractDcAnnotationData(otaResults);
+    if(seedDc)schematicOverlay.setDcAnnotation(seedDc);
+  }
   host.setSchematicDcAnnotation=(data,config)=>schematicOverlay.setDcAnnotation(data,config);
   host.setSchematicDcConfig=config=>schematicOverlay.setDcConfig(config);
   host.getSchematicDcState=()=>schematicOverlay.getDcState();
@@ -1196,7 +1207,7 @@ export async function mountStudio({ui:providedUI}={}) {
     if(schematicEditor){schematicEditor.openSourceEditor();return;}
     const area=document.createElement('textarea');area.readOnly=true;area.value=activeLibrary?activeLibrary.bundle.text:importedProject?importedProject.text:source;dialog(activeLibrary?activeLibrary.cell.name+' · '+formatViewLabel(activeLibrary.view):importedProject?importedProject.label:'当前网表源码',area);
   }
-  function showGuide(){const e=document.createElement('div');e.className='demo-section';e.innerHTML=`<p><strong>AInalog 网页工作台</strong>提供完整的原理图（RNL）、电路库、波形探针、远端 SSH 仿真（SpiceOwl）与 AI 助手（Codex / Claude / Gemini / ACP / MCP）动态多窗协作体验。</p><p><strong>免安装功能</strong>：直接浏览电路库、查看与编辑原理图、点选参考波形并体验游标测量。</p><p><strong>复用本机 SpiceOwl Connector</strong>：AInalog 直接复用 <strong>SpiceOwl Connector</strong>（<code>127.0.0.1:8765</code> / <code>spiceowl://start</code>），无需额外下载第二套连接器。装过 SpiceOwl 连接器的电脑点顶栏「连接本机」即可直接授权秒连。</p><p><a href="https://spiceowl-dev.github.io/spiceowl/workflow.html" target="_blank" rel="noopener">SpiceOwl Connector 安装与使用说明 ↗</a></p>`;dialog('AInalog 使用说明',e);}
+  function showGuide(){const e=document.createElement('div');e.className='demo-section';e.innerHTML=`<p><strong>AInalog 模拟与混合信号设计工作台</strong>集成了交互式原理图编辑、多层级电路库浏览、示波器级波形与直流工作点标注、远端 EDA 仿真与 AI 辅助设计功能。</p><p><strong>开箱即用</strong>：无需安装即可浏览多层级电路库、编辑原理图器件与连线、使用探针与游标测量仿真波形。</p><p><strong>连接本机服务</strong>：点击顶栏「连接本机」即可关联本机 SpiceOwl 服务，解锁远端服务器仿真提交、Virtuoso 电路库直读与 AI 协同设计。</p><p><a href="https://spiceowl-dev.github.io/spiceowl/workflow.html" target="_blank" rel="noopener">查看安装与连接指南 ↗</a></p>`;dialog('关于 AInalog',e);}
   $('studio-source-button').disabled=false;
   $('studio-source-button').onclick=showSource;
   verilogaPanel=mountVerilogAPanel({
@@ -1442,6 +1453,7 @@ export async function mountStudio({ui:providedUI}={}) {
     },
     getPdkSession:()=>null,
     onOpenPdkSetup:()=>{showSpiceOwl({page:'hosts'});},
+    onFit:()=>command('fit'),
     isProbeActive:()=>mode!=='none',
     isVerilogAInstance:(objIndex,{doc:activeDoc,levelIndex})=>{
       const info=extractInstanceMaster(activeDoc,levelIndex,objIndex);
@@ -1482,6 +1494,12 @@ export async function mountStudio({ui:providedUI}={}) {
   register({id:'edit.undo',menu:'edit',label:'撤销',enabled:()=>Boolean(schematicEditor?.canUndo?.()),run:()=>schematicEditor?.undo()});
   register({id:'edit.redo',menu:'edit',label:'重做',enabled:()=>Boolean(schematicEditor?.canRedo?.()),run:()=>schematicEditor?.redo()});
   register({id:'edit.insert_instance',menu:'edit',label:'插入器件…',enabled:()=>Boolean(doc),run:()=>schematicEditor?.openInstancePicker()});
+  register({id:'edit.wire',menu:'edit',label:'正交连线',enabled:()=>Boolean(doc),run:()=>schematicEditor?.startWireMode()});
+  register({id:'edit.move',menu:'edit',label:'移动器件',enabled:()=>Boolean(doc),run:()=>schematicEditor?.startMoveMode()});
+  register({id:'edit.rotate',menu:'edit',label:'旋转器件',enabled:()=>Boolean(doc&&schematicEditor?.hasSelectedInstance?.()),run:()=>schematicEditor?.rotateSelected()});
+  register({id:'edit.label_net',menu:'edit',label:'网络标号…',enabled:()=>Boolean(doc),run:()=>schematicEditor?.startLabelMode()});
+  register({id:'edit.properties',menu:'edit',label:'器件属性…',enabled:()=>Boolean(doc&&schematicEditor?.hasSelectedInstance?.()),run:()=>schematicEditor?.openPropertiesDialog()});
+  register({id:'edit.delete',menu:'edit',label:'删除选中器件',enabled:()=>Boolean(doc&&schematicEditor?.hasSelectedInstance?.()),run:()=>schematicEditor?.deleteSelected()});
   register({id:'project.save_pr',menu:'project',label:'提交 Pull Request…',run:()=>schematicEditor?.openSavePr()});
   register({id:'help.schematic_shortcuts',menu:'help',label:'原理图快捷键…',run:()=>schematicEditor?.showShortcutsHelp()});
   let nextOpenSkipConfirm=false;
@@ -1825,9 +1843,9 @@ export async function mountStudio({ui:providedUI}={}) {
       const opened=await openSource(referenceSource(source),false,undefined,false,null,null,true);
       if(!opened||!doc||doc.failed||doc.diagnostics.some(d=>d.severity==='error'))throw Error('5T-OTA schematic failed to compile');
       activeLibrary=null;importedProject=null;context={project:{id:'five-t-ota',sourceCommit:null},run:{runId:RUN},selection:null,loading:false,loadState:'ready',file:{path:PATH,currentTextSha256:hash,dirty:false},geometry:{bundleCommit:null,manifestSha256:hash,sourceMatch:true,state:'ready'}};
-      $('studio-project').replaceChildren(new Option('5T-OTA · 五管跨导运放','five-t-ota'));$('studio-entry').replaceChildren(new Option('RNL 原理图 (0.18µm BSIM3)','five-t-ota'));$('studio-run').replaceChildren(new Option('ngspice-47 · v2 优化版',RUN));
+      $('studio-project').replaceChildren(new Option('5T-OTA · 五管跨导运放','five-t-ota'));$('studio-entry').replaceChildren(new Option('原理图 (0.18µm CMOS)','five-t-ota'));$('studio-run').replaceChildren(new Option('ngspice-47 · v2 优化版',RUN));
       liveSync.setProjectScope(INITIAL_REF_SCOPE);
-      $('studio-native-note').textContent='5T-OTA 五管跨导运放 · 对称 RNL 原理图 · ngspice-47 实跑验证 (AC/TRAN/DC/Noise)';switching=false;renderSimulationPage();emit();if(ui.slots.waveforms.isVisible())await mountReferenceWaves();fit();ui.slots.schematic?.setVisible(true);if(opts?.viewId==='symbol'){setSidebar(true);setPane('symbol');}syncAvailableVerilogA();verilogaJump?.clear();schematicSidebar?.refresh();schematicEditor?.resetBaselines();importedLayoutActions?.update();syncActiveCircuitToSpiceOwl();void reportSchematicStatus({layoutMode:'reference',actionRevision:Number(opts?.actionRevision)||0});return true;
+      $('studio-native-note').textContent='5T-OTA 五管跨导运放 · 0.18µm CMOS · ngspice-47 实测验证 (AC / TRAN / DC / 噪声)';switching=false;renderSimulationPage();emit();if(otaResults){const seedDc=extractDcAnnotationData(otaResults);if(seedDc)schematicOverlay.setDcAnnotation(seedDc);}if(ui.slots.waveforms.isVisible())await mountReferenceWaves();fit();ui.slots.schematic?.setVisible(true);if(opts?.viewId==='symbol'){setSidebar(true);setPane('symbol');}syncAvailableVerilogA();verilogaJump?.clear();schematicSidebar?.refresh();schematicEditor?.resetBaselines();importedLayoutActions?.update();syncActiveCircuitToSpiceOwl();void reportSchematicStatus({layoutMode:'reference',actionRevision:Number(opts?.actionRevision)||0});return true;
     }catch(error){context={...context,run:null,selection:null,loading:false,loadState:'error'};emit();$('studio-native-note').textContent='5T-OTA 示例加载失败';throw error;}
     finally{switching=false;ui.setNativeState({loading:false,hidden:false});}
   }
@@ -2092,7 +2110,7 @@ export async function mountStudio({ui:providedUI}={}) {
   setPane('files');setBackground('light',{persist:false});
   await openSource(referenceSource(source),false);
   if(!doc||doc.failed||doc.diagnostics.some(d=>d.severity==='error'))throw Error('5T-OTA schematic failed to compile');
-  fit();schematicSidebar?.refresh();schematicEditor?.resetBaselines();ui.setNativeState({loading:false,hidden:false});$('studio-native-note').textContent='5T-OTA 五管跨导运放 · 对称 RNL 原理图 · ngspice-47 实跑验证 (AC/TRAN/DC/Noise)';
+  fit();schematicSidebar?.refresh();schematicEditor?.resetBaselines();ui.setNativeState({loading:false,hidden:false});$('studio-native-note').textContent='5T-OTA 五管跨导运放 · 0.18µm CMOS · ngspice-47 实测验证 (AC / TRAN / DC / 噪声)';
   document.body.dataset.studioState='ready';
   if(loadSpiceOwlSession(window.sessionStorage)){
     void host.spiceowlConnector.tryRestoreSession().then(restored=>{
