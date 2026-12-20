@@ -2206,6 +2206,32 @@ export async function mountStudio({ui:providedUI}={}) {
   await openSource(referenceSource(source),false);
   if(!doc||doc.failed||doc.diagnostics.some(d=>d.severity==='error'))throw Error('5T-OTA schematic failed to compile');
   fit();schematicSidebar?.refresh();schematicEditor?.resetBaselines();ui.setNativeState({loading:false,hidden:false});$('studio-native-note').textContent='5T-OTA 五管跨导运放 · 对称 RNL 原理图 · ngspice-47 实跑验证 (AC/TRAN/DC/Noise)';
+  {
+    const canvasEl=document.getElementById('canvas');
+    let schematicNeedsFit=!(canvasEl&&canvasEl.clientWidth>60&&canvasEl.clientHeight>60);
+    const refitWhenSized=()=>{
+      if(!schematicNeedsFit||!canvasEl)return;
+      if(canvasEl.clientWidth>60&&canvasEl.clientHeight>60){
+        schematicNeedsFit=false;
+        requestAnimationFrame(()=>{try{fit();}catch{}});
+      }
+    };
+    ui.slots.schematic?.onVisibility?.(visible=>{
+      if(!visible)return;
+      if(schematicNeedsFit){
+        requestAnimationFrame(()=>requestAnimationFrame(refitWhenSized));
+      }
+    });
+    if(schematicNeedsFit&&canvasEl&&typeof ResizeObserver==='function'){
+      const fitRo=new ResizeObserver(()=>{
+        if(canvasEl.clientWidth>60&&canvasEl.clientHeight>60){
+          fitRo.disconnect();
+          refitWhenSized();
+        }
+      });
+      fitRo.observe(canvasEl);
+    }
+  }
   mountSchematicAnnotator({
     drawingHost:document.querySelector('main.drawing'),
     notify:ui.notify,
