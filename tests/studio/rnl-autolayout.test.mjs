@@ -249,6 +249,7 @@ test('library sanitization, Agent layout prompt, and generated-block stripping b
   });
   assert.match(prompt,/RNL 0\.3/);
   assert.match(prompt,/amp\.scs/);
+  assert.match(prompt,/instance_path.*read_source.*design_sha256/);
 
   const prep=preparePlainNetlistForSolver('V1 (in 0) vsource dc=1\nR1 (in out) resistor r=1k\n',{fileName:'a.scs'});
   assert.match(prep.text.split('\n')[0],/^\/\//,'Line 1 must stay a comment for Spectre/RNL');

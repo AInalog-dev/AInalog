@@ -21,6 +21,7 @@ export { buildSpiceOwlEmbedUrl } from './spiceowl-helpers.js';
 export function mountSpiceOwlPanel(container, {
   adapter,
   getActiveCircuit = () => null,
+  waitForWorktree = null,
   circuitActions = null,
   onRequireConnector = null,
   onAskAgent = null,
@@ -320,6 +321,7 @@ export function mountSpiceOwlPanel(container, {
       onRequireConnector?.('同步电路到 SpiceOwl 仿真');
       return false;
     }
+    try{await waitForWorktree?.();}catch(error){notify(error.message,{kind:'error'});return false;}
     const circuit = getActiveCircuit?.();
     const payload = circuit?.entryPayload;
     if (!payload || !payload.netlist_text) {

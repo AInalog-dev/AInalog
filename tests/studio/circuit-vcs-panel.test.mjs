@@ -314,5 +314,31 @@ test('AI protocol maps rollback_version & vcs_updated patches and suppresses noi
 
   const prefix = buildChipDockContextPrefix({ label: '5T-OTA' });
   assert.match(prefix, /5T-OTA/);
+  assert.doesNotMatch(prefix, /受管工作树/);
+  const managed = buildChipDockContextPrefix({entryPayload:{workspace_ref:{
+    library_id:'analog', cell_id:'tb', view_id:'schematic', branch:'draft',
+    base_commit:'base', workspace_revision:'rev', design_sha256:'digest', unrelated:'private',
+  }}});
+  for (const term of ['analog', 'tb', 'draft', 'rev', 'digest', 'workspace_status', 'read_design', 'impact']) {
+    assert.ok(managed.includes(term), term);
+  }
+  assert.doesNotMatch(managed, /private/);
   assert.doesNotMatch(prefix, /spiceowl-circuit-vcs-ci|rollback_version|save_tb_ci/);
+});
+
+test('offline revisions never infer CI data and reject ambiguous primary hashes',()=>{
+  const store=createLocalCircuitVcsStore({storage:createMemoryStorage(),
+    seedProvider:()=>buildFiveTOtaSeedState(OTA_SCS,OTA_JSON)});
+  const scope={lib_key:'5t-ota',cell_key:'five_t_ota'};
+  const result=store.runTbCi(scope);
+  assert.equal(result.ci_run.status,'unverified');
+  assert.equal(result.ci_run.run_id,null);
+  assert.equal(result.ci_run.pr_number,null);
+  assert.equal(result.state.pull_requests.at(-1).ci_status,'passed');
+  const save=n=>store.saveSnapshot({...scope,file_name:'top.scs',netlist_text:'include "child.scs"\n',
+    support_files:{'child.scs':'R1 a b '+n+'k\n'}});
+  const first=save(1).revision;
+  save(2);
+  assert.throws(()=>store.rollback({...scope,target:first.source_sha256}),/revision ID/);
+  assert.ok(store.rollback({...scope,target:first.rev_id}).restored.support_files['child.scs'].includes('1k'));
 });

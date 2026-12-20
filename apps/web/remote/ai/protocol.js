@@ -354,6 +354,12 @@ export function buildChipDockContextPrefix(active, wbCtx = null) {
   } else {
     lines.push('[AInalog 工作台上下文]');
   }
+  const ref = active?.entryPayload?.workspace_ref;
+  if (ref) {
+    const {library_id,cell_id,view_id,branch,base_commit,workspace_revision,design_sha256} = ref;
+    lines.push('受管工作树快照 ' + JSON.stringify({library_id,cell_id,view_id,branch,base_commit,workspace_revision,design_sha256}));
+    lines.push('操作前用 read_state 和 workspace_status 核对磁盘草稿。画布编辑取活动 read_source 原文双哈希，apply_changes 取 read_design 的库身份。共享定义改一次，查 impact。');
+  }
   const vars = Array.isArray(wbCtx?.designVariables) ? wbCtx.designVariables : [];
   if (vars.length) {
     lines.push(`当前设计变量：${vars.slice(0, 10).map(v => `${v.name}=${v.value}`).join(', ')}`
