@@ -12,6 +12,80 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def _extract_failure_lines(out, err, *, max_lines=120):
+    """Extract actionable failure diagnostics without truncating away failing test details."""
+    lines = []
+
+    # 1. Node --test spec reporter: include summary + full "failing tests:" block.
+    spec_idx = None
+    for i, line in enumerate(out):
+        if line.strip().endswith('failing tests:'):
+            spec_idx = i
+    if spec_idx is not None:
+        start = spec_idx
+        for back in range(max(0, spec_idx - 12), spec_idx):
+            stripped = out[back].strip()
+            if stripped.startswith(('ℹ tests ', '# tests ', 'tests ')):
+                start = back
+                break
+        lines = out[start:]
+        if err:
+            lines = lines + err[-30:]
+    else:
+        # 2. TAP output: collect every "not ok" block plus trailing summary.
+        tap_blocks = []
+        i = 0
+        while i < len(out):
+            stripped = out[i].lstrip()
+            if stripped.startswith('not ok '):
+                base_indent = len(out[i]) - len(stripped)
+                tap_blocks.append(out[i])
+                i += 1
+                while i < len(out):
+                    nxt = out[i]
+                    nxt_stripped = nxt.lstrip()
+                    nxt_indent = len(nxt) - len(nxt_stripped)
+                    if nxt_stripped == '' or nxt_indent > base_indent:
+                        tap_blocks.append(nxt)
+                        i += 1
+                    else:
+                        break
+            else:
+                i += 1
+        if tap_blocks:
+            summary = []
+            for line in reversed(out):
+                s = line.strip()
+                if s.startswith(('# ', '1..')):
+                    summary.append(line)
+                elif summary:
+                    break
+            summary.reverse()
+            lines = tap_blocks + summary
+            if err:
+                lines = lines + err[-30:]
+        else:
+            # 3. Python unittest failures/tracebacks on stderr.
+            py_start = None
+            for i, line in enumerate(err):
+                if line.startswith(('=' * 20, 'FAIL:', 'ERROR:', 'Traceback (most recent call last):')):
+                    py_start = i
+                    break
+            if py_start is not None:
+                lines = err[py_start:]
+                if out:
+                    lines = out[-20:] + lines
+            else:
+                lines = out[-60:] + err[-60:]
+
+    if len(lines) > max_lines:
+        omitted = len(lines) - max_lines
+        head = max(1, max_lines - 16)
+        tail = max_lines - head - 1
+        lines = lines[:head] + [f'... ({omitted} lines omitted) ...'] + (lines[-tail:] if tail > 0 else [])
+    return lines
+
+
 def _run_step(name, cmd):
     t0 = time.monotonic()
     proc = subprocess.run(
@@ -26,7 +100,7 @@ def _run_step(name, cmd):
     elapsed = round(time.monotonic() - t0, 2)
     out = proc.stdout.strip().splitlines()
     err = proc.stderr.strip().splitlines()
-    return {
+    result = {
         'name': name,
         'ok': proc.returncode == 0,
         'returncode': proc.returncode,
@@ -35,6 +109,9 @@ def _run_step(name, cmd):
         'stdout_tail': out[-12:],
         'stderr_tail': err[-15:],
     }
+    if proc.returncode != 0:
+        result['failure_output'] = _extract_failure_lines(out, err)
+    return result
 
 
 def _collect_node_tests():
@@ -72,6 +149,7 @@ def build_plan(*, suites=None, quick=False, require_node=False):
             'tests/architecture/test_cross_platform.py',
             'tests/architecture/test_links.py',
             'tests/architecture/test_route_ci.py',
+            'tests/architecture/test_run_tests.py',
             'tests/workflow/test_evidence.py',
         ):
             if (ROOT / rel).is_file():
@@ -98,7 +176,7 @@ def build_plan(*, suites=None, quick=False, require_node=False):
         if node:
             node_files = _collect_node_tests()
             if node_files:
-                steps.append(('frontend:node-unit', [node, '--test', *node_files]))
+                steps.append(('frontend:node-unit', [node, '--test', '--test-reporter=spec', *node_files]))
         elif require_node:
             raise RuntimeError('Node.js is required for --suite frontend with --require-node.')
 
@@ -126,7 +204,7 @@ def main(argv=None):
             tag = 'PASS' if res['ok'] else 'FAIL'
             print(f"[{tag}] {res['name']} ({res['seconds']}s)", flush=True)
             if not res['ok']:
-                for line in res['stdout_tail'] + res['stderr_tail']:
+                for line in res.get('failure_output') or (res['stdout_tail'] + res['stderr_tail']):
                     print('  ', line, flush=True)
 
     results.sort(key=lambda r: r['name'])
