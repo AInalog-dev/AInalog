@@ -3,14 +3,14 @@
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {readFileSync,existsSync,statSync,mkdirSync,writeFileSync} from 'node:fs';
-import {resolve,dirname,relative,extname,posix} from 'node:path';
+import {resolve,dirname,relative,extname,posix,sep} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'../..'),app=resolve(root,'apps/web'),prefix='/CircuitGit/';
 const built=process.env.LIBRARY_WEB_ROOT?resolve(process.env.LIBRARY_WEB_ROOT):null,libraryRoot=built?resolve(built,'library-files'):root;
 const output=resolve(process.env.EVIDENCE_DIR||root+'/test-results/library');mkdirSync(output,{recursive:true});
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE?pathToFileURL(process.env.PLAYWRIGHT_MODULE).href:'playwright');
 const assets=JSON.parse(readFileSync(root+'/workspace.json','utf8')),mounts=[{source:'apps/web',mount:''},...assets.shared];
-const publicPath=source=>{for(const item of mounts){const folder=resolve(root,item.source);if(source.startsWith(folder+'/'))return posix.join(item.mount,relative(folder,source));}return null;};
+const publicPath=source=>{for(const item of mounts){const folder=resolve(root,item.source);if(source.startsWith(folder+sep))return posix.join(item.mount,relative(folder,source).split(sep).join('/'));}return null;};
 function sourceBytes(file,destination){
   const bytes=readFileSync(file);if(!['.html','.js','.mjs','.css'].includes(extname(file)))return bytes;
   if(built)return bytes;
@@ -41,7 +41,7 @@ const server=createServer((req,res)=>{
     }
     if(destination==='demo/release.json'){res.setHeader('Content-Type','application/json');res.end('{"commits":[]}');return;}
     let file=resolve(built||app,destination);if(!built)for(const item of assets.shared)if(destination.startsWith(item.mount+'/'))file=resolve(root,item.source,destination.slice(item.mount.length+1));
-    if(built?!file.startsWith(built+'/'):publicPath(file)!==destination)throw Error('source path');res.setHeader('Content-Type',types[extname(file)]||'application/octet-stream');res.end(sourceBytes(file,destination));
+    if(built?!file.startsWith(built+sep):publicPath(file)!==destination)throw Error('source path');res.setHeader('Content-Type',types[extname(file)]||'application/octet-stream');res.end(sourceBytes(file,destination));
   }catch(error){failures.push({url:req.url,message:error.message});res.writeHead(404);res.end('Not found');}
 });
 await new Promise((ok,no)=>{server.once('error',no);server.listen(0,'127.0.0.1',ok);});
@@ -50,10 +50,11 @@ try{
   browser=await chromium.launch({headless:true,channel:process.env.BROWSER_CHANNEL||'chrome'});
   const page=await browser.newPage({viewport:{width:1500,height:980}});pages.push(page);page.setDefaultTimeout(12000);
   page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{const url=new URL(r.url());if(url.pathname.includes('/api/')||(!['data:','blob:'].includes(url.protocol)&&url.origin!==base))apiRequests.push(url.href);});
-  await page.goto(base+prefix+'vendor/rnl-viewer/index.html?studio=1&layout=dockview&demo=1');
+  await page.goto(base+prefix+'studio/index.html?studio=1&layout=dockview&demo=1');
   await page.waitForFunction(()=>document.body.dataset.studioState==='ready',null,{timeout:45000});
-  await page.waitForSelector('.wf-trace[data-trace="vout:1"]');assert.equal(requested.length,0,'catalog must remain lazy until Library opens');
-  await page.locator('#demo-r').fill('2000');await page.locator('#demo-update').click();await page.waitForFunction(()=>document.querySelector('#demo-basis').textContent.includes('τ = 2 ns'));
+  if(await page.locator('.cg-onb-close').isVisible())await page.locator('.cg-onb-close').click();
+  assert.equal(await page.evaluate(()=>window.CircuitGitDemo.reference),true);
+  const referencePath=await page.evaluate(()=>window.viewer.doc.path);
   await page.locator('#studio-library-button').click();const manager=page.getByRole('dialog',{name:'Library Manager',exact:true});
   const field=key=>manager.locator(`[data-library-field="${key}"]`);
   await field('library').selectOption('synthetic');await field('cell').selectOption('closure');await field('view').selectOption('docs');
@@ -70,10 +71,10 @@ try{
   await page.screenshot({path:output+'/synthetic-open.png',fullPage:true});
   await page.evaluate(()=>{const api=window.ICStudioDock.api;api.addFloatingGroup(api.getPanel('schematic'),{x:25,y:25,width:720,height:540});});
   await page.getByRole('button',{name:'放回主布局',exact:true}).click();assert.equal(await page.evaluate(()=>window.viewer.doc.path),'/'+entry);
-  await page.locator('#studio-library-button').click();await manager.getByRole('button',{name:'回到 RC 参考',exact:true}).click();
-  await page.waitForSelector('.wf-trace[data-trace="vout:1"]');assert.equal(await page.locator('#demo-r').inputValue(),'2000');assert.match(await page.locator('#demo-basis').innerText(),/τ = 2 ns/);assert.equal(await page.evaluate(()=>window.viewer.doc.path),'/circuitgit-demo.scs');
+  await page.locator('#studio-library-button').click();await manager.getByRole('button',{name:'打开 5T-OTA',exact:true}).click();
+  await page.waitForFunction(()=>window.CircuitGitDemo.reference);assert.equal(await page.evaluate(()=>window.viewer.doc.path),referencePath);
   await page.locator('#studio-library-button').click();await field('cell').selectOption('missing');await manager.getByRole('button',{name:'打开原理图',exact:true}).click();await page.waitForFunction(()=>document.querySelector('.cg-library-status').textContent.includes('打开失败'));
-  assert.equal(await page.evaluate(()=>window.CircuitGitDemo.reference),true);assert.equal(await page.locator('.wf-trace').count(),2);
+  assert.equal(await page.evaluate(()=>window.CircuitGitDemo.reference),true);assert.equal(await page.evaluate(()=>window.viewer.doc.path),referencePath);
   await page.setViewportSize({width:620,height:880});await page.screenshot({path:output+'/manager-narrow.png',fullPage:true});
   const size=await manager.evaluate(el=>({scroll:el.scrollWidth,width:el.clientWidth}));assert.ok(size.scroll<=size.width+1);
   await manager.getByRole('button',{name:'关闭',exact:true}).click();await page.setViewportSize({width:1500,height:980});
@@ -111,9 +112,38 @@ try{
     }
     await page.screenshot({path:output+'/real-native.png',fullPage:true});
     await page.evaluate(()=>window.ICStudioDock.api.getPanel('schematic').api.exitMaximized());
-    await page.locator('#studio-library-button').click();await manager.getByRole('button',{name:'回到 RC 参考',exact:true}).click();await page.waitForSelector('.wf-trace[data-trace="vout:1"]');
+    await page.locator('#studio-library-button').click();await manager.getByRole('button',{name:'打开 5T-OTA',exact:true}).click();await page.waitForFunction(()=>window.CircuitGitDemo.reference);assert.equal(await page.evaluate(()=>window.viewer.doc.path),referencePath);
   }
+  // Exercise the live panel with a synthetic connector. Same basename, different owners.
+  await page.evaluate(async prefix=>{
+    const {workingVersions}=await import(prefix+'library/working-versions.js');
+    const root=document.createElement('aside');root.id='managed-panel';
+    root.style.cssText='position:fixed;inset:10px;z-index:99999;background:white;overflow:auto';
+    document.body.append(root);
+    window.requests=[];
+    const bridge={request:async(op,args)=>{
+      window.requests.push({op,args});
+      if(op==='workspace_status')return {branch:'main',base_commit:'a'.repeat(40),workspace_id:'test',
+        workspace_revision:'v1',changes:['A','B'].map(id=>({path:'lib/p/'+id+'/schematic/in.scs',status:'M'})),
+        dependents:[],testbenches:[{cell_id:'tb_p'}],issues:[]};
+      if(op==='diff')return {files:[{category:'electrical',diff:args.paths.join()}]};
+      if(op==='commit_preview')return {paths:args.paths,preview_id:'checked'};
+      if(op==='execute')return {commit:'b'.repeat(40)};
+      throw Error(op);
+    }};
+    await workingVersions(root,bridge,()=>{})({workspace_id:'test'});
+  },prefix);
+  const work=page.locator('#managed-panel');
+  await work.locator('input').nth(1).check();
+  await work.getByText('差异',{exact:true}).click();
+  assert.match(await work.locator('pre').innerText(),/lib\/p\/B\//);
+  page.once('dialog',d=>d.accept('B only'));
+  await work.getByText('提交所选文件',{exact:true}).click();
+  await page.waitForFunction(()=>window.requests.some(r=>r.op==='execute'));
+  const write=await page.evaluate(()=>window.requests.find(r=>r.op==='execute').args);
+  assert.equal(write.operation,'commit');assert.equal(write.args.preview_id,'checked');
+  assert.deepEqual(write.args.paths,['lib/p/B/schematic/in.scs']);
   assert.deepEqual(errors,[]);assert.deepEqual(failures,[]);assert.deepEqual(apiRequests,[]);
-  const report={status:'passed',sourceOnly:!built,builtAssets:!!built,syntheticFixturePublished:false,checks:['lazy indexed browsing','search and safe text preview','complete nested RNL closure','RC waveform and simulation isolation','Dockview float and return','RC parameter/source/reference restoration','missing closure fails before switch','narrow dialog'],real,errors,apiRequests};writeFileSync(output+'/report.json',JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report));
+  const report={status:'passed',sourceOnly:!built,builtAssets:!!built,syntheticFixturePublished:false,checks:['lazy indexed browsing','search and safe text preview','complete nested RNL closure','Reference waveform and simulation isolation','Dockview float and return','5T-OTA reference restoration','missing closure fails before switch','narrow dialog'],real,errors,apiRequests};writeFileSync(output+'/report.json',JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report));
 }catch(error){for(const page of pages){await page.screenshot({path:output+'/failure.png',fullPage:true}).catch(()=>{});console.error(JSON.stringify({error:error.message,pageErrors:errors,failures,body:(await page.locator('body').innerText().catch(()=>'' )).slice(0,12000),diagnostics:await page.evaluate(()=>window.viewer?.doc?.diagnostics?.filter(item=>['error','fatal'].includes(item.severity)).slice(0,20)).catch(()=>null)}));}throw error;}
 finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}

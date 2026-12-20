@@ -38,3 +38,41 @@ test('CI reconstructs aliases without reading virtual files and rejects authorit
     inventory.rnl_views[0].aliases={[logical]:'lib/packages/synthetic/absent.scs'};writeFileSync(input,JSON.stringify(inventory));result=command();assert.equal(result.status,1);assert.match(JSON.parse(readFileSync(output,'utf8')).views[0].error,/权威文件/);
   }finally{rmSync(folder,{recursive:true,force:true});}
 });
+
+
+test('diamond references render one definition, retain both raw imports and identify child changes',async()=>{
+  const {projectSource,designHash,wireSource}=await import('../../apps/web/studio/reference-source.js');
+  const {patchSourceSnapshot}=await import('../../apps/web/studio/schematic-editor/source-patch.js');
+  const core=await loadCore(readFileSync(join(root,'apps/web/vendor/rnl-viewer/core/rnl_runtime_wasm.wasm')));
+  const header='// test\nsimulator lang=spectre\n';
+  const snapshot={
+    '/top.scs':header+'include "A.scs"\ninclude "B.scs"\nX1 (a b) A\nX2 (a b) B\n',
+    '/C.scs':header+'subckt C p n\nR1 (p n) resistor r=1k\nends C\n',
+  };
+  for(const n of ['A','B'])snapshot['/'+n+'.scs']=header+'include "C.scs"\nsubckt '+n+' p n\nXC (p n) C\nends '+n+'\n';
+  const source=projectSource({path:'/top.scs',snapshot});
+  const doc=core.build({entry:source.path,files:source.snapshot,auto_include:false});
+  assert.deepEqual(doc.levels.map(l=>l.title),['top.scs','C','A','B']);
+  assert.equal(doc.diagnostics.filter(x=>x.severity==='error').length,0);
+  const {nextSource}=patchSourceSnapshot(source,{targetPath:'/C.scs',fileIndex:2,nextText:snapshot['/C.scs'].replace('1k','2k')});
+  const before=wireSource(source),after=wireSource(nextSource);
+  assert.equal(before.netlist_text,after.netlist_text);
+  assert.equal(after.support_files['B.scs'],snapshot['/B.scs']);
+  const design=await designHash(before.netlist_text,before.support_files);
+  const changed=await designHash(after.netlist_text,after.support_files);
+  assert.notEqual(design,changed);
+  const {buildOnboardingProbeManifest}=await import('../../modules/waveforms/onboarding-probe.js');
+  const hash=await designHash(before.netlist_text);
+  const bindings={
+    'input.scs':{children:{X1:'A.scs',X2:'B.scs'}},
+    'A.scs':{children:{XC:'C.scs'}},'B.scs':{children:{XC:'C.scs'}},
+    'C.scs':{cell:'C',nets:['p','n'],instances:['R1']},
+  };
+  const signals=['X1.XC.p','X2.XC.p','X3.XC.p'].map(id=>({id,status:'available',unit:'V',psf_name:id}));
+  const manifest=designSha256=>buildOnboardingProbeManifest({bindings,catalog:{signals},
+    scope:{source_sha256:hash,design_sha256:design},
+    hostContext:{file:{path:source.path,currentTextSha256:hash,designSha256}}});
+  assert.deepEqual(manifest(design).objects.map(o=>o.selector.occurrence_path),[['X1','XC'],['X2','XC']]);
+  assert.equal(manifest(changed).status,'unmapped');
+  assert.throws(()=>projectSource({path:'/top.scs',snapshot:{...snapshot,'/C.scs':'include "A.scs"'}}),/循环/);
+});

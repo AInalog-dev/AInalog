@@ -309,6 +309,7 @@ export function createSpiceOwlAdapter({
           ...(payload || {}),
         };
         delete body.parent_origin;
+        if(body.workspace_ref){delete body.netlist_text;delete body.support_files;}
         if (!body.netlist_text && typeof body.text === 'string') {
           body.netlist_text = body.text;
           delete body.text;

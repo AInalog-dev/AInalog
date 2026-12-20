@@ -508,6 +508,7 @@ export function addInstance(text,{
   place=true,
   symbol=true,
   placePriority='',
+  inheritSymbol=false,
 }={}){
   const parsed=parseEditableScope(text,scopeName);
   const lines=[...parsed.lines];
@@ -579,7 +580,7 @@ export function addInstance(text,{
   const nextLines=[...reparsed.lines];
   const symName=symbolId||`%cg_sym_${String(model).replace(/[^A-Za-z0-9_]/g,'_')}`;
   const rnlStmts=[];
-  if(symbol){
+  if(symbol&&!inheritSymbol){
     if(!reparsed.symbols.has(symName)){
       rnlStmts.push(symbolDef||buildBlockSymbolDef(symName,model,ports));
     }
