@@ -1936,7 +1936,21 @@ export async function mountStudio({ui:providedUI}={}) {
   await openSource(referenceSource(source),false);
   if(!doc||doc.failed||doc.diagnostics.some(d=>d.severity==='error'))throw Error('5T-OTA schematic failed to compile');
   fit();schematicSidebar?.refresh();schematicEditor?.resetBaselines();ui.setNativeState({loading:false,hidden:false});$('studio-native-note').textContent='5T-OTA 五管跨导运放 · 对称 RNL 原理图 · ngspice-47 实跑验证 (AC/TRAN/DC/Noise)';
-  mountSchematicAnnotator({drawingHost:document.querySelector('main.drawing'),notify:ui.notify});
+  mountSchematicAnnotator({
+    drawingHost:document.querySelector('main.drawing'),
+    notify:ui.notify,
+    onSendToAi:async prompt=>{
+      ui.slots.ai.setVisible(true);
+      const ai=await aiLoader.ensure().catch(()=>null);
+      if(ai?.queueDraft){
+        ai.queueDraft({prompt});
+        ui.notify('已将原理图批注填入 AI 对话框，按回车即可让 Agent 修改电路。');
+      }else{
+        try{await navigator.clipboard?.writeText?.(prompt);}catch{}
+        ui.notify('AI 面板未连接，已将批注指令复制到剪贴板。',{kind:'warning'});
+      }
+    },
+  });
   document.body.dataset.studioState='ready';
   if(loadSpiceOwlSession(window.sessionStorage)){
     void host.spiceowlConnector.tryRestoreSession().then(restored=>{

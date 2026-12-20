@@ -172,9 +172,18 @@ export function mountSchematicAnnotator({
         if (!txt) { notify('请先用画笔画圈或点击画布添加批注。', { kind: 'warning' }); return; }
         try {
           await doc.defaultView?.navigator?.clipboard?.writeText?.(txt);
-          notify('已复制 @RNL 批注记录，可直接发给 AI Agent。');
+          notify('已复制 @RNL 批注记录。');
         } catch { notify(txt); }
-        onSendToAi?.(txt);
+      }),
+      mkBtn('发送给 AI', false, () => {
+        const txt = buildRnlCommentText();
+        if (!txt) { notify('请先用画笔画圈或点击画布添加批注。', { kind: 'warning' }); return; }
+        const prompt = `请根据以下原理图批注修改当前电路：\n${txt}`;
+        if (typeof onSendToAi === 'function') {
+          onSendToAi(prompt);
+        } else {
+          notify('已生成批注，请先打开 AI 面板。', { kind: 'warning' });
+        }
       }),
     );
   }
