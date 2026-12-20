@@ -50,6 +50,8 @@ The optional [SpiceOwl simulation runtime](docs/standalone-simulation-runtime.md
 
 The interface builds on [Rich Netlist](https://github.com/rich-netlist/rnl), with movable, closable Dockview panels for schematics, simulation, waveforms, AI, and version history.
 
+Circuit plugins extend the workbench without a second backend: a user installs a sandboxed browser plugin (ZIP with `plugin.json` + one ESM entry), selects a device or net, runs an action, and reviews a typed RNL/instance proposal or report before applying it. v1 supports multiple actions per plugin, host-validated additive edits, annotations, timeout/size limits, and local IndexedDB storage; enabled actions can also be discovered and invoked by the ACP/MCP agent through `chipdock_workbench` (`list_plugins` / `run_plugin`), with the browser still executing and validating the edit. See the [circuit plugin guide](docs/circuit-plugins.md), the [mirror-bias example](examples/plugins/mirror-bias/), and the [constant-gm mirror-bias example](examples/plugins/constant-gm-bias/) with an installable ZIP.
+
 ## Try it
 
 **[ainalog-dev.github.io/AInalog](https://ainalog-dev.github.io/AInalog/)**
@@ -80,6 +82,7 @@ Connection, account, project and model controls are grouped in the chat's **sett
 | Waveform analysis | Saved TRAN/DC/AC voltage & current signals, exact probe mappings, cursors, smooth pan/zoom, and display decimation |
 | Circuit version control | Library/cell CRUD (`create_library`, `create_cell`, `clone_cell`), Git branch create/switch, source diffs, checkpoints, scoped commits, single/multi-cell PRs, TB CI, and restore |
 | Cross-platform runtime & CI | Native macOS (`Start AInalog.command`), Windows (`Start AInalog.bat`), and Linux support with unified `platform_compat.py`, static guards, local `run_tests.py`, and 3-OS GitHub Actions matrix |
+| Circuit plugins | Installable sandboxed browser plugins with multiple actions, RNL 0.3/instance edit proposals, reports/annotations, host validation and undoable apply, plus agent discovery/invocation via `list_plugins` / `run_plugin`; see [plugin guide](docs/circuit-plugins.md) |
 | AI integration | MCP tools and interactive resources; web chat through an explicitly authorized owner node, with models, settings, images and sessions |
 | Workspace | Rearrangeable, closable, floating panels with layout persistence |
 

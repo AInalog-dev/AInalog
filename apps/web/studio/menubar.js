@@ -52,6 +52,13 @@ export const STUDIO_MENUS = Object.freeze([
     ]),
   }),
   Object.freeze({
+    id: 'plugins',
+    label: '插件',
+    items: Object.freeze([
+      Object.freeze({ id: 'plugins.manage', label: '插件管理…' }),
+    ]),
+  }),
+  Object.freeze({
     id: 'help',
     label: '帮助',
     items: Object.freeze([

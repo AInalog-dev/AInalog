@@ -389,6 +389,18 @@ function appendRnlStatements(lines,parsed,statements){
   lines.splice(insertAt,0,'// @RNL {',...formatted,'// }');
 }
 
+/**
+ * Public RNL statement appender used by circuit plugins. It never changes connectivity:
+ * statements are written into the active scope's last `@RNL` block, creating the 0.3 header
+ * and block on demand.
+ */
+export function addRnlStatements(text,{scopeName='(top)',statements=[]}={}){
+  const parsed=parseEditableScope(text,scopeName);
+  const lines=[...parsed.lines];
+  appendRnlStatements(lines,parsed,Array.isArray(statements)?statements:[]);
+  return lines.join(parsed.eol);
+}
+
 function formatTerminalRef(instance,terminal,isNumeric){
   if(isNumeric||/^\d+$/.test(String(terminal)))return `#"${instance}":${Number(terminal)}`;
   return `#"${instance}":"${String(terminal)}"`;
@@ -493,6 +505,9 @@ export function addInstance(text,{
   symbolId='',
   symbolDef='',
   virtualKind=null,
+  place=true,
+  symbol=true,
+  placePriority='',
   inheritSymbol=false,
 }={}){
   const parsed=parseEditableScope(text,scopeName);
@@ -565,25 +580,30 @@ export function addInstance(text,{
   const nextLines=[...reparsed.lines];
   const symName=symbolId||`%cg_sym_${String(model).replace(/[^A-Za-z0-9_]/g,'_')}`;
   const rnlStmts=[];
-  if(!inheritSymbol&&!reparsed.symbols.has(symName)){
-    rnlStmts.push(symbolDef||buildBlockSymbolDef(symName,model,ports));
+  if(symbol&&!inheritSymbol){
+    if(!reparsed.symbols.has(symName)){
+      rnlStmts.push(symbolDef||buildBlockSymbolDef(symName,model,ports));
+    }
+    rnlStmts.push(`#"${instName}" @SET-SYMBOL ${symName}`);
   }
-  if(!inheritSymbol)rnlStmts.push(`#"${instName}" @SET-SYMBOL ${symName}`);
-  rnlStmts.push(`#"${instName}" @PLACE(${rx}, ${ry}) => @ORIENT("${orient}")`);
+  if(place){
+    const priority=placePriority?`, priority="${String(placePriority).replace(/[^a-z]/gi,'')}"`:'';
+    rnlStmts.push(`#"${instName}" @PLACE(${rx}, ${ry}${priority}) => @ORIENT("${orient}")`);
+  }
   appendRnlStatements(nextLines,reparsed,rnlStmts);
 
   return {
     text:nextLines.join(reparsed.eol),
     instanceName:instName,
     nets:assignedNets,
-    summary:`放置器件 ${instName} (${model}) 到 (${rx}, ${ry})`,
+    summary:place?`放置器件 ${instName} (${model}) 到 (${rx}, ${ry})`:`新增器件 ${instName} (${model})`,
   };
 }
 
 /**
  * Move an instance's RNL `@PLACE(x, y)` (and optional `@ORIENT`) inside `scopeName` (M key / drag).
  */
-export function moveInstance(text,{scopeName='(top)',instanceName,x,y,orient=null}={}){
+export function moveInstance(text,{scopeName='(top)',instanceName,x,y,orient=null,priority=''}={}){
   const parsed=parseEditableScope(text,scopeName);
   const inst=parsed.instances.find(i=>i.name===instanceName);
   if(!inst)throw Error(`未在当前层级找到器件 ${instanceName}。`);
@@ -591,12 +611,14 @@ export function moveInstance(text,{scopeName='(top)',instanceName,x,y,orient=nul
   const rx=formatCoord(x),ry=formatCoord(y);
   const place=parsed.placements.get(instanceName);
   const finalOrient=orient||place?.orient||'R0';
+  const priorityArg=priority?`, priority="${String(priority).replace(/[^a-z]/gi,'')}"`:'';
+  const placement=`#"${instanceName}" @PLACE(${rx}, ${ry}${priorityArg}) => @ORIENT("${finalOrient}")`;
 
   if(place){
     const re=new RegExp(`(#"${escapeRegExp(instanceName)}"\\s*@PLACE\\s*\\()[^)]*(\\)(?:\\s*=>\\s*@ORIENT\\s*\\(\\s*"[^"]*"\\s*\\))?)`);
-    lines[place.lineIdx]=lines[place.lineIdx].replace(re,`#"${instanceName}" @PLACE(${rx}, ${ry}) => @ORIENT("${finalOrient}")`);
+    lines[place.lineIdx]=lines[place.lineIdx].replace(re,placement);
   }else{
-    appendRnlStatements(lines,parsed,[`#"${instanceName}" @PLACE(${rx}, ${ry}) => @ORIENT("${finalOrient}")`]);
+    appendRnlStatements(lines,parsed,[placement]);
   }
   return {
     text:lines.join(parsed.eol),

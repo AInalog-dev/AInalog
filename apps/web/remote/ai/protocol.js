@@ -173,6 +173,20 @@ export function mapSpiceOwlUiPatchToCoDesign(patch) {
       ? Number(patch.revision)
       : 0;
     const actionWithRev = patchRev ? { ...data, revision: patchRev } : data;
+    if (op === 'plugin.run') {
+      const pluginId = String(data.plugin_id || data.pluginId || 'plugin');
+      const actionId = String(data.action_id || data.actionId || 'run');
+      const target = data.target && typeof data.target === 'object'
+        ? String(data.target.name || data.target.kind || '')
+        : String(data.target || '');
+      return {
+        actor: 'ai',
+        kind: 'schematic_edit',
+        title: `AI 运行插件：${pluginId} / ${actionId}`,
+        changes: [{ action: 'modified', target: target || pluginId }],
+        meta: { chipdock_action: actionWithRev },
+      };
+    }
     if (op === 'new_project' || op === 'switch_project' || op === 'load_rnl' || op === 'edit_design_vars') {
       const target = op === 'switch_project'
         ? (data.cell_id || data.project || data.library_id || 'project')
@@ -395,6 +409,18 @@ export function buildChipDockContextPrefix(active, wbCtx = null) {
   const builtins = Array.isArray(wbCtx?.builtinProjects) && wbCtx.builtinProjects.length
     ? wbCtx.builtinProjects.map(p => `${p.project}(${p.label})`).join(' / ')
     : '5t-ota(5T-OTA) / 1g-adc(1G 12-bit ADC)';
+  const plugins = Array.isArray(wbCtx?.plugins) ? wbCtx.plugins.slice(0, 16) : [];
+  if (plugins.length) {
+    lines.push(`已安装电路插件：${plugins.map(plugin => {
+      const actions = (plugin.actions || []).slice(0, 6).map(action => {
+        const target = action.target?.selection === 'required'
+          ? `需要 ${(action.target.kinds || []).join('/') || '目标'}`
+          : '可直接运行';
+        return `${action.id}(${target})`;
+      }).join(' / ');
+      return `${plugin.id}@${plugin.version || '?'} [${actions || '无 Agent 动作'}]`;
+    }).join('；')}`);
+  }
   lines.push(`内置库快捷项：${builtins}`);
   return lines.join('\n') + '\n';
 }

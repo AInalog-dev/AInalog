@@ -196,9 +196,10 @@ function createFakeDom() {
   return { doc, win, bar };
 }
 
-test('STUDIO_MENUS simplifies top bar to 4 pure-Chinese menus with unified Library Manager', () => {
+test('STUDIO_MENUS keeps 5 pure-Chinese menus with a plugin center', () => {
   const menus = buildStudioMenus();
-  assert.deepEqual(menus.map((m) => m.label), ['文件', '编辑', '视图', '帮助']);
+  assert.deepEqual(menus.map((m) => m.label), ['文件', '编辑', '视图', '插件', '帮助']);
+  assert.equal(menus[3].items[0].id, 'plugins.manage');
 
   const allIds = menus.flatMap((m) => m.items.filter((i) => typeof i === 'object').map((i) => i.id));
   const fileIds = menus[0].items.filter((i) => typeof i === 'object').map((i) => i.id);
@@ -270,7 +271,7 @@ test('mountStudioMenuBar refreshes dynamic states, runs commands, and supports k
   ctrl.show(true);
   assert.equal(bar.hidden, false);
   assert.equal(doc.body.classList.contains('menubar-shown'), true);
-  assert.equal(bar.querySelectorAll('.menu-title').length, 4);
+  assert.equal(bar.querySelectorAll('.menu-title').length, 5);
 
   // Open 文件 and click 电路库…
   const titles = bar.querySelectorAll('.menu-title');
@@ -301,12 +302,12 @@ test('mountStudioMenuBar refreshes dynamic states, runs commands, and supports k
   assert.equal(bar.querySelector('[data-id="background-light"]').getAttribute('aria-checked'), 'false');
   assert.equal(bar.querySelector('[data-id="background-dark"]').getAttribute('aria-checked'), 'true');
 
-  // ArrowRight switches from 视图 -> 帮助, Enter invokes first enabled item (help.onboarding)
+  // ArrowRight switches from 视图 -> 插件, Enter invokes first enabled item (plugins.manage)
   const rightEvt = doc.dispatch('keydown', { key: 'ArrowRight' });
   assert.equal(rightEvt.defaultPrevented, true);
   assert.equal(titles[3].getAttribute('aria-expanded'), 'true');
   doc.dispatch('keydown', { key: 'Enter' });
-  assert.deepEqual(executed, ['project.library', 'edit.undo', 'help.onboarding']);
+  assert.deepEqual(executed, ['project.library', 'edit.undo', 'plugins.manage']);
   assert.equal(titles[3].getAttribute('aria-expanded'), 'false');
 
   // Escape closes an open menu cleanly

@@ -1,0 +1,42 @@
+{
+  "id": "com.ainalog.mirror-bias",
+  "name": "镜像偏置生成器",
+  "version": "1.0.0",
+  "apiVersion": "1.0",
+  "rnl": "0.3",
+  "entry": "main.js",
+  "description": "为一个 MOS 放大器生成二极管连接的镜像偏置与参考电流，并检查偏置网络。",
+  "author": "AInalog examples",
+  "license": "MIT",
+  "permissions": ["read:circuit", "propose:edit"],
+  "contributes": {
+    "actions": [
+      {
+        "id": "generate-bias",
+        "title": "生成镜像偏置",
+        "description": "选中一个 MOS 放大器，在它的栅极偏置网络上生成镜像管和参考电流。",
+        "category": "generator",
+        "target": {"selection": "required", "kinds": ["instance"]},
+        "outputs": ["proposal"],
+        "placement": "host",
+        "timeoutMs": 10000,
+        "options": [
+          {"id": "biasCurrent", "label": "参考电流", "type": "string", "default": "20u"},
+          {"id": "mirrorWidth", "label": "镜像管 W（留空沿用原器件）", "type": "string", "default": ""},
+          {"id": "mirrorLength", "label": "镜像管 L（留空沿用原器件）", "type": "string", "default": ""},
+          {"id": "supplyNet", "label": "电源网络", "type": "string", "default": "vdd"},
+          {"id": "groundNet", "label": "地网络", "type": "string", "default": "0"}
+        ]
+      },
+      {
+        "id": "check-bias",
+        "title": "检查偏置网络",
+        "description": "检查 MOS 的栅极偏置是否由镜像管和参考电流驱动。",
+        "category": "analyzer",
+        "target": {"selection": "optional", "kinds": ["instance"]},
+        "outputs": ["report", "annotations"],
+        "timeoutMs": 10000
+      }
+    ]
+  }
+}
