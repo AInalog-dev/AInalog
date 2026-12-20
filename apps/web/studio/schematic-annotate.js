@@ -21,7 +21,7 @@ export function mountSchematicAnnotator({
     const st = doc.createElement('style');
     st.dataset.ainalogAnnotate = '1';
     st.textContent = `
-      .cg-ann-bar{position:absolute;right:14px;bottom:14px;z-index:26;display:flex;align-items:center;gap:6px;padding:6px 10px;border-radius:10px;background:rgba(255,255,255,.95);border:1px solid var(--cd-line,#d8e3dd);box-shadow:var(--cd-shadow-pop,0 8px 24px rgba(15,34,28,.16));backdrop-filter:blur(6px);font-family:var(--cd-font-sans,system-ui,sans-serif)}
+      .cg-ann-bar{position:absolute;right:14px;top:46px;z-index:26;display:flex;align-items:center;gap:6px;padding:6px 10px;border-radius:10px;background:rgba(255,255,255,.95);border:1px solid var(--cd-line,#d8e3dd);box-shadow:var(--cd-shadow-pop,0 8px 24px rgba(15,34,28,.16));backdrop-filter:blur(6px);font-family:var(--cd-font-sans,system-ui,sans-serif)}
       .cg-ann-btn{border:1px solid var(--cd-line,#d8e3dd);background:#fff;color:var(--cd-ink,#162831);border-radius:6px;padding:4px 9px;font-size:12px;font-weight:600;cursor:pointer;line-height:1.3}
       .cg-ann-btn:hover{background:var(--cd-surface-hover,#e8f3ee)}
       .cg-ann-btn.is-active{background:var(--cd-accent,#178868);border-color:var(--cd-accent,#178868);color:#fff}
