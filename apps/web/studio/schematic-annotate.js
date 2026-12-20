@@ -34,6 +34,9 @@ export function mountSchematicAnnotator({
       .cg-ann-pin-head{display:flex;align-items:center;justify-content:space-between;gap:6px;font-weight:700;font-size:11px;margin-bottom:2px}
       .cg-ann-pin-del{border:0;background:transparent;color:#83979f;cursor:pointer;font-size:13px;padding:0 2px}
       .cg-ann-pin-del:hover{color:#c23b2b}
+      .cg-ann-editor{position:absolute;z-index:30;transform:translate(-50%,-100%);width:220px;background:#fff;border:1.5px solid var(--cd-accent,#178868);border-radius:8px;padding:8px;box-shadow:0 10px 26px rgba(15,34,28,.2);display:flex;flex-direction:column;gap:6px;pointer-events:auto}
+      .cg-ann-editor input{width:100%;box-sizing:border-box;padding:5px 7px;border:1px solid var(--cd-line-strong,#b7ccc1);border-radius:5px;font-size:12px;outline:none}
+      .cg-ann-editor-row{display:flex;justify-content:flex-end;gap:6px}
     `;
     doc.head.append(st);
   }
@@ -176,6 +179,44 @@ export function mountSchematicAnnotator({
     );
   }
 
+  let activeEditor = null;
+  function closeEditor() {
+    if (activeEditor) { activeEditor.remove(); activeEditor = null; }
+  }
+  function openInlineNoteEditor(x, y) {
+    closeEditor();
+    const box = doc.createElement('div');
+    box.className = 'cg-ann-editor';
+    box.style.left = `${(x * 100).toFixed(2)}%`;
+    box.style.top = `${(y * 100).toFixed(2)}%`;
+    box.style.borderColor = activeColor;
+    const inp = doc.createElement('input');
+    inp.type = 'text';
+    inp.placeholder = '输入批注（回车保存）…';
+    const row = doc.createElement('div');
+    row.className = 'cg-ann-editor-row';
+    const cancel = doc.createElement('button');
+    cancel.type = 'button'; cancel.className = 'cg-ann-btn'; cancel.textContent = '取消';
+    cancel.onclick = closeEditor;
+    const ok = doc.createElement('button');
+    ok.type = 'button'; ok.className = 'cg-ann-btn is-active'; ok.textContent = '添加';
+    const commit = () => {
+      const val = inp.value.trim();
+      if (val) { notes.push({ x, y, text: val, color: activeColor }); renderPins(); }
+      closeEditor();
+    };
+    ok.onclick = commit;
+    inp.onkeydown = (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); commit(); }
+      else if (e.key === 'Escape') { e.preventDefault(); closeEditor(); }
+    };
+    row.append(cancel, ok);
+    box.append(inp, row);
+    pinsLayer.append(box);
+    activeEditor = box;
+    inp.focus();
+  }
+
   canvas.addEventListener('pointerdown', (ev) => {
     if (mode === 'off') return;
     syncCanvasSize();
@@ -183,8 +224,7 @@ export function mountSchematicAnnotator({
     const x = Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(1, rect.width)));
     const y = Math.max(0, Math.min(1, (ev.clientY - rect.top) / Math.max(1, rect.height)));
     if (mode === 'note') {
-      const text = doc.defaultView?.prompt?.('输入原理图批注内容（将生成 @RNL comment）：', '这里增益或偏置需要调整');
-      if (text && text.trim()) { notes.push({ x, y, text: text.trim(), color: activeColor }); renderPins(); }
+      openInlineNoteEditor(x, y);
       return;
     }
     canvas.setPointerCapture?.(ev.pointerId);
