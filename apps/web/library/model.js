@@ -118,6 +118,28 @@ export function buildCreateViewArgs({libraryId,cellId,viewId,baseCommit,label=''
   return args;
 }
 
+export function isManifestView(cell,view){
+  if(!cell||!view||view.virtualSymbol||view.virtualVerilogA)return false;
+  return Array.isArray(cell.views)&&cell.views.some(v=>v?.id===view.id);
+}
+
+export function buildDeleteArgs({scope,libraryId,cellId='',viewId='',baseCommit}={}){
+  const targetScope=String(scope||'').trim();
+  if(!['library','cell','view'].includes(targetScope))throw Error('不支持的删除范围：'+(targetScope||'(空)'));
+  const lid=String(libraryId||'').trim();
+  const cid=String(cellId||'').trim();
+  const vid=String(viewId||'').trim();
+  const commit=String(baseCommit||'').trim();
+  if(!lid)throw Error('缺少目标电路库 ID。');
+  if((targetScope==='cell'||targetScope==='view')&&!cid)throw Error('缺少目标单元 ID。');
+  if(targetScope==='view'&&!vid)throw Error('缺少目标视图 ID。');
+  if(!commit)throw Error('缺少当前 Git 基线提交，请先刷新目录。');
+  const args={library_id:lid,base_commit:commit};
+  if(targetScope==='cell'||targetScope==='view')args.cell_id=cid;
+  if(targetScope==='view')args.view_id=vid;
+  return {operation:`delete_${targetScope}`,args};
+}
+
 export function isArchivedLibrary(library){
   const id=typeof library==='string'?library:library?.id;
   return Boolean(id&&ARCHIVED_LIBRARY_IDS.has(id));

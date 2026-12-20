@@ -37,7 +37,7 @@ test('library bridge binds SpiceOwl transport, routes read/execute calls, and em
   assert.equal(calls[0].path, '/api/library/read');
   assert.deepEqual(calls[0].opts.body, { operation: 'catalog', args: {} });
 
-  for (const [idx, op] of ['create_library', 'create_cell', 'clone_cell', 'create_view'].entries()) {
+  for (const [idx, op] of ['create_library', 'create_cell', 'clone_cell', 'create_view', 'delete_view', 'delete_cell', 'delete_library'].entries()) {
     const key = `key-${op}-${idx}-0001`;
     const res = await bridge.request('execute', {
       operation: op,
@@ -46,10 +46,15 @@ test('library bridge binds SpiceOwl transport, routes read/execute calls, and em
     });
     assert.equal(res.state, 'complete');
   }
-  assert.equal(mutations.length, 4);
-  assert.deepEqual(mutations.map(m => m.operation), ['create_library', 'create_cell', 'clone_cell', 'create_view']);
+  assert.equal(mutations.length, 7);
+  assert.deepEqual(mutations.map(m => m.operation), ['create_library', 'create_cell', 'clone_cell', 'create_view', 'delete_view', 'delete_cell', 'delete_library']);
   assert.equal(mutations[0].args.name, 'Analog Lib');
   assert.equal(mutations[3].args.view_id, 'veriloga');
+
+  const prevRes = await bridge.request('delete_preview', { scope: 'cell', library_id: 'analog', cell_id: 'ota' });
+  assert.equal(prevRes.base_commit, 'a'.repeat(40));
+  assert.equal(calls.at(-1).path, '/api/library/read');
+  assert.deepEqual(calls.at(-1).opts.body, { operation: 'delete_preview', args: { scope: 'cell', library_id: 'analog', cell_id: 'ota' } });
 
   // Duplicate idempotency key is rejected client-side
   await assert.rejects(() => bridge.request('execute', {
