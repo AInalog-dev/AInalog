@@ -15,6 +15,7 @@ import {whenVisible} from '../studio/lazy-slot.js';
 import {importWithRetry} from '../studio/import-retry.js';
 import {mountWorkflowLink} from '../studio/workflow-link.js';
 import {mountStudioMenuBar} from '../studio/menubar.js';
+import {mountSchematicAnnotator} from '../studio/schematic-annotate.js';
 import {openOnboardingWizard} from '../studio/onboarding-modal.js';
 import {registerSchematicCommentsPlugin} from '../studio/dockview/schematic-comments-plugin.js';
 import {readOnboardingPrefs,formatOnboardingSummary} from '../studio/onboarding-prefs.js';
@@ -1935,6 +1936,7 @@ export async function mountStudio({ui:providedUI}={}) {
   await openSource(referenceSource(source),false);
   if(!doc||doc.failed||doc.diagnostics.some(d=>d.severity==='error'))throw Error('5T-OTA schematic failed to compile');
   fit();schematicSidebar?.refresh();schematicEditor?.resetBaselines();ui.setNativeState({loading:false,hidden:false});$('studio-native-note').textContent='5T-OTA 五管跨导运放 · 对称 RNL 原理图 · ngspice-47 实跑验证 (AC/TRAN/DC/Noise)';
+  mountSchematicAnnotator({drawingHost:document.querySelector('main.drawing'),notify:ui.notify});
   document.body.dataset.studioState='ready';
   if(loadSpiceOwlSession(window.sessionStorage)){
     void host.spiceowlConnector.tryRestoreSession().then(restored=>{
