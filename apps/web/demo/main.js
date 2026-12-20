@@ -16,6 +16,7 @@ import {importWithRetry} from '../studio/import-retry.js';
 import {mountWorkflowLink} from '../studio/workflow-link.js';
 import {mountStudioMenuBar} from '../studio/menubar.js';
 import {openOnboardingWizard} from '../studio/onboarding-modal.js';
+import {registerSchematicCommentsPlugin} from '../studio/dockview/schematic-comments-plugin.js';
 import {readOnboardingPrefs,formatOnboardingSummary} from '../studio/onboarding-prefs.js';
 import {installWorkbenchTitleGuard} from '../studio/title.js';
 import {mountWorkflowOverlay} from '../studio/workflow-overlay.js';
@@ -1972,6 +1973,15 @@ export async function mountStudio({ui:providedUI}={}) {
     });
   }
   applyOnboardingPreferences(readOnboardingPrefs(),{applyLayout:false,announce:false});
+  registerSchematicCommentsPlugin({
+    ui,
+    getCircuitName:()=>activeLibrary?.cell?.name||importedProject?.label||'5T-OTA',
+    onSendToAi:prompt=>{ui.slots.ai.setVisible(true);void aiLoader.ensure().then(ai=>ai?.queueDraft?.(prompt)).catch(()=>{});},
+    notify:ui.notify,
+  });
+  if(new URLSearchParams(location.search).get('comments')==='1'){
+    ui.orchestratePanels?.({open:['schematic','rnl-comments'],focus:'rnl-comments'});
+  }
   if(!readOnboardingPrefs().completed){
     queueMicrotask(()=>{void launchOnboarding({force:false});});
   }
