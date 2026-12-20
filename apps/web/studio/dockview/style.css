@@ -2199,6 +2199,7 @@ body.ic-solo-panel .statusbar {
 }
 
 body.ic-solo-panel #studio-dockview {
-  height: 100vh !important;
-  flex: 1 1 100% !important;
+  height: auto !important;
+  min-height: 0 !important;
+  flex: 1 1 auto !important;
 }

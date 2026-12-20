@@ -15,7 +15,9 @@ import {whenVisible} from '../studio/lazy-slot.js';
 import {importWithRetry} from '../studio/import-retry.js';
 import {mountWorkflowLink} from '../studio/workflow-link.js';
 import {mountStudioMenuBar} from '../studio/menubar.js';
+import {mountSchematicAnnotator} from '../studio/schematic-annotate.js';
 import {openOnboardingWizard} from '../studio/onboarding-modal.js';
+import {registerSchematicCommentsPlugin} from '../studio/dockview/schematic-comments-plugin.js';
 import {readOnboardingPrefs,formatOnboardingSummary} from '../studio/onboarding-prefs.js';
 import {installWorkbenchTitleGuard} from '../studio/title.js';
 import {mountWorkflowOverlay} from '../studio/workflow-overlay.js';
@@ -1291,6 +1293,16 @@ export async function mountStudio({ui:providedUI}={}) {
           schematicKey:'',
           schematicLabel:'',
         },{clear:true});
+      }else if(['delete_library','delete_cell','delete_view'].includes(event?.operation)&&activeLibrary){
+        const a=event.args||{};
+        const matchesLib=activeLibrary.library?.id===a.library_id;
+        const matchesCell=!a.cell_id||activeLibrary.cell?.id===a.cell_id;
+        const matchesView=!a.view_id||activeLibrary.view?.id===a.view_id;
+        if(matchesLib&&matchesCell&&matchesView){
+          ui.notify('当前画布打开的电路库对象已从本机电路库删除；画布仍保留当前内存快照。',{kind:'warning'});
+          const note=$('studio-native-note');
+          if(note&&!note.textContent.includes('已从本机库删除'))note.textContent+=' · 已从本机库删除';
+        }
       }
     },
     onOpen:openLibrary,
@@ -2093,6 +2105,21 @@ export async function mountStudio({ui:providedUI}={}) {
   await openSource(referenceSource(source),false);
   if(!doc||doc.failed||doc.diagnostics.some(d=>d.severity==='error'))throw Error('5T-OTA schematic failed to compile');
   fit();schematicSidebar?.refresh();schematicEditor?.resetBaselines();ui.setNativeState({loading:false,hidden:false});$('studio-native-note').textContent='5T-OTA 五管跨导运放 · 对称 RNL 原理图 · ngspice-47 实跑验证 (AC/TRAN/DC/Noise)';
+  mountSchematicAnnotator({
+    drawingHost:document.querySelector('main.drawing'),
+    notify:ui.notify,
+    onSendToAi:async prompt=>{
+      ui.slots.ai.setVisible(true);
+      const ai=await aiLoader.ensure().catch(()=>null);
+      if(ai?.queueDraft){
+        ai.queueDraft({prompt});
+        ui.notify('已将原理图批注填入 AI 对话框，按回车即可让 Agent 修改电路。');
+      }else{
+        try{await navigator.clipboard?.writeText?.(prompt);}catch{}
+        ui.notify('AI 面板未连接，已将批注指令复制到剪贴板。',{kind:'warning'});
+      }
+    },
+  });
   document.body.dataset.studioState='ready';
   if(loadSpiceOwlSession(window.sessionStorage)){
     void host.spiceowlConnector.tryRestoreSession().then(restored=>{
@@ -2131,6 +2158,15 @@ export async function mountStudio({ui:providedUI}={}) {
     });
   }
   applyOnboardingPreferences(readOnboardingPrefs(),{applyLayout:false,announce:false});
+  registerSchematicCommentsPlugin({
+    ui,
+    getCircuitName:()=>activeLibrary?.cell?.name||importedProject?.label||'5T-OTA',
+    onSendToAi:prompt=>{ui.slots.ai.setVisible(true);void aiLoader.ensure().then(ai=>ai?.queueDraft?.(prompt)).catch(()=>{});},
+    notify:ui.notify,
+  });
+  if(new URLSearchParams(location.search).get('comments')==='1'){
+    ui.orchestratePanels?.({open:['schematic','rnl-comments'],focus:'rnl-comments'});
+  }
   if(!readOnboardingPrefs().completed){
     queueMicrotask(()=>{void launchOnboarding({force:false});});
   }
