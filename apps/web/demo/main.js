@@ -38,7 +38,7 @@ import {designHash,projectSource,wireSource,restoreLibrarySource} from '../studi
 import {reference,referenceWindow} from './reference.js';
 import {mountLibraryManager} from '../library/panel.js';
 import {createLibraryClient,formatLibraryName,formatViewLabel} from '../library/model.js';
-import {isVerilogAFile,indexLibraryVerilogAFiles,indexSnapshotVerilogAFiles,resolveVerilogAModel} from '../library/veriloga.js';
+import {extractInstanceMaster,isVerilogAFile,indexLibraryVerilogAFiles,indexSnapshotVerilogAFiles,resolveVerilogAModel} from '../library/veriloga.js';
 import {mountVerilogAPanel,attachSchematicVerilogAJump} from '../studio/veriloga-viewer.js';
 import {mountSchematicSidebar} from '../studio/sidebar.js';
 import {mountSchematicEditor} from '../studio/schematic-editor/controller.js';
@@ -1324,19 +1324,21 @@ export async function mountStudio({ui:providedUI}={}) {
     onSelection:value=>{versionSelection=value;emit();},
     notify:ui.notify,
   });
+  const resolveVerilogAByMaster=masterName=>resolveVerilogAModel({
+    masterName,
+    importedProject,
+    doc,
+    libraries:libraryManager.getLibraries(),
+    activeLibraryId:activeLibrary?.library?.id||null,
+  });
   verilogaJump=attachSchematicVerilogAJump({
     getDoc:()=>doc,
     getCurrent:()=>current,
     getSelected:()=>selected,
     getView:()=>view,
     isProbeActive:()=>mode!=='none',
-    resolveMaster:masterName=>resolveVerilogAModel({
-      masterName,
-      importedProject,
-      doc,
-      libraries:libraryManager.getLibraries(),
-      activeLibraryId:activeLibrary?.library?.id||null,
-    }),
+    isEditActive:()=>Boolean(schematicEditor?.isToolActive?.()),
+    resolveMaster:resolveVerilogAByMaster,
     openModel:(model,opts)=>verilogaPanel.openModel(model,opts),
   });
   schematicSidebar=mountSchematicSidebar({
@@ -1348,13 +1350,7 @@ export async function mountStudio({ui:providedUI}={}) {
     },
     onOpenVerilogA:(model,opts)=>verilogaPanel.openModel(model,opts),
     onOpenSchematic:()=>{ui.slots.schematic?.setVisible(true);},
-    resolveVerilogA:masterName=>resolveVerilogAModel({
-      masterName,
-      importedProject,
-      doc,
-      libraries:libraryManager.getLibraries(),
-      activeLibraryId:activeLibrary?.library?.id||null,
-    }),
+    resolveVerilogA:resolveVerilogAByMaster,
   });
   function persistCanvas(target){
     const {disk,source}=target.bundle;
@@ -1459,6 +1455,10 @@ export async function mountStudio({ui:providedUI}={}) {
     getPdkSession:()=>null,
     onOpenPdkSetup:()=>{showSpiceOwl({page:'hosts'});},
     isProbeActive:()=>mode!=='none',
+    isVerilogAInstance:(objIndex,{doc:activeDoc,levelIndex})=>{
+      const info=extractInstanceMaster(activeDoc,levelIndex,objIndex);
+      return Boolean(info&&info.opens===null&&info.masterName&&resolveVerilogAByMaster(info.masterName));
+    },
     bridge:null,
     onRequireConnector:feature=>workspaceHub?.requireConnector(feature),
     onFullBuild:()=>{void reportSchematicStatus();},
