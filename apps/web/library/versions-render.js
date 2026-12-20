@@ -145,7 +145,7 @@ export function renderHistoryTab(ctx) {
   const revs = [...(vcsState?.revisions || [])].reverse();
   if (!revs.length) {
     root.append(
-      note('当前单元尚无已保存的版本快照；可在「文件」页保存首版快照，或由 AI 改图提交 PR 时自动记录。'),
+      note('当前独立项目尚无版本快照。可在「文件」页保存首版快照。'),
       row(ctx.btn('保存当前电路为 v1 快照', ctx.saveQuickV1, { cls: 'cg-cv-primary', disabled: busy })),
     );
     return;
@@ -198,7 +198,7 @@ export function renderSubmitTab(ctx) {
     addInput('触发 / 未达标原因（可选）', 'reason_unmet', '例如：v2 压摆率余量不足');
     addInput('标签（逗号分隔）', 'labels', 'v3, sizing, pass');
     const mRow = renderMetricsChips(prDraft.metrics);
-    if (mRow) form.append(note('将附带最新实测指标并自动触发 Testbench CI 门禁：'), mRow);
+    if (mRow) form.append(note('请核对以下候选指标与本次版本及运行记录是否匹配。'), mRow);
     form.append(row(
       ctx.btn('提交 Pull Request', ctx.doSubmitPr, { cls: 'cg-cv-primary', disabled: busy }),
       ctx.btn('取消', ctx.closePrForm, { disabled: busy }),
@@ -208,7 +208,7 @@ export function renderSubmitTab(ctx) {
 
   const prs = [...(vcsState?.pull_requests || [])].reverse();
   if (!prs.length) {
-    root.append(note('尚无 Pull Request。AI 每次修改电路并推进大节点时会自动提交同名 PR，你也可以在上方手动提交。'));
+    root.append(note('尚无本地评审。可在上方为独立项目显式创建 PR。'));
     return;
   }
   const list = node('div', undefined, 'cg-cv-cards');

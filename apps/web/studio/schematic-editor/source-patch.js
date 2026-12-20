@@ -2,6 +2,7 @@
 // Handles relative Document.files[].path values (via sourcePath) and library alias closures
 // so schematic edits apply reliably to both top-level cells and descended subcircuits.
 
+import {projectSource} from '../reference-source.js';
 export function resolveDocFilePath(doc,file){
   if(!file?.path)return doc?.path||'/circuit.scs';
   const raw=String(file.path).replaceAll('\\','/');
@@ -43,7 +44,7 @@ export function patchSourceSnapshot(baseSource,{
 
   const snap=Object.create(null);
   if(baseSource?.snapshot){
-    for(const [k,v] of Object.entries(baseSource.snapshot))snap[k]=v;
+    for(const [k,v] of Object.entries(baseSource.rawSnapshot||baseSource.snapshot))snap[k]=v;
   }
   if(doc?.files){
     for(const f of doc.files){
@@ -54,7 +55,7 @@ export function patchSourceSnapshot(baseSource,{
   }
 
   const updateKeys=new Set([resolved,canonical]);
-  if(fileIndex===0&&baseSource?.path)updateKeys.add(baseSource.path);
+  if(!targetPath&&fileIndex===0&&baseSource?.path)updateKeys.add(baseSource.path);
   if(effectiveAliases&&typeof effectiveAliases==='object'){
     for(const [logical,target] of Object.entries(effectiveAliases)){
       if(typeof target==='string'&&target.replace(/^\/+/,'')===canonRel){
@@ -99,7 +100,8 @@ export function patchSourceSnapshot(baseSource,{
   }else{
     delete nextSource.text;
   }
-  return {nextSource,resolvedPath:resolved,canonicalPath:canonical,updatedKeys:[...updateKeys]};
+  const projected=projectSource({...nextSource,rawSnapshot:snap});
+  return {nextSource:projected,resolvedPath:resolved,canonicalPath:canonical,updatedKeys:[...updateKeys]};
 }
 
 const _stubCache=new Map();
