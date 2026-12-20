@@ -1,8 +1,13 @@
+import { buildAssistanceDraft, composeAgentMessage } from '../../apps/web/remote/ai/protocol.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   SPICEOWL_DEFAULT_BASE,
   isLoopbackSpiceOwlUrl,
+  isRemoteSpiceOwlUrl,
+  isAllowedSpiceOwlUrl,
+  deriveSpiceOwlUserPort,
+  resolveRemoteSpiceOwlUrl,
   probeSpiceOwlConnector,
   wakeSpiceOwlConnector,
   pairSpiceOwlConnector,
@@ -55,6 +60,33 @@ test('isLoopbackSpiceOwlUrl validates loopback HTTP origins strictly', () => {
   assert.equal(isLoopbackSpiceOwlUrl('http://evil.example:8765'), false);
   assert.equal(isLoopbackSpiceOwlUrl('http://127.0.0.1:8765/extra'), false);
   assert.equal(isLoopbackSpiceOwlUrl('http://user:pass@127.0.0.1:8765'), false);
+});
+
+test('isRemoteSpiceOwlUrl and resolveRemoteSpiceOwlUrl validate remote origins and user@host ports strictly', () => {
+  assert.equal(isRemoteSpiceOwlUrl('http://10.0.0.5:8765'), true);
+  assert.equal(isRemoteSpiceOwlUrl('https://eda.example.com'), true);
+  assert.equal(isRemoteSpiceOwlUrl('https://eda.example.com/'), true);
+  assert.equal(isRemoteSpiceOwlUrl('https://eda.example.com/extra'), false);
+  assert.equal(isRemoteSpiceOwlUrl('https://user:pass@eda.example.com'), false);
+  assert.equal(isRemoteSpiceOwlUrl('https://eda.example.com?token=1'), false);
+  assert.equal(isRemoteSpiceOwlUrl('https://eda.example.com#frag'), false);
+  assert.equal(isRemoteSpiceOwlUrl('http://10.0.0.5:0'), false);
+  assert.equal(isRemoteSpiceOwlUrl('javascript:alert(1)'), false);
+  assert.equal(isRemoteSpiceOwlUrl('file:///etc/passwd'), false);
+  assert.equal(isRemoteSpiceOwlUrl('ftp://eda.example.com'), false);
+
+  assert.equal(isAllowedSpiceOwlUrl('http://127.0.0.1:8765'), true);
+  assert.equal(isAllowedSpiceOwlUrl('https://eda.example.com'), true);
+  assert.equal(isAllowedSpiceOwlUrl('https://eda.example.com/extra'), false);
+  assert.equal(isAllowedSpiceOwlUrl('javascript:alert(1)'), false);
+
+  const alicePort = deriveSpiceOwlUserPort('alice');
+  assert.ok(alicePort >= 18800 && alicePort < 27800);
+  assert.equal(resolveRemoteSpiceOwlUrl('alice@10.0.0.5'), `http://10.0.0.5:${alicePort}`);
+  assert.equal(resolveRemoteSpiceOwlUrl('10.0.0.5'), 'http://10.0.0.5:8765');
+  assert.equal(resolveRemoteSpiceOwlUrl('https://eda.example.com/'), 'https://eda.example.com');
+  assert.equal(resolveRemoteSpiceOwlUrl('https://eda.example.com/extra'), '');
+  assert.equal(resolveRemoteSpiceOwlUrl('alice@10.0.0.5/extra'), '');
 });
 
 test('probeSpiceOwlConnector detects primary 8765 and Windows fallback 18765 ports', async () => {
@@ -146,14 +178,36 @@ test('pairSpiceOwlConnector enforces exact popup origin/source and resolves toke
   await assert.rejects(pairSpiceOwlConnector({ win: blocked.win }).result, /阻止/);
 });
 
-test('session persistence stores only validated loopback SpiceOwl grants', () => {
+test('session persistence stores only validated local or remote SpiceOwl grants', () => {
   const map = new Map();
   const storage = { getItem: k => map.get(k) ?? null, setItem: (k, v) => map.set(k, v), removeItem: k => map.delete(k) };
   assert.equal(saveSpiceOwlSession({ baseUrl: 'http://127.0.0.1:8765', token: 'spw_tok_1234567890abcdef', version: '0.3.0a1' }, storage), true);
-  const loaded = loadSpiceOwlSession(storage);
-  assert.equal(loaded?.baseUrl, 'http://127.0.0.1:8765');
-  assert.equal(loaded?.token, 'spw_tok_1234567890abcdef');
-  assert.equal(saveSpiceOwlSession({ baseUrl: 'https://evil.example', token: 'spw_tok_1234567890abcdef' }, storage), false);
+  const loadedLocal = loadSpiceOwlSession(storage);
+  assert.equal(loadedLocal?.baseUrl, 'http://127.0.0.1:8765');
+  assert.equal(loadedLocal?.token, 'spw_tok_1234567890abcdef');
+
+  assert.equal(saveSpiceOwlSession({ baseUrl: 'https://eda.example.com/', token: 'spw_tok_1234567890abcdef', version: '0.3.0a1' }, storage), true);
+  const loadedRemote = loadSpiceOwlSession(storage);
+  assert.equal(loadedRemote?.baseUrl, 'https://eda.example.com');
+  assert.equal(loadedRemote?.token, 'spw_tok_1234567890abcdef');
+
+  for (const bad of [
+    { baseUrl: 'javascript:alert(1)', token: 'spw_tok_1234567890abcdef' },
+    { baseUrl: 'file:///etc/passwd', token: 'spw_tok_1234567890abcdef' },
+    { baseUrl: 'ftp://eda.example.com', token: 'spw_tok_1234567890abcdef' },
+    { baseUrl: 'https://user:pass@eda.example.com', token: 'spw_tok_1234567890abcdef' },
+    { baseUrl: 'https://eda.example.com/extra', token: 'spw_tok_1234567890abcdef' },
+    { baseUrl: 'https://eda.example.com?x=1', token: 'spw_tok_1234567890abcdef' },
+    { baseUrl: 'https://eda.example.com#frag', token: 'spw_tok_1234567890abcdef' },
+    { baseUrl: 'http://10.0.0.5:0', token: 'spw_tok_1234567890abcdef' },
+    { baseUrl: 'http://127.0.0.1:8765', token: 'too-short' },
+    { baseUrl: 'http://127.0.0.1:8765', token: 'invalid token with spaces' },
+  ]) {
+    assert.equal(saveSpiceOwlSession(bad, storage), false, JSON.stringify(bad));
+  }
+  // Rejected writes must not clobber the valid persisted session.
+  assert.equal(loadSpiceOwlSession(storage)?.baseUrl, 'https://eda.example.com');
+
   clearSpiceOwlSession(storage);
   assert.equal(loadSpiceOwlSession(storage), null);
 });
@@ -530,10 +584,34 @@ test('mountSpiceOwlAiPanel offers ACP/MCP mode toggle without standalone MCP ins
   assert.equal(panel.getSelection().threadsCount, 1);
   assert.ok(storeMap.size >= 1);
 
-  // Switch to MCP protocol mode & test connect / disconnect
+  // Switch to MCP protocol mode & test connect / disconnect + execution permission controls
   const mcpBtn = container.queryAll(n => n.dataset?.mode === 'mcp')[0];
   mcpBtn.click();
   assert.equal(panel.getConnectMode(), 'mcp');
+
+  // In MCP mode, settings drawer hides model/effort but keeps Execution Permission
+  const settingsDrawerEl = container.queryAll(n => n.className?.includes('cg-so-ai-settings-drawer'))[0];
+  assert.equal(settingsDrawerEl.queryAll(n => n.dataset?.control === 'settings-model').length, 0);
+  assert.equal(settingsDrawerEl.queryAll(n => n.dataset?.control === 'settings-effort').length, 0);
+  assert.equal(settingsDrawerEl.queryAll(n => n.dataset?.action === 'set-permission').length, 3);
+
+  // Even with settings closed, MCP view itself renders Execution Permission (since it gates MCP write tools)
+  gearBtn.click();
+  assert.equal(settingsDrawerEl.hidden, true);
+  const mcpViewEl = container.queryAll(n => n.className?.includes('cg-so-ai-mcp-view'))[0];
+  assert.equal(mcpViewEl.hidden, false);
+  const mcpFullBtn = mcpViewEl.queryAll(n => n.dataset?.action === 'set-permission' && n.dataset.permission === 'full_access')[0];
+  assert.ok(mcpFullBtn);
+  mcpFullBtn.click();
+  const mcpConfirmBtn = mcpViewEl.queryAll(n => n.dataset?.action === 'confirm-full-access')[0];
+  assert.ok(mcpConfirmBtn);
+  mcpConfirmBtn.click();
+  await flush();
+  assert.ok(calls.some(c => c.path === '/api/codex/permission' && c.body?.permission_mode === 'full_access' && c.body?.confirmed_full_access === true));
+  const mcpSafeBtn = mcpViewEl.queryAll(n => n.dataset?.action === 'set-permission' && n.dataset.permission === 'safe')[0];
+  mcpSafeBtn.click();
+  await flush();
+  assert.ok(calls.some(c => c.path === '/api/codex/permission' && c.body?.permission_mode === 'safe'));
 
   const connectMcpBtn = container.queryAll(n => n.dataset?.action === 'mcp-connect')[0];
   connectMcpBtn.click();
@@ -544,6 +622,12 @@ test('mountSpiceOwlAiPanel offers ACP/MCP mode toggle without standalone MCP ins
   disconnectMcpBtn.click();
   await flush();
   assert.ok(calls.some(c => c.path === '/api/mcp/uninstall' && c.body?.backend === 'codex'));
+
+  // Switching back to ACP clears MCP view so stale controls don't remain
+  const acpBtn = container.queryAll(n => n.dataset?.mode === 'acp')[0];
+  acpBtn.click();
+  assert.equal(panel.getConnectMode(), 'acp');
+  assert.equal(mcpViewEl.children.length, 0);
 
   panel.destroy();
 });
@@ -651,7 +735,7 @@ test('createLiveCoDesignSync dispatches workbench_action even while human is edi
   sync.destroy();
 });
 
-test('buildChipDockContextPrefix includes active circuit, design variables, built-in projects, and chipdock_workbench hint', () => {
+test('buildChipDockContextPrefix includes active circuit, design variables, built-in projects, without repeated workflow instructions', () => {
   const prefix = buildChipDockContextPrefix(
     { label: '5T-OTA · 五管跨导运放', meta: 'ngspice-47 实跑' },
     {
@@ -662,8 +746,10 @@ test('buildChipDockContextPrefix includes active circuit, design variables, buil
   );
   assert.ok(prefix.includes('5T-OTA'));
   assert.ok(prefix.includes('VDD=1.8'));
-  assert.ok(prefix.includes('chipdock_workbench'));
-  assert.ok(prefix.includes('chipdock-workbench-ops'));
+  assert.doesNotMatch(prefix, /chipdock-workbench-ops|submit_pr|run_tb_ci/);
+  const many = buildChipDockContextPrefix({}, { designVariables: Array.from({ length: 15 }, (_, i) => ({ name: 'W'+i, value: i })) });
+  assert.match(many, /W9=9.*共 15 项，另 5 项见 read_source/);
+  assert.doesNotMatch(many, /W10=/);
 });
 
 test('spiceowlConnector.listSshAliases returns hosts array compatible with project-import modal', async () => {
@@ -731,7 +817,7 @@ test('new_project chipdock_action preserves revision, formats schematicStatus in
   );
   assert.ok(prefixErr.includes('1 项错误'));
   assert.ok(prefixErr.includes('syntax error near foo'));
-  assert.ok(prefixErr.includes('new_project'));
+  assert.doesNotMatch(prefixErr, /new_project/);
 
   const prefixOk = buildChipDockContextPrefix(
     { label: 'ldo_core.scs' },
@@ -1061,7 +1147,7 @@ test('manage_panels protocol mapping, live panel context prefix, and legacy stat
     },
   });
   assert.match(prefixMinimal, /当前窗口状态：已打开 \[ai\]；已关闭核心窗口 \[schematic, simulation, waveforms\]（聚焦=ai）/);
-  assert.match(prefixMinimal, /chipdock-window-orchestration/);
+  assert.doesNotMatch(prefixMinimal, /chipdock-window-orchestration/);
 
   const prefixFull = buildChipDockContextPrefix(null, {
     active: { label: '5T-OTA' },
@@ -1138,4 +1224,16 @@ test('normalizeSpiceOwlWaveformCatalog reads sweep bounds, complex AC dB, and dc
   const gmSig = cat.signals.find(s => s.psf_name === 'M1:gm');
   assert.equal(gmSig.label, 'M1:gm');
   assert.equal(gmSig.unit, 'S');
+});
+
+test('embedded requests preserve user text and simulation identity before optional context', () => {
+  const prompt = 'x'.repeat(1200) + ' tail';
+  const context = { schema: 'ic.simulation.agent-assistance.v1', host_id: 'eda-01', run_id: 'run-7', mode: 'deep' };
+  const draft = buildAssistanceDraft({ prompt, context });
+  assert.ok(draft.startsWith(prompt));
+  assert.match(draft, /run_id="run-7".*host_id="eda-01".*mode="deep"/);
+  assert.equal(composeAgentMessage(draft, 'ctx', 'history'), 'ctxhistory' + draft);
+  assert.equal(composeAgentMessage(draft, 'ctx', 'x'.repeat(24000)), 'ctx' + draft);
+  assert.equal(composeAgentMessage(draft, 'x'.repeat(24000), ''), draft);
+  assert.equal(buildAssistanceDraft({ prompt: 'a'.repeat(24000), context }), 'a'.repeat(24000));
 });

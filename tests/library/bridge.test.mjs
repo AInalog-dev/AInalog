@@ -121,3 +121,20 @@ test('mergeLiveAndPublishedLibraries preserves built-in published libraries when
     ['pipetisar-real', 'published', '1G 12-bit ADC'],
   ]);
 });
+
+test('paired workspace protocol uses canonical routes for every operation', async()=>{
+  const {readFileSync}=await import('node:fs');
+  const {createHash}=await import('node:crypto');
+  const read=p=>readFileSync(new URL('../../'+p,import.meta.url));
+  const {library_workspace_contract:lock}=JSON.parse(read('contracts/spiceowl-integration.lock.json'));
+  const bytes=read(lock.path).toString().replaceAll('\r\n','\n');
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),lock.sha256);
+  const contract=JSON.parse(bytes);
+  const bridge=createLibraryBridge();
+  bridge.bind({request:async(endpoint,{body})=>({endpoint,operation:body.operation})});
+  for(const mode of ['read','execute'])for(const op of contract[mode].operations){
+    const result=await (mode==='read'?bridge.request(op,{}):
+      bridge.request('execute',{operation:op,args:{},idempotency_key:'test-key-'+op}));
+    assert.deepEqual(result,{endpoint:contract[mode].endpoint,operation:op});
+  }
+});

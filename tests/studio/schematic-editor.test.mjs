@@ -219,8 +219,9 @@ test('buildInstanceCatalog dynamically discovers probed PDK models, active netli
 
   const catalog=buildInstanceCatalog({
     doc:{
-      levels:[{title:'TOP'},{title:'PIPE_MDAC4_G8_SC',ports:['VINP','VINN','VOUTP','VOUTN']}],
-      files:[{path:'/RS9_L5_9bit_Bootstrap.scs',text:BOOTSTRAP_TEXT}],
+      levels:[{title:'TOP'},{title:'PIPE_MDAC4_G8_SC',lines:[1,1,2]}],
+      files:[{path:'/RS9_L5_9bit_Bootstrap.scs',text:BOOTSTRAP_TEXT},
+        {path:'/amp.scs',text:'subckt PIPE_MDAC4_G8_SC VINP VINN VOUTP VOUTN\nends PIPE_MDAC4_G8_SC\n'}],
     },
     activeLibrary:{library:{cells:[{id:'Switch',name:'Switch',kind:'circuit'},{id:'TB_TOP',name:'TB_TOP',kind:'testbench'}]}},
     verilogaModels:[{moduleName:'PIPE_RailClamp',path:'lib/a/PIPE_RailClamp.va',text:'module PIPE_RailClamp(in, out, vdd, vss);\nendmodule'}],
@@ -368,12 +369,13 @@ test('multi-file library projects resolve relative doc paths and aliases so edit
     nextText:addedTop.text,
   });
   assert.equal(patchedTop.nextSource.text,undefined);
-  assert.equal((await patchedTop.nextSource.open()).text,addedTop.text);
+  assert.equal(patchedTop.nextSource.rawSnapshot[entryPath],addedTop.text);
+  assert.equal((await patchedTop.nextSource.open()).text,patchedTop.nextSource.snapshot[entryPath]);
   assert.equal(patchedTop.canonicalPath,entryPath);
 
   const doc2=core.build({entry:entryPath,files:patchedTop.nextSource.snapshot,dialect:'spectre'});
   assert.equal(doc2.failed,null);
-  assert.equal(doc2.files[0].text,addedTop.text);
+  assert.equal(doc2.files[0].text,patchedTop.nextSource.snapshot[entryPath]);
   assert.ok(doc2.objects.some(o=>o.name==='C1'));
   assert.ok(doc2.levels[0].svg.includes('C1'));
 
@@ -387,7 +389,7 @@ test('multi-file library projects resolve relative doc paths and aliases so edit
   assert.equal(bsCanonical,'/lib/pipetisar-real/RS9_L5_9bit_Bootstrap/schematic/RS9_L5_9bit_Bootstrap.scs');
 
   const res=BUILTIN_DEVICES.find(d=>d.id==='resistor');
-  const addedSub=addInstance(bsFile.text,{
+  const addedSub=addInstance(patchedTop.nextSource.rawSnapshot[bsCanonical],{
     scopeName:'RS9_L5_9bit_Bootstrap',
     prefix:res.prefix,
     model:res.model,
@@ -408,7 +410,7 @@ test('multi-file library projects resolve relative doc paths and aliases so edit
   });
   assert.equal(patchedSub.canonicalPath,bsCanonical);
   assert.equal(patchedSub.nextSource.snapshot[bsResolved],addedSub.text);
-  assert.equal(patchedSub.nextSource.snapshot[bsCanonical],addedSub.text);
+  assert.equal(patchedSub.nextSource.rawSnapshot[bsCanonical],addedSub.text);
 
   const doc3=core.build({entry:entryPath,files:patchedSub.nextSource.snapshot,dialect:'spectre'});
   assert.equal(doc3.failed,null);

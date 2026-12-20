@@ -202,6 +202,7 @@ export function repositoryPath(value){
   if(!/^(lib|projects)\//.test(value)||/[\\%?#:\x00-\x1f\x7f]/.test(value)||value.split('/').some(part=>!part||part==='.'||part==='..'))throw Error('不安全的库文件路径：'+value);
   return value;
 }
+import {projectSource,directPaths} from '../studio/reference-source.js';
 export function viewAliases(view){
   const aliases=view.aliases===undefined?{}:view.aliases;object(aliases,'源文件映射');
   if(Object.keys(aliases).length>8192)throw Error('源文件映射过大。');
@@ -403,6 +404,7 @@ async function pooled(items,task,concurrency=4){
   await Promise.all(Array.from({length:Math.min(items.length,concurrency)},async()=>{while(index<items.length){const i=index++;result[i]=await task(items[i],i);}}));return result;
 }
 export function createLibraryClient({baseURL=new URL('../library-files/',import.meta.url),fetcher=fetch,maxFileBytes=32*1024*1024,maxViewBytes=128*1024*1024}={}){
+  const registered=new Set(),registeredAliases=new Map();
   const base=new URL(baseURL);if(!base.pathname.endsWith('/'))throw Error('库根路径需要以 / 结尾。');
   const urlFor=path=>new URL(repositoryPath(path).split('/').map(encodeURIComponent).join('/'),base);
   async function read(path,{signal,limit=maxFileBytes}={}){
@@ -415,16 +417,43 @@ export function createLibraryClient({baseURL=new URL('../library-files/',import.
   async function load({signal}={}){
     const catalog=validateCatalog(JSON.parse((await read('lib/catalog.json',{signal,limit:2*1024*1024})).text));
     const results=await pooled(catalog.libraries,async item=>{try{return {library:validateLibrary(JSON.parse((await read(item.manifest,{signal,limit:8*1024*1024})).text),item.id)};}catch(error){if(signal?.aborted)throw error;return {error:{id:item.id,name:item.name,message:error.message}};}});
+    registered.clear();registeredAliases.clear();
+    for(const {library} of results){
+      for(const cell of library?.cells||[])for(const view of cell.views){
+        for(const path of view.files)registered.add(path);
+        for(const [key,path] of Object.entries(view.aliases||{})){
+          registeredAliases.set(key,registeredAliases.has(key)&&registeredAliases.get(key)!==path?null:path);
+        }
+      }
+    }
     return {libraries:results.filter(x=>x.library).map(x=>x.library),errors:results.filter(x=>x.error).map(x=>x.error)};
   }
   async function loadView(view,{signal}={}){
-    const aliases=validateViewFiles(view),paths=view.kind==='rnl'?view.files:[view.entry],snapshot=Object.create(null);let bytes=0;
+    const aliases={...validateViewFiles(view)},paths=view.kind==='rnl'?[...view.files]:[view.entry],snapshot=Object.create(null);let bytes=0;
     await pooled(paths,async path=>{const file=await read(path,{signal});bytes+=file.bytes;if(bytes>maxViewBytes)throw Error('视图文件集合超出读取大小限制。');snapshot['/'+path]=file.text;});
-    if(view.kind==='rnl')for(const [logical,canonical] of Object.entries(aliases))snapshot['/'+logical]=snapshot['/'+canonical];
+    if(view.kind==='rnl'){
+      const pending=new Set([view.entry]);
+      for(const owner of pending){
+        if(!Object.hasOwn(snapshot,'/'+owner)){
+          const file=await read(owner,{signal});
+          bytes+=file.bytes;
+          if(bytes>maxViewBytes)throw Error('视图文件集合超出读取大小限制。');
+          snapshot['/'+owner]=file.text;paths.push(owner);
+        }
+        for(const ref of directPaths('/'+owner,snapshot['/'+owner])){
+          const logical=ref.slice(1);
+          const target=aliases[logical]||registeredAliases.get(logical)||logical;
+          if(!registered.has(target)&&!Object.hasOwn(snapshot,'/'+target))continue;
+          if(target!==logical)aliases[logical]=target;
+          pending.add(target);
+        }
+      }
+      for(const [logical,canonical] of Object.entries(aliases))snapshot['/'+logical]=snapshot['/'+canonical];
+    }
     if(signal?.aborted)throw new DOMException('已取消','AbortError');
     const path='/'+view.entry,source={name:view.entry,path,readonly:true,aliases,snapshot,files:new Map(Object.entries(snapshot).map(([path,text])=>[path,()=>new Blob([text],{type:'text/plain'})])),
       open:async()=>({path,text:snapshot[path]}),read:async requested=>{if(!Object.hasOwn(snapshot,requested))throw Error('依赖不在已发布文件清单中：'+requested);return snapshot[requested];}};
-    return {source,text:snapshot[path],paths:[...paths],bytes};
+    return {source:view.kind==='rnl'?projectSource(source):source,text:snapshot[path],paths:[...paths],bytes};
   }
   return {load,loadView,urlFor};
 }
