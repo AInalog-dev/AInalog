@@ -112,6 +112,30 @@ export function subscribeOnboardingPrefs(listener) {
   return () => listeners.delete(listener);
 }
 
+export function isMcpModeFromSearch(search = '') {
+  try {
+    const params = new URLSearchParams(search);
+    const mode = (params.get('mode') || params.get('agent') || '').trim().toLowerCase();
+    return mode === 'mcp';
+  } catch {
+    return false;
+  }
+}
+
+export function resolveEffectiveOnboardingPrefs(storage = null, search = globalThis.location?.search || '') {
+  const saved = readOnboardingPrefs(storage);
+  if (isMcpModeFromSearch(search)) {
+    return {
+      ...saved,
+      completed: true,
+      agentMode: 'mcp',
+      workspaceStart: 'agent-first',
+      fromUrl: true,
+    };
+  }
+  return { ...saved, fromUrl: false };
+}
+
 export function resolveDefaultWorkspacePanels(prefs) {
   const p = normalizeOnboardingPrefs(prefs);
   if (p.agentMode === 'mcp') {

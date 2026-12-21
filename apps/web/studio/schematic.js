@@ -21,6 +21,7 @@ import {startComments} from '../vendor/rnl-viewer/comments.js';
 import {startCommentActions} from '../vendor/rnl-viewer/comment-actions.js';
 import {command,isChecked,isEnabled,startStudioCommands} from './rnl-commands.js';
 import {registerCommentMarksPainter,repaintCommentMarks} from './rnl-shims.js';
+import {resolveEffectiveOnboardingPrefs} from './onboarding-prefs.js';
 import {mountStudioMenuBar} from './menubar.js';
 
 let started;
@@ -31,7 +32,9 @@ async function start(){
   void startI18n(shell,load('language',null),value=>save('language',value)).then(unavailable=>{if(unavailable)note(unavailable,12000);}).catch(()=>{});
   setBackground(load('background','light'));
   setSidebarWidth(load('sidebar-width',300));setProblemsHeight(load('problems-height',180));
-  setSidebar(phone.matches?false:load('sidebar-shown',true));setProblems(lowPhone.matches?false:load('problems-shown',true),!lowPhone.matches);
+  const effectivePrefs=resolveEffectiveOnboardingPrefs();
+  const hideSidebarByDefault=phone.matches||effectivePrefs.agentMode==='mcp';
+  setSidebar(hideSidebarByDefault?false:load('sidebar-shown',true));setProblems(lowPhone.matches?false:load('problems-shown',true),!lowPhone.matches);
   setPane(load('side-pane','files'));setShowFailed(load('show-failed',true));setIndexHeight(load('index-height',260));
   setGrid({shown:load('grid-shown',true),style:load('grid-style','dots'),spacing:load('grid-spacing','auto'),major:load('grid-major',5),axes:load('grid-axes',false)});setHoverNames(load('hover-names',true));
   startFlylines();

@@ -11,6 +11,8 @@ import {
   subscribeOnboardingPrefs,
   formatOnboardingSummary,
   resolveDefaultWorkspacePanels,
+  isMcpModeFromSearch,
+  resolveEffectiveOnboardingPrefs,
 } from '../../apps/web/studio/onboarding-prefs.js';
 import { ONBOARDING_ILLUSTRATIONS } from '../../apps/web/studio/onboarding-illustrations.js';
 import { ONBOARDING_STEPS } from '../../apps/web/studio/onboarding-modal.js';
@@ -88,4 +90,22 @@ test('resolveDefaultWorkspacePanels opens adaptive single schematic in MCP agent
     resolveDefaultWorkspacePanels({ agentMode: 'acp', workspaceStart: 'full-workbench' }),
     { kind: 'full-workbench', panels: ['schematic', 'simulation', 'waveforms', 'ai'], active: 'schematic' },
   );
+});
+
+test('?mode=mcp URL forces clean schematic-only MCP companion preferences without blocking onboarding modal', () => {
+  const storage = makeMemoryStorage();
+  assert.equal(isMcpModeFromSearch('?layout=dockview&mode=mcp'), true);
+  assert.equal(isMcpModeFromSearch('?agent=mcp'), true);
+  assert.equal(isMcpModeFromSearch('?layout=dockview&demo=1'), false);
+
+  const eff = resolveEffectiveOnboardingPrefs(storage, '?layout=dockview&mode=mcp');
+  assert.equal(eff.completed, true);
+  assert.equal(eff.agentMode, 'mcp');
+  assert.equal(eff.workspaceStart, 'agent-first');
+  assert.equal(eff.fromUrl, true);
+  assert.deepEqual(resolveDefaultWorkspacePanels(eff), {
+    kind: 'mcp-schematic',
+    panels: ['schematic'],
+    active: 'schematic',
+  });
 });

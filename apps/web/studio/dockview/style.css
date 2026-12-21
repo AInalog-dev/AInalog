@@ -389,8 +389,18 @@ body.ic-dockview #app {
   grid-template-columns: clamp(210px, var(--sidebar-w, 260px), max(230px, calc(100% - 220px))) 6px minmax(0, 1fr);
   min-height: 0;
 }
-body.ic-dockview #app.sidebar-hidden { grid-template-columns: 0 0 minmax(0, 1fr); }
+body.ic-dockview #app.sidebar-hidden {
+  grid-template-columns: 0 0 minmax(0, 1fr) !important;
+  grid-template-rows: minmax(0, 1fr) !important;
+}
+body.ic-dockview #app.sidebar-hidden .sidebar,
+body.ic-dockview #app.sidebar-hidden .vsplit {
+  display: none !important;
+}
 body.ic-dockview #app .drawing { grid-column: 3; grid-row: 1; visibility: visible; min-height: 0; }
+body.ic-dockview #app.sidebar-hidden .drawing { grid-column: 3 !important; grid-row: 1 !important; visibility: visible !important; }
+body.ic-dockview[data-agent-mode="mcp"] > #page-switch { display: none !important; }
+body.ic-dockview[data-agent-mode="mcp"] #hide-sidebar { display: inline-flex !important; }
 body.ic-dockview #app.cg-showing-veriloga .drawing { display: none !important; }
 body.ic-dockview #app.cg-showing-veriloga > #studio-veriloga-content {
   grid-column: 3;

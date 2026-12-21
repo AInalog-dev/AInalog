@@ -18,7 +18,7 @@ import {mountStudioMenuBar} from '../studio/menubar.js';
 import {mountSchematicAnnotator} from '../studio/schematic-annotate.js';
 import {openOnboardingWizard} from '../studio/onboarding-modal.js';
 import {registerSchematicCommentsPlugin} from '../studio/dockview/schematic-comments-plugin.js';
-import {readOnboardingPrefs,formatOnboardingSummary} from '../studio/onboarding-prefs.js';
+import {readOnboardingPrefs,resolveEffectiveOnboardingPrefs,formatOnboardingSummary} from '../studio/onboarding-prefs.js';
 import {installWorkbenchTitleGuard} from '../studio/title.js';
 import {mountWorkflowOverlay} from '../studio/workflow-overlay.js';
 import {command,isChecked,isEnabled,registerStudioCommand} from '../studio/rnl-commands.js';
@@ -2271,7 +2271,7 @@ export async function mountStudio({ui:providedUI}={}) {
     }
   }
   async function sendCommentsPromptToAi(prompt){
-    const prefs=readOnboardingPrefs();
+    const prefs=resolveEffectiveOnboardingPrefs();
     if(prefs.agentMode==='mcp'){
       try{
         await navigator.clipboard?.writeText?.(prompt);
@@ -2321,11 +2321,8 @@ export async function mountStudio({ui:providedUI}={}) {
       ui.applyWorkspaceStartLayout(prefs.workspaceStart,prefs.agentMode);
     }
     if(prefs.agentMode==='mcp'&&(applyLayout||prefs.completed)){
-      const appEl=document.getElementById('app');
-      if(appEl&&appEl.clientWidth>0&&appEl.clientWidth<820){
-        setSidebar(false);
-      }
-      if(applyLayout)requestAnimationFrame(()=>{try{fit();}catch{}});
+      setSidebar(false);
+      requestAnimationFrame(()=>{try{fit();}catch{}});
     }
     if(announce){
       ui.notify(`已保存偏好：${formatOnboardingSummary(prefs)}`);
@@ -2338,7 +2335,8 @@ export async function mountStudio({ui:providedUI}={}) {
       onComplete:prefs=>applyOnboardingPreferences(prefs,{applyLayout:true,announce:true}),
     });
   }
-  applyOnboardingPreferences(readOnboardingPrefs(),{applyLayout:false,announce:false});
+  const startupOnboardingPrefs=resolveEffectiveOnboardingPrefs();
+  applyOnboardingPreferences(startupOnboardingPrefs,{applyLayout:false,announce:false});
   registerSchematicCommentsPlugin({
     ui,
     getCircuitName:()=>activeLibrary?.cell?.name||importedProject?.label||'5T-OTA',
@@ -2348,7 +2346,7 @@ export async function mountStudio({ui:providedUI}={}) {
   if(new URLSearchParams(location.search).get('comments')==='1'){
     ui.orchestratePanels?.({open:['schematic','rnl-comments'],focus:'rnl-comments'});
   }
-  if(!readOnboardingPrefs().completed){
+  if(!startupOnboardingPrefs.completed){
     queueMicrotask(()=>{void launchOnboarding({force:false});});
   }
   window.CircuitGitDemo=Object.freeze({getContext:contextAdapter.getContext,get reference(){return referenceActive();},getLibrarySelection:()=>activeLibrary?{library:activeLibrary.library.id,cell:activeLibrary.cell.id,view:activeLibrary.view.id,files:[...activeLibrary.bundle.paths]}:null,openOnboarding:()=>launchOnboarding({force:true}),getOnboardingPrefs:()=>readOnboardingPrefs()});

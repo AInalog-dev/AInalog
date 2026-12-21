@@ -2,7 +2,7 @@ import {createDockview,themeLight} from '../../vendor/dockview/dockview.js';
 import {remainingLayout,homeRelations,boundedFloat,shouldShareSchematicSidebar,panelOpenPosition} from './homes.js';
 import {stylesheet} from '../styles.js';
 import {observePanelDensity} from '../../../../modules/workspace/panel-density.js';
-import {readOnboardingPrefs,resolveDefaultWorkspacePanels} from '../onboarding-prefs.js';
+import {resolveDefaultWorkspacePanels,resolveEffectiveOnboardingPrefs} from '../onboarding-prefs.js';
 import {createPanelPluginRegistry,orchestratePanelComposition} from './panel-plugins.js';
 
 const TITLES={schematic:'原理图',simulation:'仿真',waveforms:'波形',ai:'AI',versions:'版本管理',veriloga:'Verilog-A'};
@@ -301,7 +301,7 @@ export async function mountDockview(ui){
   const panelLayoutListeners=new Set();
   const emitPanelLayout=()=>{const st=getPanelState();for(const fn of panelLayoutListeners){try{fn(st);}catch{}}};
   function applyWorkspaceStartLayout(mode,agentMode){
-    const prefs=readOnboardingPrefs();
+    const prefs=resolveEffectiveOnboardingPrefs();
     const plan=resolveDefaultWorkspacePanels({
       workspaceStart:mode||prefs.workspaceStart||'full-workbench',
       agentMode:agentMode||prefs.agentMode||'acp',
@@ -367,6 +367,7 @@ export async function mountDockview(ui){
   const tileBtn=document.createElement('button');tileBtn.type='button';tileBtn.textContent='平铺整理独立弹窗';tileBtn.onclick=()=>{tilePopouts();menu.open=false;};choices.insertBefore(tileBtn,reset);
   const recallBtn=document.createElement('button');recallBtn.type='button';recallBtn.textContent='收回独立弹窗回工作台';recallBtn.onclick=()=>{recallPopouts();menu.open=false;};choices.insertBefore(recallBtn,reset);
   let restored=false;
+  const startupPrefs=resolveEffectiveOnboardingPrefs();
   if(soloPanels){
     restoring=true;
     try{
@@ -376,15 +377,17 @@ export async function mountDockview(ui){
       api.getPanel(soloPanels[0])?.api?.setActive?.();
     }finally{restoring=false;}
     restored=true;
+  }else if(startupPrefs.fromUrl&&startupPrefs.agentMode==='mcp'){
+    applyWorkspaceStartLayout('agent-first','mcp');
+    restored=true;
   }else{
     try{const raw=localStorage.getItem(KEY);if(raw){const stored=JSON.parse(raw);if(stored.schema!==KEY||!stored.layout||Object.keys(stored.layout.panels||{}).some(id=>!TITLES[id]))throw Error('未知布局格式');for(const [id,home] of Object.entries(stored.homes||{}))if(TITLES[id]&&home?.before&&Array.isArray(home.ids)&&Array.isArray(home.relations))homes.set(id,home);for(const [id,position] of Object.entries(stored.floatPositions||{}))if(TITLES[id])floatPositions.set(id,position);restoring=true;api.fromJSON(stored.layout);restoring=false;restored=true;}}
     catch(error){restoring=false;ui.notify('保存的布局不可用，已恢复默认布局：'+error.message,{kind:'warning'});}
   }
   if(!restored)resetLayout();
-  else{
-    const prefs=readOnboardingPrefs();
+  else if(!(startupPrefs.fromUrl&&startupPrefs.agentMode==='mcp')){
     const currentPanels=gridPanelIds();
-    if(!soloPanels&&prefs.completed&&prefs.agentMode==='mcp'&&prefs.workspaceStart==='agent-first'&&currentPanels.length===1&&currentPanels[0]==='ai'){
+    if(!soloPanels&&startupPrefs.completed&&startupPrefs.agentMode==='mcp'&&startupPrefs.workspaceStart==='agent-first'&&currentPanels.length===1&&currentPanels[0]==='ai'){
       applyWorkspaceStartLayout('agent-first','mcp');
     }
     const vaPanel=api.getPanel('veriloga'),schematicPanel=api.getPanel('schematic');
