@@ -6,6 +6,7 @@ import {startPool} from '../vendor/rnl-viewer/pool.js';
 import {setBackground} from '../vendor/rnl-viewer/background.js';
 import {modal} from '../vendor/rnl-viewer/dialog.js';
 import {gridState,setGrid} from '../vendor/rnl-viewer/grid.js';
+import {startFlylines} from '../vendor/rnl-viewer/flylines.js';
 import {setHoverNames} from '../vendor/rnl-viewer/hover.js';
 import {setIndexHeight,setPane,setProblems,setProblemsHeight,setShowFailed,setSidebar,setSidebarWidth,phone,lowPhone} from '../vendor/rnl-viewer/panels.js';
 import {current,doc,path,selected} from '../vendor/rnl-viewer/state.js';
@@ -32,6 +33,7 @@ async function start(){
   setSidebar(phone.matches?false:load('sidebar-shown',true));setProblems(lowPhone.matches?false:load('problems-shown',true),!lowPhone.matches);
   setPane(load('side-pane','files'));setShowFailed(load('show-failed',true));setIndexHeight(load('index-height',260));
   setGrid({shown:load('grid-shown',true),style:load('grid-style','dots'),spacing:load('grid-spacing','auto'),major:load('grid-major',5),axes:load('grid-axes',false)});setHoverNames(load('hover-names',true));
+  startFlylines();
   startCommentMarks();
   startComments();
   startCommentActions();

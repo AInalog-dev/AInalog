@@ -92,10 +92,15 @@ test('rnl-commands.js and rnl-shims.js satisfy every named import required by ve
 
 test('rnl-shims.js provides safe side-effect-free defaults for disabled RNL panels', async () => {
   assert.equal(shims.previewing(), false);
+  assert.equal(shims.previewOnOpen(), null);
+  assert.equal(shims.previewLine(), false);
+  assert.equal(shims.rebuildingConstraints, null);
   assert.equal(await shims.solve(), false);
   assert.equal(await shims.offerMissingPackages(), false);
   assert.deepEqual(shims.usagesAt(), []);
   assert.equal(shims.usageAt(), null);
+  assert.deepEqual(shims.groupLook(), { color: '', visible: true });
+  assert.deepEqual(shims.displayBox(), { row: null, box: null });
   const choices = shims.overlayChoices();
   assert.equal(choices.usages, false);
   assert.equal(choices.currents, false);
@@ -195,4 +200,37 @@ test('rnl-commands arrow-key pan matches vendor drawing.js pan(dx, dy, fraction)
   const move = resolvePan({ key: 'ArrowRight' });
   const nextX = 0 + move.dx * 800 * move.fraction / 1;
   assert.ok(Number.isFinite(nextX) && nextX === 80);
+});
+
+test('every host-to-vendor named import resolves to an actual export in apps/web/vendor/rnl-viewer', () => {
+  const walk = (dir, out = []) => {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (ent.name === 'vendor') continue;
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) walk(full, out);
+      else if (ent.name.endsWith('.js')) out.push(full);
+    }
+    return out;
+  };
+  const cache = new Map();
+  let checked = 0;
+  for (const file of walk(path.join(ROOT, 'apps/web'))) {
+    const src = fs.readFileSync(file, 'utf8');
+    for (const m of src.matchAll(/import\s*\{([^}]+)\}\s*from\s*['"]([^'"]*vendor\/rnl-viewer\/[^'"]+)['"]/g)) {
+      const target = path.resolve(path.dirname(file), m[2]);
+      assert.ok(fs.existsSync(target), `${path.relative(ROOT, file)} imports missing vendor file ${m[2]}`);
+      if (!cache.has(target)) cache.set(target, exportedIdentifiers(fs.readFileSync(target, 'utf8')));
+      const available = cache.get(target);
+      for (const spec of m[1].split(',')) {
+        const importedName = spec.trim().split(/\s+as\s+/i)[0]?.trim();
+        if (!importedName) continue;
+        assert.ok(
+          available.has(importedName),
+          `${path.relative(ROOT, file)} imports missing export "${importedName}" from ${m[2]}`,
+        );
+        checked += 1;
+      }
+    }
+  }
+  assert.ok(checked >= 40, `expected at least 40 verified host-to-vendor bindings, got ${checked}`);
 });

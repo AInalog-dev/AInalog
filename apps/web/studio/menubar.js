@@ -49,6 +49,7 @@ export const STUDIO_MENUS = Object.freeze([
       Object.freeze({ id: 'background-dark', label: '深色主题', check: true, radio: true }),
       Object.freeze({ id: 'toggle-grid', label: '显示网格', keys: 'G', check: true }),
       Object.freeze({ id: 'toggle-hover-names', label: '悬停显示名称', check: true }),
+      Object.freeze({ id: 'toggle-flylines', label: '显示未连飞线', check: true }),
       Object.freeze({ id: 'toggle-comment-marks', label: '显示批注标记', check: true }),
       Object.freeze({ id: 'panel-comments', label: '批注列表面板', keys: '8', check: true }),
       Object.freeze({ id: 'toggle-netlist', label: '显示侧边栏', keys: 'Ctrl+B', check: true }),

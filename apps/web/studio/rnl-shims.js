@@ -8,10 +8,10 @@ export const CANCELLED = Symbol('cancelled');
 export const previewing = () => false;
 export const isPreview = () => false;
 export const previewKind = () => null;
-export const previewLine = () => null;
-export const previewOnOpen = () => false;
+export const previewLine = () => false;
+export const previewOnOpen = () => null;
 export const previewShown = () => false;
-export const rebuildingConstraints = () => false;
+export const rebuildingConstraints = null;
 export const solving = () => false;
 export function endPreview() {}
 export async function solve() { return false; }
@@ -39,7 +39,7 @@ export const usageAt = () => null;
 export const usagesAt = () => [];
 export function renderUsages() {}
 export function usageSelection() {}
-export const groupLook = () => null;
+export const groupLook = () => ({ color: '', visible: true });
 export function highlightConstraint() {}
 export function setGroupVisible() {}
 
@@ -60,7 +60,7 @@ export function showUnplaced() {}
 export function displayFollows() {}
 export async function offerDisplay() {}
 export const currentDisplay = () => ({});
-export const displayBox = () => null;
+export const displayBox = () => ({ row: null, box: null });
 export function showManifestBar() {}
 export function showManifestLevel() {}
 export function showLevel() {}

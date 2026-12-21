@@ -34,21 +34,21 @@ export function mountSchematicAnnotator({
     const st = hostDocument.createElement('style');
     st.dataset.ainalogAnnotate = '1';
     st.textContent = `
-      .cg-ann-bar{position:absolute;right:12px;top:10px;z-index:24;display:flex;align-items:center;flex-wrap:wrap;gap:4px;padding:4px 6px;border-radius:9px;background:var(--cd-surface,rgba(255,255,255,.95));border:1px solid var(--cd-line,#d8e3dd);box-shadow:var(--cd-shadow-pop,0 6px 20px rgba(15,34,28,.14));backdrop-filter:blur(6px);font-family:var(--cd-font-sans,system-ui,sans-serif);transition:top .15s ease}
-      .cg-ann-bar.is-tool-active{top:54px}
-      .cg-ann-bar.is-sketch-active{top:68px}
-      body[data-background="dark"] .cg-ann-bar{background:rgba(28,35,34,.94);border-color:rgba(160,195,180,.22)}
-      .cg-ann-btn{display:inline-flex;align-items:center;gap:4px;border:1px solid transparent;background:transparent;color:var(--cd-ink,#162831);border-radius:6px;padding:4px 8px;font-size:11.5px;font-weight:600;cursor:pointer;line-height:1.25;white-space:nowrap;transition:background .12s ease,border-color .12s ease,color .12s ease}
-      .cg-ann-btn:hover:not(:disabled){background:var(--cd-surface-hover,#e8f3ee);border-color:var(--cd-line,#d8e3dd)}
-      .cg-ann-btn:disabled{opacity:.45;cursor:not-allowed}
-      .cg-ann-btn.is-active{background:var(--cd-accent,#178868);border-color:var(--cd-accent,#178868);color:#fff}
-      .cg-ann-btn.is-primary{background:var(--cd-accent-soft,#e7f6f0);border-color:var(--cd-accent-line,#afd8c7);color:var(--cd-accent-ink,#115e48)}
-      .cg-ann-btn.is-primary:hover:not(:disabled){background:var(--cd-accent,#178868);border-color:var(--cd-accent,#178868);color:#fff}
+      .cg-ann-bar.canvas-toolbar{position:absolute;right:10px;top:10px;z-index:24;display:flex;flex-direction:row;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:4px;max-width:calc(100% - 20px);padding:4px 6px;border-radius:9px;background:var(--cd-surface,rgba(255,255,255,.95));border:1px solid var(--cd-line,#d8e3dd);box-shadow:var(--cd-shadow-pop,0 6px 20px rgba(15,34,28,.14));backdrop-filter:blur(6px);font-family:var(--cd-font-sans,system-ui,sans-serif);transition:top .15s ease}
+      .canvas:has(.comment-tool-hint:not([hidden])) .cg-ann-bar.canvas-toolbar{top:56px}
+      .canvas:has(#sketch-toolbar:not([hidden])) .cg-ann-bar.canvas-toolbar{display:none}
+      body[data-background="dark"] .cg-ann-bar.canvas-toolbar{background:rgba(28,35,34,.94);border-color:rgba(160,195,180,.22)}
+      .cg-ann-bar.canvas-toolbar button.cg-ann-btn{width:auto;height:auto;display:inline-flex;align-items:center;gap:4px;border:1px solid transparent;background:transparent;color:var(--cd-ink,#162831);border-radius:6px;padding:4px 8px;font-size:11.5px;font-weight:600;cursor:pointer;line-height:1.25;white-space:nowrap;transition:background .12s ease,border-color .12s ease,color .12s ease}
+      .cg-ann-bar.canvas-toolbar button.cg-ann-btn:hover:not(:disabled){background:var(--cd-surface-hover,#e8f3ee);border-color:var(--cd-line,#d8e3dd)}
+      .cg-ann-bar.canvas-toolbar button.cg-ann-btn:disabled{opacity:.45;cursor:not-allowed}
+      .cg-ann-bar.canvas-toolbar button.cg-ann-btn.is-active{background:var(--cd-accent,#178868);border-color:var(--cd-accent,#178868);color:#fff}
+      .cg-ann-bar.canvas-toolbar button.cg-ann-btn.is-primary{background:var(--cd-accent-soft,#e7f6f0);border-color:var(--cd-accent-line,#afd8c7);color:var(--cd-accent-ink,#115e48)}
+      .cg-ann-bar.canvas-toolbar button.cg-ann-btn.is-primary:hover:not(:disabled){background:var(--cd-accent,#178868);border-color:var(--cd-accent,#178868);color:#fff}
       .cg-ann-sep{width:1px;height:16px;background:var(--cd-line,#d8e3dd);margin:0 2px;flex:none}
       .cg-ann-count{display:inline-flex;align-items:center;justify-content:center;min-width:15px;height:15px;padding:0 4px;border-radius:999px;background:var(--cd-accent-soft,#e3f3eb);color:var(--cd-accent-ink,#115e48);font:600 10px/1 var(--cd-font-mono,ui-monospace,monospace)}
-      .cg-ann-btn.is-active .cg-ann-count{background:rgba(255,255,255,.24);color:#fff}
-      body[data-background="dark"] .cg-ann-btn{color:#dce9e3}
-      body[data-background="dark"] .cg-ann-btn:hover:not(:disabled){background:rgba(255,255,255,.08);border-color:rgba(160,195,180,.22)}
+      .cg-ann-bar.canvas-toolbar button.cg-ann-btn.is-active .cg-ann-count{background:rgba(255,255,255,.24);color:#fff}
+      body[data-background="dark"] .cg-ann-bar.canvas-toolbar button.cg-ann-btn{color:#dce9e3}
+      body[data-background="dark"] .cg-ann-bar.canvas-toolbar button.cg-ann-btn:hover:not(:disabled){background:rgba(255,255,255,.08);border-color:rgba(160,195,180,.22)}
     `;
     hostDocument.head.append(st);
   }
@@ -77,9 +77,6 @@ export function mountSchematicAnnotator({
     bar.replaceChildren();
     const hasDoc = Boolean(doc);
     const activeTool = commentTool();
-    const isSketchTool = activeTool === 'pen' || activeTool === 'eraser';
-    bar.classList.toggle('is-tool-active', Boolean(activeTool) && !isSketchTool);
-    bar.classList.toggle('is-sketch-active', isSketchTool);
     const targetLabel = formatSelectedTargetLabel(doc, selected);
     const count = openThreadCount();
     const panelOpen = isChecked('panel-comments');

@@ -9,6 +9,7 @@ import { modal } from '../vendor/rnl-viewer/dialog.js';
 import { cancelGesture, fit, pan, zoomCenter } from '../vendor/rnl-viewer/drawing.js';
 import { save } from '../vendor/rnl-viewer/editor.js';
 import { gridCommand } from '../vendor/rnl-viewer/grid.js';
+import { toggleFlylines } from '../vendor/rnl-viewer/flylines.js';
 import { hoverNamesOn, setHoverNames } from '../vendor/rnl-viewer/hover.js';
 import { setPane, setSidebar } from '../vendor/rnl-viewer/panels.js';
 import { clearSelection } from '../vendor/rnl-viewer/selection.js';
@@ -19,7 +20,7 @@ import { toggleOpenCommentFilesDirectly } from '../vendor/rnl-viewer/comment-bar
 import { saveCommentCopy } from '../vendor/rnl-viewer/comment-files.js';
 import { toggleCommentMarks } from '../vendor/rnl-viewer/comment-marks.js';
 import { clearLevelComments, commentOnSelection, deleteCommentRecord } from '../vendor/rnl-viewer/comment-actions.js';
-import { commentTool, setCommentTool, toggleCommentTool } from '../vendor/rnl-viewer/comment-tools.js';
+import { commentTool, stopTool, toggleCommentTool } from '../vendor/rnl-viewer/comment-tools.js';
 
 export const EMBED_COMMANDS = Object.freeze([
   'fit',
@@ -117,6 +118,9 @@ export function runCommand(id, options = {}) {
       return;
     case 'toggle-hover-names':
       setHoverNames(!hoverNamesOn());
+      return;
+    case 'toggle-flylines':
+      toggleFlylines();
       return;
     case 'toggle-netlist':
       setSidebar($('app')?.classList?.contains('sidebar-hidden'));
@@ -253,7 +257,7 @@ export function startStudioCommands() {
 
     if (e.key === 'Escape' && !typing) {
       if (commentTool()) {
-        setCommentTool(null);
+        stopTool();
         e.preventDefault();
         return;
       }
