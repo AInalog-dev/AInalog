@@ -28,13 +28,38 @@ export const keptTimeall = () => null;
 export function setTimeall() {}
 export function noteReport() {}
 
-// usages.js (Usage / current-direction side pane removed from ChipDock UI)
+// usages.js (Usage / current-direction side pane removed from ChipDock UI,
+// while still forwarding overlay paint ticks to native RNL 0.6.6 comment-marks.js)
+let commentMarksPainter = null;
+let lastPaintContext = null;
+
+export function registerCommentMarksPainter(fn) {
+  commentMarksPainter = typeof fn === 'function' ? fn : null;
+  if (commentMarksPainter && lastPaintContext) {
+    commentMarksPainter(lastPaintContext[0], lastPaintContext[1]);
+  }
+}
+
+export function repaintCommentMarks() {
+  if (commentMarksPainter && lastPaintContext) {
+    commentMarksPainter(lastPaintContext[0], lastPaintContext[1]);
+  }
+}
+
 export function startUsages() {}
 export function toggleUsages() {}
 export function toggleCurrents() {}
 export const overlayChoices = () => ({ usages: false, currents: false, each: new Map() });
 export function showOverlays() {}
-export function paintUsages() {}
+export function paintUsages(svg, view) {
+  if (!svg || !view) {
+    lastPaintContext = null;
+    commentMarksPainter?.(null);
+    return;
+  }
+  lastPaintContext = [svg, view];
+  commentMarksPainter?.(svg, view);
+}
 export const usageAt = () => null;
 export const usagesAt = () => [];
 export function renderUsages() {}

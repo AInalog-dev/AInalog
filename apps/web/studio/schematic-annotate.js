@@ -35,7 +35,7 @@ export function mountSchematicAnnotator({
     st.dataset.ainalogAnnotate = '1';
     st.textContent = `
       .cg-ann-bar.canvas-toolbar{position:absolute;right:10px;top:10px;z-index:24;display:flex;flex-direction:row;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:4px;max-width:calc(100% - 20px);padding:4px 6px;border-radius:9px;background:var(--cd-surface,rgba(255,255,255,.95));border:1px solid var(--cd-line,#d8e3dd);box-shadow:var(--cd-shadow-pop,0 6px 20px rgba(15,34,28,.14));backdrop-filter:blur(6px);font-family:var(--cd-font-sans,system-ui,sans-serif);transition:top .15s ease}
-      .canvas:has(.comment-tool-hint:not([hidden])) .cg-ann-bar.canvas-toolbar{top:56px}
+      .canvas:has(.comment-tool-hint:not([hidden])) .cg-ann-bar.canvas-toolbar{top:66px}
       .canvas:has(#sketch-toolbar:not([hidden])) .cg-ann-bar.canvas-toolbar{display:none}
       body[data-background="dark"] .cg-ann-bar.canvas-toolbar{background:rgba(28,35,34,.94);border-color:rgba(160,195,180,.22)}
       .cg-ann-bar.canvas-toolbar button.cg-ann-btn{width:auto;height:auto;display:inline-flex;align-items:center;gap:4px;border:1px solid transparent;background:transparent;color:var(--cd-ink,#162831);border-radius:6px;padding:4px 8px;font-size:11.5px;font-weight:600;cursor:pointer;line-height:1.25;white-space:nowrap;transition:background .12s ease,border-color .12s ease,color .12s ease}

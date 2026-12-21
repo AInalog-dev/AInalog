@@ -16,10 +16,11 @@ import '../vendor/rnl-viewer/ic-selection-bridge.js';
 import '../vendor/rnl-viewer/comment-files.js';
 import '../vendor/rnl-viewer/comment-float.js';
 import {setOpenCommentFilesDirectly} from '../vendor/rnl-viewer/comment-bar.js';
-import {startCommentMarks} from '../vendor/rnl-viewer/comment-marks.js';
+import {paintCommentMarks,startCommentMarks} from '../vendor/rnl-viewer/comment-marks.js';
 import {startComments} from '../vendor/rnl-viewer/comments.js';
 import {startCommentActions} from '../vendor/rnl-viewer/comment-actions.js';
 import {command,isChecked,isEnabled,startStudioCommands} from './rnl-commands.js';
+import {registerCommentMarksPainter,repaintCommentMarks} from './rnl-shims.js';
 import {mountStudioMenuBar} from './menubar.js';
 
 let started;
@@ -35,6 +36,8 @@ async function start(){
   setGrid({shown:load('grid-shown',true),style:load('grid-style','dots'),spacing:load('grid-spacing','auto'),major:load('grid-major',5),axes:load('grid-axes',false)});setHoverNames(load('hover-names',true));
   startFlylines();
   startCommentMarks();
+  registerCommentMarksPainter(paintCommentMarks);
+  window.addEventListener('comments-changed',repaintCommentMarks);
   startComments();
   startCommentActions();
   setOpenCommentFilesDirectly(load('open-comment-files',false)===true,{persist:false});

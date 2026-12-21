@@ -101,6 +101,13 @@ test('rnl-shims.js provides safe side-effect-free defaults for disabled RNL pane
   assert.equal(shims.usageAt(), null);
   assert.deepEqual(shims.groupLook(), { color: '', visible: true });
   assert.deepEqual(shims.displayBox(), { row: null, box: null });
+  const calls = [];
+  shims.registerCommentMarksPainter((svg, view) => calls.push([svg, view]));
+  shims.paintUsages('svg-node', { k: 2 });
+  shims.repaintCommentMarks();
+  shims.paintUsages(null, null);
+  shims.registerCommentMarksPainter(null);
+  assert.deepEqual(calls, [['svg-node', { k: 2 }], ['svg-node', { k: 2 }], [null, undefined]]);
   const choices = shims.overlayChoices();
   assert.equal(choices.usages, false);
   assert.equal(choices.currents, false);
