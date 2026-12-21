@@ -112,6 +112,20 @@ export function subscribeOnboardingPrefs(listener) {
   return () => listeners.delete(listener);
 }
 
+export function resolveDefaultWorkspacePanels(prefs) {
+  const p = normalizeOnboardingPrefs(prefs);
+  if (p.agentMode === 'mcp') {
+    if (p.workspaceStart === 'agent-first') {
+      return { kind: 'mcp-schematic', panels: ['schematic'], active: 'schematic' };
+    }
+    return { kind: 'mcp-workbench', panels: ['schematic', 'simulation', 'waveforms'], active: 'schematic' };
+  }
+  if (p.workspaceStart === 'agent-first') {
+    return { kind: 'agent-first', panels: ['ai'], active: 'ai' };
+  }
+  return { kind: 'full-workbench', panels: ['schematic', 'simulation', 'waveforms', 'ai'], active: 'schematic' };
+}
+
 export function formatOnboardingSummary(prefs) {
   const p = normalizeOnboardingPrefs(prefs);
   const agentLabel = p.agentMode === 'mcp' ? 'MCP 客户端' : 'ACP 网页端';

@@ -260,8 +260,20 @@ export async function openOnboardingWizard({
       const visual = createEl(doc, 'div', 'cg-onb-visual');
       visual.innerHTML = ONBOARDING_ILLUSTRATIONS[opt.illustration] || '';
 
-      const optTitle = createEl(doc, 'strong', 'cg-onb-opt-title', opt.title);
-      const optDesc = createEl(doc, 'p', 'cg-onb-opt-desc', opt.summary);
+      const isMcpLayout = step.id === 'workspaceStart' && draft.agentMode === 'mcp';
+      const titleText = isMcpLayout
+        ? (opt.value === 'agent-first'
+          ? '默认自适应单原理图窗口（MCP 伴随视图）'
+          : '原理图、波形与仿真一屏齐开（MCP 模式）')
+        : opt.title;
+      const descText = isMcpLayout
+        ? (opt.value === 'agent-first'
+          ? '留在外部 MCP 客户端对话，网页端默认全屏自适应展示原理图，仿真与波形随 Agent 调用按需展开。'
+          : '外部 MCP 客户端负责对话，工作台常驻原理图、波形与仿真面板，不再占用额外的 AI 聊天窗格。')
+        : opt.summary;
+
+      const optTitle = createEl(doc, 'strong', 'cg-onb-opt-title', titleText);
+      const optDesc = createEl(doc, 'p', 'cg-onb-opt-desc', descText);
 
       choice.append(topBar, visual, optTitle, optDesc);
       choice.onclick = () => {

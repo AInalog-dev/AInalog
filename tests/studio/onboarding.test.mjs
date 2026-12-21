@@ -10,6 +10,7 @@ import {
   resetOnboardingPrefs,
   subscribeOnboardingPrefs,
   formatOnboardingSummary,
+  resolveDefaultWorkspacePanels,
 } from '../../apps/web/studio/onboarding-prefs.js';
 import { ONBOARDING_ILLUSTRATIONS } from '../../apps/web/studio/onboarding-illustrations.js';
 import { ONBOARDING_STEPS } from '../../apps/web/studio/onboarding-modal.js';
@@ -68,4 +69,23 @@ test('onboarding steps cover all 3 questions with 2 visual choices each', () => 
       assert.ok(ONBOARDING_ILLUSTRATIONS[opt.illustration]?.includes('<svg'));
     }
   }
+});
+
+test('resolveDefaultWorkspacePanels opens adaptive single schematic in MCP agent-first mode and omits redundant AI pane in MCP workbench', () => {
+  assert.deepEqual(
+    resolveDefaultWorkspacePanels({ agentMode: 'mcp', workspaceStart: 'agent-first' }),
+    { kind: 'mcp-schematic', panels: ['schematic'], active: 'schematic' },
+  );
+  assert.deepEqual(
+    resolveDefaultWorkspacePanels({ agentMode: 'mcp', workspaceStart: 'full-workbench' }),
+    { kind: 'mcp-workbench', panels: ['schematic', 'simulation', 'waveforms'], active: 'schematic' },
+  );
+  assert.deepEqual(
+    resolveDefaultWorkspacePanels({ agentMode: 'acp', workspaceStart: 'agent-first' }),
+    { kind: 'agent-first', panels: ['ai'], active: 'ai' },
+  );
+  assert.deepEqual(
+    resolveDefaultWorkspacePanels({ agentMode: 'acp', workspaceStart: 'full-workbench' }),
+    { kind: 'full-workbench', panels: ['schematic', 'simulation', 'waveforms', 'ai'], active: 'schematic' },
+  );
 });

@@ -2213,31 +2213,72 @@ export async function mountStudio({ui:providedUI}={}) {
   fit();schematicSidebar?.refresh();schematicEditor?.resetBaselines();ui.setNativeState({loading:false,hidden:false});$('studio-native-note').textContent='5T-OTA 五管跨导运放 · 对称 RNL 原理图 · ngspice-47 实跑验证 (AC/TRAN/DC/Noise)';
   {
     const canvasEl=document.getElementById('canvas');
-    let schematicNeedsFit=!(canvasEl&&canvasEl.clientWidth>60&&canvasEl.clientHeight>60);
-    const refitWhenSized=()=>{
-      if(!schematicNeedsFit||!canvasEl)return;
-      if(canvasEl.clientWidth>60&&canvasEl.clientHeight>60){
+    let lastFitW=canvasEl?.clientWidth||0;
+    let lastFitH=canvasEl?.clientHeight||0;
+    let userAdjustedView=false;
+    let schematicNeedsFit=!(lastFitW>60&&lastFitH>60);
+    let fitRaf=0;
+    let dragStart=null;
+    const scheduleAutoFit=(force=false)=>{
+      if(!canvasEl)return;
+      const w=canvasEl.clientWidth,h=canvasEl.clientHeight;
+      if(w<=60||h<=60){schematicNeedsFit=true;return;}
+      if(!force&&userAdjustedView&&!schematicNeedsFit)return;
+      if(fitRaf)cancelAnimationFrame(fitRaf);
+      fitRaf=requestAnimationFrame(()=>{
+        fitRaf=0;
+        const cw=canvasEl.clientWidth,ch=canvasEl.clientHeight;
+        if(cw<=60||ch<=60)return;
         schematicNeedsFit=false;
-        requestAnimationFrame(()=>{try{fit();}catch{}});
-      }
+        lastFitW=cw;lastFitH=ch;
+        try{fit();}catch{}
+      });
     };
+    const markManualZoom=()=>{userAdjustedView=true;};
+    canvasEl?.addEventListener('wheel',markManualZoom,{passive:true});
+    canvasEl?.addEventListener('pointerdown',e=>{
+      if(e.button!==0&&e.button!==1)return;
+      if(canvasEl.classList.contains('comment-tool'))return;
+      dragStart={x:e.clientX,y:e.clientY};
+    },{passive:true});
+    canvasEl?.addEventListener('pointermove',e=>{
+      if(!dragStart)return;
+      if(Math.hypot(e.clientX-dragStart.x,e.clientY-dragStart.y)>8){
+        userAdjustedView=true;
+        dragStart=null;
+      }
+    },{passive:true});
+    const clearDrag=()=>{dragStart=null;};
+    canvasEl?.addEventListener('pointerup',clearDrag,{passive:true});
+    canvasEl?.addEventListener('pointercancel',clearDrag,{passive:true});
+    window.addEventListener('document-shown',()=>{userAdjustedView=false;scheduleAutoFit(true);});
+    window.addEventListener('viewer-level',()=>{userAdjustedView=false;scheduleAutoFit(true);});
     ui.slots.schematic?.onVisibility?.(visible=>{
       if(!visible)return;
-      if(schematicNeedsFit){
-        requestAnimationFrame(()=>requestAnimationFrame(refitWhenSized));
+      if(schematicNeedsFit||!userAdjustedView){
+        requestAnimationFrame(()=>scheduleAutoFit(schematicNeedsFit));
       }
     });
-    if(schematicNeedsFit&&canvasEl&&typeof ResizeObserver==='function'){
+    if(canvasEl&&typeof ResizeObserver==='function'){
       const fitRo=new ResizeObserver(()=>{
-        if(canvasEl.clientWidth>60&&canvasEl.clientHeight>60){
-          fitRo.disconnect();
-          refitWhenSized();
+        const w=canvasEl.clientWidth,h=canvasEl.clientHeight;
+        if(w<=60||h<=60){schematicNeedsFit=true;return;}
+        if(schematicNeedsFit||(!userAdjustedView&&(Math.abs(w-lastFitW)>12||Math.abs(h-lastFitH)>12))){
+          scheduleAutoFit(schematicNeedsFit);
         }
       });
       fitRo.observe(canvasEl);
     }
   }
   async function sendCommentsPromptToAi(prompt){
+    const prefs=readOnboardingPrefs();
+    if(prefs.agentMode==='mcp'){
+      try{
+        await navigator.clipboard?.writeText?.(prompt);
+        ui.notify('已复制原生 @RNL 批注指令，直接粘贴到外部 MCP Agent 客户端即可修改电路。');
+        return;
+      }catch{}
+    }
     ui.slots.ai.setVisible(true);
     const ai=await aiLoader.ensure().catch(()=>null);
     if(ai?.queueDraft){
@@ -2277,7 +2318,14 @@ export async function mountStudio({ui:providedUI}={}) {
     document.body.dataset.workspaceStart=prefs.workspaceStart;
     document.body.dataset.remoteMode=prefs.remoteMode;
     if(applyLayout&&typeof ui.applyWorkspaceStartLayout==='function'){
-      ui.applyWorkspaceStartLayout(prefs.workspaceStart);
+      ui.applyWorkspaceStartLayout(prefs.workspaceStart,prefs.agentMode);
+    }
+    if(prefs.agentMode==='mcp'&&(applyLayout||prefs.completed)){
+      const appEl=document.getElementById('app');
+      if(appEl&&appEl.clientWidth>0&&appEl.clientWidth<820){
+        setSidebar(false);
+      }
+      if(applyLayout)requestAnimationFrame(()=>{try{fit();}catch{}});
     }
     if(announce){
       ui.notify(`已保存偏好：${formatOnboardingSummary(prefs)}`);

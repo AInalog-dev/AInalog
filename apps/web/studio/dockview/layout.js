@@ -2,7 +2,7 @@ import {createDockview,themeLight} from '../../vendor/dockview/dockview.js';
 import {remainingLayout,homeRelations,boundedFloat,shouldShareSchematicSidebar,panelOpenPosition} from './homes.js';
 import {stylesheet} from '../styles.js';
 import {observePanelDensity} from '../../../../modules/workspace/panel-density.js';
-import {readOnboardingPrefs} from '../onboarding-prefs.js';
+import {readOnboardingPrefs,resolveDefaultWorkspacePanels} from '../onboarding-prefs.js';
 import {createPanelPluginRegistry,orchestratePanelComposition} from './panel-plugins.js';
 
 const TITLES={schematic:'原理图',simulation:'仿真',waveforms:'波形',ai:'AI',versions:'版本管理',veriloga:'Verilog-A'};
@@ -300,15 +300,31 @@ export async function mountDockview(ui){
   };
   const panelLayoutListeners=new Set();
   const emitPanelLayout=()=>{const st=getPanelState();for(const fn of panelLayoutListeners){try{fn(st);}catch{}}};
-  function applyWorkspaceStartLayout(mode){
-    const targetMode=mode||readOnboardingPrefs().workspaceStart||'full-workbench';
+  function applyWorkspaceStartLayout(mode,agentMode){
+    const prefs=readOnboardingPrefs();
+    const plan=resolveDefaultWorkspacePanels({
+      workspaceStart:mode||prefs.workspaceStart||'full-workbench',
+      agentMode:agentMode||prefs.agentMode||'acp',
+    });
     restoring=true;homes.clear();dragHomes.clear();
     try{
       clearPendingOverlayUpdates();api.clear();
-      if(targetMode==='agent-first'){
+      if(plan.kind==='mcp-schematic'){
+        const s=open('schematic');
+        api.layout(area.clientWidth,area.clientHeight);
+        s?.api?.setActive?.();
+      }else if(plan.kind==='agent-first'){
         const ai=open('ai');
         api.layout(area.clientWidth,area.clientHeight);
         ai?.api?.setActive?.();
+      }else if(plan.kind==='mcp-workbench'){
+        const s=open('schematic');
+        api.addPanel({id:'simulation',component:'simulation',title:TITLES.simulation,renderer:'always',position:{referencePanel:s,direction:'right'},initialWidth:340,minimumWidth:260});
+        api.addPanel({id:'waveforms',component:'waveforms',title:TITLES.waveforms,renderer:'always',position:{referencePanel:s,direction:'below'},initialHeight:300});
+        api.layout(area.clientWidth,area.clientHeight);
+        api.getPanel('simulation').api.setSize({width:Math.min(360,area.clientWidth*.28)});
+        api.getPanel('waveforms').api.setSize({height:Math.round(area.clientHeight*.40)});
+        s.api.setActive();
       }else{
         const s=open('schematic');
         api.addPanel({id:'simulation',component:'simulation',title:TITLES.simulation,renderer:'always',position:{referencePanel:s,direction:'right'},initialWidth:340,minimumWidth:260});
@@ -324,7 +340,7 @@ export async function mountDockview(ui){
     for(const id of Object.keys(roots))visibility(id,!!api.getPanel(id)?.api.isVisible);
     syncSharedSidebar();syncOverlaysNow();scheduleOverlaySync();save();resize();emitPanelLayout();
   }
-  function resetLayout(mode){applyWorkspaceStartLayout(mode);}
+  function resetLayout(mode,agentMode){applyWorkspaceStartLayout(mode,agentMode);}
   function storedLayout(){return {schema:KEY,layout:api.toJSON(),homes:Object.fromEntries(homes),floatPositions:Object.fromEntries(floatPositions)};}
   function save(){if(restoring||saveFailed||soloPanels)return;clearTimeout(saveTimer);saveTimer=setTimeout(()=>{try{localStorage.setItem(KEY,JSON.stringify(storedLayout()));}catch{saveFailed=true;ui.notify('布局无法保存；当前排列仍保留。',{kind:'warning'});}},180);}
   api.onDidLayoutChange(()=>{syncSharedSidebar();if(restoring)return;const layout=api.toJSON();for(const [id,home] of dragHomes){if(api.getPanel(id)?.api.location.type==='floating'){home.remaining=remainingLayout(layout,home.ids);for(const member of home.ids)homes.set(member,home);dragHomes.delete(id);}}save();emitPanelLayout();});
@@ -366,6 +382,11 @@ export async function mountDockview(ui){
   }
   if(!restored)resetLayout();
   else{
+    const prefs=readOnboardingPrefs();
+    const currentPanels=gridPanelIds();
+    if(!soloPanels&&prefs.completed&&prefs.agentMode==='mcp'&&prefs.workspaceStart==='agent-first'&&currentPanels.length===1&&currentPanels[0]==='ai'){
+      applyWorkspaceStartLayout('agent-first','mcp');
+    }
     const vaPanel=api.getPanel('veriloga'),schematicPanel=api.getPanel('schematic');
     if(vaPanel&&schematicPanel&&vaPanel.group!==schematicPanel.group&&vaPanel.api.location.type==='grid'){
       vaPanel.api.moveTo({group:schematicPanel.group,position:'center'});
