@@ -18,7 +18,7 @@ import {mountStudioMenuBar} from '../studio/menubar.js';
 import {mountSchematicAnnotator} from '../studio/schematic-annotate.js';
 import {openOnboardingWizard} from '../studio/onboarding-modal.js';
 import {registerSchematicCommentsPlugin} from '../studio/dockview/schematic-comments-plugin.js';
-import {readOnboardingPrefs,resolveEffectiveOnboardingPrefs,formatOnboardingSummary} from '../studio/onboarding-prefs.js';
+import {isMcpSingleStageMode,readOnboardingPrefs,resolveEffectiveOnboardingPrefs,resolveMcpSingleStageTarget,formatOnboardingSummary} from '../studio/onboarding-prefs.js';
 import {installWorkbenchTitleGuard} from '../studio/title.js';
 import {mountWorkflowOverlay} from '../studio/workflow-overlay.js';
 import {command,isChecked,isEnabled,registerStudioCommand} from '../studio/rnl-commands.js';
@@ -947,6 +947,7 @@ export async function mountStudio({ui:providedUI}={}) {
     }
     if(op==='open_waveforms'){
       ui.slots.waveforms?.setVisible(true);
+      if(isMcpSingleStageMode(resolveEffectiveOnboardingPrefs()))ui.markAgentScheduledPanel?.('waveforms');
       const isLiveStage=Number(action.stage_revision)>0||action.mode==='debug'||action.mode==='gallery';
       if(isLiveStage&&host.spiceowl.isConnected()){
         await handleSpiceOwlWaveformStage({
@@ -969,6 +970,7 @@ export async function mountStudio({ui:providedUI}={}) {
     }
     if(op==='set_dc_annotation'){
       ui.slots.schematic?.setVisible(true);
+      if(isMcpSingleStageMode(resolveEffectiveOnboardingPrefs()))ui.markAgentScheduledPanel?.('schematic');
       const patch={};
       if(typeof action.enabled==='boolean')patch.enabled=action.enabled;
       if(action.preset)patch.preset=action.preset;
@@ -1002,12 +1004,16 @@ export async function mountStudio({ui:providedUI}={}) {
         syncAvailableVerilogA();
       }else if(id==='versions'){
         ui.slots.versions?.setVisible(true);
+        void versionLoader.ensure();
       }else if(id==='library_manager'){
         libraryManager?.show();
       }else if(id==='import_local'){
         projectImporter?.openLocal();
       }else if(id==='import_ssh'){
         projectImporter?.openSsh();
+      }
+      if(opts.byAgent&&isMcpSingleStageMode(resolveEffectiveOnboardingPrefs())){
+        ui.markAgentScheduledPanel?.(id);
       }
     };
     const closePanelById=panel=>{
@@ -1017,12 +1023,18 @@ export async function mountStudio({ui:providedUI}={}) {
       else ui.slots[id]?.setVisible?.(false);
     };
     if(op==='focus_panel'){
-      openPanelById(action.panel,{spiceowlPage:action.spiceowl_page||''});
+      openPanelById(action.panel,{spiceowlPage:action.spiceowl_page||'',byAgent:true});
       void reportSchematicStatus({actionRevision});
       return true;
     }
     if(op==='manage_panels'){
       const spiceowlPage=typeof action.spiceowl_page==='string'?action.spiceowl_page:'';
+      if(isMcpSingleStageMode(resolveEffectiveOnboardingPrefs())){
+        const target=resolveMcpSingleStageTarget(action,PANEL_PRESETS);
+        if(target)openPanelById(target,{spiceowlPage,byAgent:true});
+        void reportSchematicStatus({actionRevision});
+        return true;
+      }
       const allowCloseAi=Boolean(action.allow_close_ai);
       const explicitOpen=Array.isArray(action.open)?action.open.map(String):[];
       const explicitClose=Array.isArray(action.close)?action.close.map(String):[];
@@ -2324,6 +2336,7 @@ export async function mountStudio({ui:providedUI}={}) {
       setSidebar(false);
       requestAnimationFrame(()=>{try{fit();}catch{}});
     }
+    ui.syncStageDock?.();
     if(announce){
       ui.notify(`已保存偏好：${formatOnboardingSummary(prefs)}`);
     }
@@ -2336,7 +2349,29 @@ export async function mountStudio({ui:providedUI}={}) {
     });
   }
   const startupOnboardingPrefs=resolveEffectiveOnboardingPrefs();
+  ui.setStageSwitchHandler?.(id=>{
+    if(id==='schematic'){
+      const wasHidden=!ui.slots.schematic?.isVisible?.();
+      ui.slots.schematic?.setVisible(true);
+      if(wasHidden)requestAnimationFrame(()=>{try{fit();}catch{}});
+    }else if(id==='waveforms'){
+      ui.slots.waveforms?.setVisible(true);
+      if(referenceActive())void mountReferenceWaves();
+    }else if(id==='simulation'){
+      showSpiceOwl({});
+    }else if(id==='versions'){
+      ui.slots.versions?.setVisible(true);
+      void versionLoader.ensure();
+    }else if(id==='veriloga'){
+      ui.slots.veriloga?.setVisible(true);
+      syncAvailableVerilogA();
+    }else if(id==='ai'){
+      ui.slots.ai?.setVisible(true);
+      void aiLoader.ensure();
+    }
+  });
   applyOnboardingPreferences(startupOnboardingPrefs,{applyLayout:false,announce:false});
+  ui.syncStageDock?.();
   registerSchematicCommentsPlugin({
     ui,
     getCircuitName:()=>activeLibrary?.cell?.name||importedProject?.label||'5T-OTA',

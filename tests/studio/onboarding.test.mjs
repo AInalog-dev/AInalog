@@ -12,6 +12,8 @@ import {
   formatOnboardingSummary,
   resolveDefaultWorkspacePanels,
   isMcpModeFromSearch,
+  isMcpSingleStageMode,
+  resolveMcpSingleStageTarget,
   resolveEffectiveOnboardingPrefs,
 } from '../../apps/web/studio/onboarding-prefs.js';
 import { ONBOARDING_ILLUSTRATIONS } from '../../apps/web/studio/onboarding-illustrations.js';
@@ -108,4 +110,31 @@ test('?mode=mcp URL forces clean schematic-only MCP companion preferences withou
     panels: ['schematic'],
     active: 'schematic',
   });
+  assert.equal(isMcpSingleStageMode(eff), true);
+  assert.equal(isMcpSingleStageMode({ agentMode: 'acp', workspaceStart: 'agent-first' }), false);
+  assert.equal(isMcpSingleStageMode({ agentMode: 'mcp', workspaceStart: 'full-workbench' }), false);
+});
+
+test('resolveMcpSingleStageTarget schedules exactly one sidebar panel per MCP directive without opening redundant AI panes', () => {
+  const presets = {
+    chat_only: { focus: 'ai' },
+    schematic: { focus: 'schematic' },
+    simulate: { focus: 'simulation' },
+    analyze: { focus: 'waveforms' },
+    waveforms: { focus: 'waveforms' },
+  };
+  assert.equal(resolveMcpSingleStageTarget({ operation: 'open_waveforms' }, presets), 'waveforms');
+  assert.equal(resolveMcpSingleStageTarget({ operation: 'set_dc_annotation' }, presets), 'schematic');
+  assert.equal(resolveMcpSingleStageTarget({ operation: 'focus_panel', panel: 'simulation' }, presets), 'simulation');
+  assert.equal(resolveMcpSingleStageTarget({ operation: 'manage_panels', preset: 'analyze' }, presets), 'waveforms');
+  assert.equal(resolveMcpSingleStageTarget({ operation: 'manage_panels', preset: 'simulate' }, presets), 'simulation');
+  assert.equal(resolveMcpSingleStageTarget({ operation: 'manage_panels', preset: 'chat_only' }, presets), null);
+  assert.equal(
+    resolveMcpSingleStageTarget({ operation: 'manage_panels', open: ['schematic', 'waveforms', 'ai'] }, presets),
+    'waveforms',
+  );
+  assert.equal(
+    resolveMcpSingleStageTarget({ operation: 'manage_panels', open: ['schematic', 'waveforms'], focus: 'schematic' }, presets),
+    'schematic',
+  );
 });
