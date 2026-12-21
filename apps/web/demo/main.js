@@ -35,6 +35,7 @@ import {modal} from '../vendor/rnl-viewer/dialog.js';
 import {setBackground} from '../vendor/rnl-viewer/background.js';
 import {sha256} from '../core.js';
 import {designHash,projectSource,wireSource,restoreLibrarySource} from '../studio/reference-source.js';
+import {upgradeRnlText03To04} from '../../../modules/schematic/rnl-compat-upgrade.js';
 import {reference,referenceWindow} from './reference.js';
 import {mountLibraryManager} from '../library/panel.js';
 import {createLibraryClient,formatLibraryName,formatViewLabel} from '../library/model.js';
@@ -122,15 +123,18 @@ export async function mountStudio({ui:providedUI}={}) {
     fetch(new URL('./ota-results.json',import.meta.url)).then(r=>r.ok?r.json():null).catch(()=>null),
   ]);
   let source=baseText,hash=await sha256(source),points=null,plotController=null,mode='none',multiStripMount=null;
-  const referenceSource=(text=source)=>({
-    name:'five-t-ota.scs',
-    path:PATH,
-    text,
-    temporary:true,
-    open:async()=>({path:PATH,text}),
-    read:async requested=>requested===PATH?text:null,
-    files:new Map([[PATH,()=>new Blob([text],{type:'text/plain'})]]),
-  });
+  const referenceSource=(text=source)=>{
+    const coreText=upgradeRnlText03To04(text);
+    return {
+      name:'five-t-ota.scs',
+      path:PATH,
+      text,
+      temporary:true,
+      open:async()=>({path:PATH,text:coreText}),
+      read:async requested=>requested===PATH?coreText:null,
+      files:new Map([[PATH,()=>new Blob([coreText],{type:'text/plain'})]]),
+    };
+  };
   let activeLibrary=null,importedProject=null,versionSelection=null,libraryVersions=null,switching=false,waveformMount=null,agentStageMount=null,latestAgentStage=null,lastAppliedStageRev=0,referenceObserver=null,onboardingWaves=false,onboardingWaveEpoch=0;
   let parameters={resistance:1000,capacitance:1e-12,stop:12e-9};
   const listeners=new Set();
@@ -1766,7 +1770,7 @@ export async function mountStudio({ui:providedUI}={}) {
       const opened=await openSource(rnlSource,false,undefined,false,null,null,true);
       if(!opened||!doc||doc.failed)throw Error('导入的网表未能完成 RNL 解析；请检查 Problems 诊断。');
 
-      // Automatically solve & draw plain netlists via official RNL 0.5.7 WASM Solver.
+      // Automatically solve & draw plain netlists via official RNL 0.6.7 WASM Solver.
       // Virtuoso OA exports with `rnlApplied === true` ALWAYS keep exact OA coordinates verbatim.
       const resolved=await resolveImportedSchematic({
         payload,
@@ -1892,7 +1896,8 @@ export async function mountStudio({ui:providedUI}={}) {
     context={project:{id:(value.origin==='working'?'local-library:':'public-library:')+value.library.id+':'+value.cell.id,sourceCommit:null,baseCommit:value.origin==='working'?value.bundle.base_commit:null,libraryId:value.library.id,cellId:value.cell.id},run:null,selection:null,loading:true,loadState:'loading',file:{path:value.bundle.source.path,currentTextSha256:null,dirty:false},geometry:{bundleCommit:null,manifestSha256:null,sourceMatch:null,state:'snapshot'}};emit();
     ui.setNativeState({loading:true,hidden:false});$('studio-native-note').textContent='读取公开库视图…';
     try{
-      const opened=await openSource(value.bundle.source,false,undefined,false,null,null,true);
+      const liveSource={...value.bundle.source,readonly:false};
+      const opened=await openSource(liveSource,false,undefined,false,null,null,true);
       if(!opened||!doc||doc.path!==value.bundle.source.path||doc.failed)throw Error('库视图未能完成加载；请查看 RNL 诊断。');
       if(value.view.level!==undefined&&doc.levels?.length){const level=value.view.level==='@top'?0:doc.levels.findIndex(l=>l.title===value.view.level);if(level<0)throw Error('清单指定的原生层级不存在：'+value.view.level);await enterRoot(level,{here:true,newWindow:false});}
       const errors=doc.diagnostics.filter(d=>d.severity==='error');
@@ -2232,20 +2237,21 @@ export async function mountStudio({ui:providedUI}={}) {
       fitRo.observe(canvasEl);
     }
   }
+  async function sendCommentsPromptToAi(prompt){
+    ui.slots.ai.setVisible(true);
+    const ai=await aiLoader.ensure().catch(()=>null);
+    if(ai?.queueDraft){
+      ai.queueDraft({prompt});
+      ui.notify('已将原生 RNL 原理图批注填入 AI 对话框，按回车即可让 Agent 修改电路。');
+    }else{
+      try{await navigator.clipboard?.writeText?.(prompt);}catch{}
+      ui.notify('AI 面板未连接，已将批注指令复制到剪贴板。',{kind:'warning'});
+    }
+  }
   mountSchematicAnnotator({
     drawingHost:document.querySelector('main.drawing'),
     notify:ui.notify,
-    onSendToAi:async prompt=>{
-      ui.slots.ai.setVisible(true);
-      const ai=await aiLoader.ensure().catch(()=>null);
-      if(ai?.queueDraft){
-        ai.queueDraft({prompt});
-        ui.notify('已将原理图批注填入 AI 对话框，按回车即可让 Agent 修改电路。');
-      }else{
-        try{await navigator.clipboard?.writeText?.(prompt);}catch{}
-        ui.notify('AI 面板未连接，已将批注指令复制到剪贴板。',{kind:'warning'});
-      }
-    },
+    onSendToAi:sendCommentsPromptToAi,
   });
   document.body.dataset.studioState='ready';
   if(loadSpiceOwlSession(window.sessionStorage)){
@@ -2288,7 +2294,7 @@ export async function mountStudio({ui:providedUI}={}) {
   registerSchematicCommentsPlugin({
     ui,
     getCircuitName:()=>activeLibrary?.cell?.name||importedProject?.label||'5T-OTA',
-    onSendToAi:prompt=>{ui.slots.ai.setVisible(true);void aiLoader.ensure().then(ai=>ai?.queueDraft?.(prompt)).catch(()=>{});},
+    onSendToAi:sendCommentsPromptToAi,
     notify:ui.notify,
   });
   if(new URLSearchParams(location.search).get('comments')==='1'){

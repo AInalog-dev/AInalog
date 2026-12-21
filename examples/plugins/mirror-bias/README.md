@@ -24,4 +24,4 @@ zip -r ../mirror-bias.zip plugin.json main.js README.md
 
 入口是 `main.js`，导出 `actions` 对象；每个动作接收 `(context, options)`，返回 `proposal`、`report`、`annotations` 或它们的组合。完整 API 见 `docs/circuit-plugins.md`。
 
-本插件只使用 RNL 0.3 标准名（`$CURRENT_MIRROR`、`$MATCHED`），不依赖任何框架或相对导入。
+本插件只使用 RNL 0.4 标准名（`$CURRENT_MIRROR_N` / `$CURRENT_MIRROR_P`、`$MATCHED`），不依赖任何框架或相对导入。

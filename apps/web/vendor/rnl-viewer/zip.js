@@ -50,11 +50,40 @@ export function archiveNames(paths) {
   });
 }
 
-/** Entries have { path, read }, whose reader returns a string, Blob or Uint8Array. */
-export async function libraryZip(files) {
+/** A path relative and `/`-separated, a virtual root made a directory, as archivePath makes it, but no part escaped. */
+function plainPath(path) {
+  path = path.replace(/^<bundled>\//, "standard-packages/").replace(/^<temporary>\//, "temporary/");
+  return path.replaceAll("\\", "/").split("/").filter(p => p && p !== ".").join("/");
+}
+
+/**
+ * The paths the files at `paths` have in a project: those its manifest lists them by, and its netlists include them by.
+ * Each is the file's own path, relative and `/`-separated, where a manifest takes it (no `..`, not like an address);
+ * else its name in the archive, of `names` (archiveNames), which may have a part escaped (`%` as `%25`) to be portable.
+ * When two of them would be one, even but for case, or a file's path a directory of another's, all are the names.
+ */
+export function projectPaths(paths, names) {
+  const out = paths.map(plainPath).map((path, k) =>
+    path && !/^[a-z][a-z0-9+.-]*:/i.test(path) && !path.split("/").includes("..") ? path : names[k]);
+  const files = new Set(), directories = new Set();
+  for (const path of out) {
+    const key = path.toLowerCase();
+    if (files.has(key)) return names;
+    files.add(key);
+    for (let at = key.indexOf("/"); at >= 0; at = key.indexOf("/", at + 1)) directories.add(key.slice(0, at));
+  }
+  return out.some(path => directories.has(path.toLowerCase())) ? names : out;
+}
+
+/**
+ * Entries have { path, read }, whose reader returns a string, Blob or Uint8Array. Their paths are made names in the
+ * archive (`archiveNames`); with `named`, they are such names already, made once (a project's, which its manifest
+ * names too), and are written as they are: a name with `%` in it is not encoded again.
+ */
+export async function libraryZip(files, { named = false } = {}) {
   if (files.length >= 65535) throw new Error("The library has too many files for a ZIP archive (maximum 65534).");
   const bodies = [], directory = [];
-  const names = archiveNames(files.map(file => file.path));
+  const names = named ? files.map(file => file.path) : archiveNames(files.map(file => file.path));
   let offset = 0, directorySize = 0;
   for (const [index, file] of files.entries()) {
     const name = names[index];
@@ -134,16 +163,24 @@ export function readZip(bytes) {
       if (view.getUint32(local, true) !== 0x04034b50) throw new Error(`${name}: the ZIP archive is damaged.`);
       const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
       const body = bytes.subarray(start, start + packed);
-      const data = method === 0 ? body.slice() : await inflate(body);
-      if (data.length !== size || await crc32(data) !== crc) throw new Error(`${name}: the ZIP archive is damaged.`);
+      const damaged = () => new Error(`${name}: the ZIP archive is damaged.`);
+      if (body.length !== packed || (method === 0 && packed !== size)) throw damaged();
+      const data = method === 0 ? body.slice() : await inflate(body, size, damaged);
+      if (data.length !== size || await crc32(data) !== crc) throw damaged();
       return data;
     } });
   }
   return files;
 }
 
-async function inflate(body) {
+async function inflate(body, size, damaged) {
   if (typeof DecompressionStream !== "function") throw new Error("This browser cannot read compressed ZIP archives.");
   const stream = new Blob([body]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+  let total = 0;
+  const bounded = new TransformStream({ transform(chunk, controller) {
+    total += chunk.byteLength;
+    if (total > size) throw damaged();
+    controller.enqueue(chunk);
+  } });
+  return new Uint8Array(await new Response(stream.pipeThrough(bounded)).arrayBuffer());
 }

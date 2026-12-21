@@ -6,22 +6,39 @@ import { append, m, setAttr, setText } from "./i18n.js";
 // labels attached to it, and a selected subcircuit instance gets the open badge. The grid under it
 // follows the view, and the status bar shows where the pointer is in the scene.
 
-import { current, doc, selected, setCurrent, setPath } from "./state.js";
+import { current, doc, selected, selectedAsUsage, setCurrent, setPath } from "./state.js";
 import { colourDrawing } from "./background.js";
 import { paintGrid } from "./grid.js";
 import { updateHierarchy } from "./hierarchy.js";
+import { setModuleShown } from "./level-tree.js";
+import { hideEntryPage, showEntryPage } from "./entry-page.js";
+import { flylinesShown } from "./flylines.js";
 import { boxAt, hitsAt, nameOf, objectsOf } from "./hits.js";
-import { hideTip, hoverNamesOn, showTip } from "./hover.js";
+import { hideTip, hoverNamesOn, hoverRolesOn, showTip } from "./hover.js";
+import { roleNote } from "./usage-table.js";
 import { closePicker, openPicker } from "./picker.js";
+import { selectSketch } from "./comment-sketch.js";
 import { clearSelection, select } from "./selection.js";
-import { descend, opens, updatePath } from "./subcircuits.js";
+import { canOpen, descend, updatePath } from "./subcircuits.js";
+import { hideParams, updateParams } from "./params.js";
 import { markUnplaced, scopeSource } from "./text.js";
 import { renderUnplaced } from "./unplaced.js";
+import { showUnplacedBar, unplacedLine } from "./unplaced-bar.js";
+import { oldVersion, setOldShown, showOldVersion } from "./old-version.js";
+import { currentSource } from "./open.js";
 import { $, clamp, svgElement } from "./util.js";
 import { paintUsages, usageAt, usagesAt } from "./usages.js";
+import { skeletonAt } from "./skeleton-lines.js";
 import { TOUCH_CLICK_MS, touchGestures } from "./touch-gestures.js";
 
 const canvas = $("canvas");
+
+/** Take away the module of Verilog-A shown in place of a drawing (module-view.js), and the entry page (entry-page.js). */
+function hideModule() {
+  $("module-card").hidden = true;
+  setModuleShown(null);
+  hideEntryPage();
+}
 
 const MIN_ZOOM = 0.02;
 const MAX_ZOOM = 50;
@@ -49,12 +66,18 @@ append(canvas, zoomBox);
  */
 export function showLevel(i, keptView) {
   cancelGesture();
+  hideModule();
   setCurrent(i);
   notice("");
   const lv = doc.levels[i];
+  // a file of an earlier version of the language, none of whose RNL is read: the page says which viewer reads it, and
+  // nothing offers to solve it (no status of what a solver would place, no Solve: commands.js)
+  const old = oldVersion(doc, i, currentSource());
+  setOldShown(!!old);
+  const status = lv.status && !old ? m`Not drawn without a solver: ${lv.status}` : "";
   setText($("level-kind"), i === 0 ? m("top level") : lv.kind === "subckt" ? m("subcircuit") : m("file level"));
-  setText($("status"), lv.status ? m`Not drawn without a solver: ${lv.status}` : "");
-  setAttr($("status"), "title", lv.status ? m`Not drawn without a solver: ${lv.status}` : "");
+  setText($("status"), status);
+  setAttr($("status"), "title", status);
   if (svg) svg.remove();
   svg = null;
   overlay = null;
@@ -63,20 +86,32 @@ export function showLevel(i, keptView) {
   hideTip();
   updateHierarchy();
   updatePath();
+  updateParams();
   scopeSource(i);
   markUnplaced(i);
   renderUnplaced();
   badgeAt = null;
   positionBadge();
   scale = lv.scale;
-  if (lv.empty) {
+  if (lv.empty || old) {
     paintUsages(null, null, groups);
     view = null;
     paintGrid(null);
     showPointer();
     setText($("zoom"), "");
+    showUnplacedBar(null);
+    if (old) {
+      showOldVersion($("empty"), old);
+      $("empty").hidden = false;
+      window.dispatchEvent(new Event("viewer-level"));
+      return;
+    }
     setText($("empty"), emptyMessage(lv));
-    $("empty").hidden = false;
+    // nothing drawn because nothing has a position yet: the page offers the solve, not a bar
+    const line = unplacedLine(lv);
+    if (line) $("empty").append(document.createElement("br"), line);
+    // an entry that only includes other files: the subcircuits nothing calls, in place of the message
+    $("empty").hidden = showEntryPage(i);
     window.dispatchEvent(new Event("viewer-level"));
     return;
   }
@@ -100,6 +135,7 @@ export function showLevel(i, keptView) {
   overlay.setAttribute("pointer-events", "none");
   append(el, overlay);
   $("empty").hidden = true;
+  showUnplacedBar(lv);
   svg = el;
   append(canvas, svg);
   if (keptView) {
@@ -117,6 +153,8 @@ export function showLevel(i, keptView) {
  * the netlist's other levels are in the Hierarchy.
  */
 function emptyMessage(lv) {
+  // the file opened is no netlist, which the core does not read
+  if (doc.dialect === "text") return m("This file is not a netlist. It is shown as text.");
   if (lv.unplaced.length > 0) return m("Nothing on this level has a position yet, so nothing is drawn.");
   const none = m("This level has no objects, so nothing is drawn.");
   return doc.levels.length > 1 ? m`${none} The subcircuits of this netlist are in the Hierarchy.` : none;
@@ -130,6 +168,8 @@ export function notice(text) {
 }
 
 export function clearDrawing(message) {
+  hideModule();
+  setOldShown(false);
   paintUsages(null, null, groups);
   cancelGesture();
   notice("");
@@ -139,10 +179,22 @@ export function clearDrawing(message) {
   svg = null;
   overlay = null;
   view = null;
-  setText($("empty"), message);
+  if (message === undefined) {
+    $("empty").replaceChildren();
+    append(
+      $("empty"),
+      m("Open a SPICE or Spectre netlist with File › Open File (Ctrl+O)."),
+      document.createElement("br"),
+      m("Drag to move the view, scroll to zoom, click a symbol or a wire to find it in the netlist."),
+    );
+  } else {
+    setText($("empty"), message);
+  }
   $("empty").hidden = false;
+  showUnplacedBar(null);
   setPath([]);
   updatePath();
+  hideParams();
   setText($("level-kind"), "");
   badgeAt = null;
   positionBadge();
@@ -196,7 +248,7 @@ function inkExtent() {
   if (!inverse) return extent;
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const el of svg.querySelectorAll("path, circle, ellipse, line, polyline, polygon, rect, text")) {
-    if (el.classList.contains("backdrop") || el.closest(".overlay, .usage-overlays, .usage-underlays")) continue;
+    if (el.classList.contains("backdrop") || el.closest(".overlay, .usage-overlays, .usage-underlays, .origin-marks, .net-labels, .layout-table, .skeleton-lines")) continue;
     const style = getComputedStyle(el);
     if (style.display === "none" || style.visibility === "hidden" || (style.fill === "none" && style.stroke === "none")) continue;
     let { x, y, width, height } = el.getBBox();
@@ -226,17 +278,106 @@ function inkExtent() {
   return x1 > x0 && y1 > y0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : extent;
 }
 
-export function fit() {
-  cancelGesture();
-  if (!svg) return;
+const cleanZero = (n) => (n === 0 ? 0 : n);
+
+function fitMetrics() {
   const { w, h } = canvasSize();
   const style = getComputedStyle(canvas);
   const padding = parseFloat(style.getPropertyValue("--fit-margin"));
   const margin = Number.isFinite(padding) ? Math.max(0, padding) : FIT_MARGIN;
   const box = style.getPropertyValue("--fit-content").trim() === "1" ? inkExtent() : extent;
-  const k = clamp(Math.min((w - 2 * margin) / box.w, (h - 2 * margin) / box.h), MIN_ZOOM, MAX_ZOOM);
+  const k = clamp(Math.min((w - 2 * margin) / (box.w || 1), (h - 2 * margin) / (box.h || 1)), MIN_ZOOM, MAX_ZOOM);
+  return { box, w, h, k };
+}
+
+/** The zoom multiplier `fit()` would apply for the current canvas size; null with no drawing. */
+export function fitScale() {
+  return svg && extent ? fitMetrics().k : null;
+}
+
+/** Default CSS-pixel padding used when focusing an object so it stays framed with surrounding context. */
+export function focusPadding() {
+  const { w, h } = canvasSize();
+  const minSide = Math.min(w, h);
+  const half = Math.max(0, Math.floor(minSide / 2) - 1);
+  return Math.min(half, Math.max(FIT_MARGIN, Math.round(minSide * 0.15)));
+}
+
+export function fit() {
+  cancelGesture();
+  if (!svg) return;
+  const { box, w, h, k } = fitMetrics();
   view = { k, x: box.x - (w / k - box.w) / 2, y: box.y - (h / k - box.h) / 2 };
   apply();
+}
+
+/** The current viewport in scene units (y up); null when no drawing is shown. */
+export function viewState() {
+  if (!svg || !view || !(scale > 0)) return null;
+  const { w, h } = canvasSize();
+  const x0 = cleanZero(view.x / scale);
+  const x1 = cleanZero((view.x + w / view.k) / scale);
+  const y0 = cleanZero(-(view.y + h / view.k) / scale);
+  const y1 = cleanZero(-view.y / scale);
+  return {
+    center: [cleanZero((x0 + x1) / 2), cleanZero((y0 + y1) / 2)],
+    bounds: [x0, y0, x1, y1],
+    zoom: view.k,
+    fitZoom: fitScale(),
+    minZoom: MIN_ZOOM,
+    maxZoom: MAX_ZOOM,
+    units: "scene",
+  };
+}
+
+/**
+ * Center the view on a drawing-unit box (y down), zooming in or out to fit within `padding` CSS pixels
+ * unless an explicit `zoom` or relative `factor` is provided.
+ */
+export function fitDrawingBox({ x0, y0, x1, y1 }, { padding, zoom, factor, pointFallbackZoom } = {}) {
+  if (!svg || !view || !(scale > 0)) return null;
+  const minX = Math.min(x0, x1);
+  const maxX = Math.max(x0, x1);
+  const minY = Math.min(y0, y1);
+  const maxY = Math.max(y0, y1);
+  const bw = maxX - minX;
+  const bh = maxY - minY;
+  let k;
+  if (zoom !== undefined) {
+    k = zoom;
+  } else if (factor !== undefined) {
+    k = view.k * factor;
+  } else if (bw === 0 && bh === 0) {
+    k = pointFallbackZoom ?? Math.max(view.k, (fitScale() ?? view.k) * 2);
+  } else {
+    const { w, h } = canvasSize();
+    const pad = padding === undefined ? FIT_MARGIN : padding;
+    const availW = Math.max(1, w - 2 * pad);
+    const availH = Math.max(1, h - 2 * pad);
+    k = Math.min(bw > 0 ? availW / bw : Infinity, bh > 0 ? availH / bh : Infinity);
+  }
+  showView({ center: [(minX + maxX) / 2, (minY + maxY) / 2], scale: k });
+  return viewState();
+}
+
+/** Fit a scene-unit bounding box `[x0, y0, x1, y1]` (y up), zooming in or out as needed. */
+export function fitSceneBox([x0, y0, x1, y1], options = {}) {
+  if (!svg || !view || !(scale > 0)) return null;
+  const minX = Math.min(x0, x1);
+  const maxX = Math.max(x0, x1);
+  const minY = Math.min(y0, y1);
+  const maxY = Math.max(y0, y1);
+  return fitDrawingBox({ x0: minX * scale, y0: -maxY * scale, x1: maxX * scale, y1: -minY * scale }, options);
+}
+
+/** Update the viewport center (scene units, y up) and/or zoom (absolute `zoom` or relative `factor`). */
+export function setSceneView({ center, zoom, factor } = {}) {
+  if (!svg || !view || !(scale > 0)) return null;
+  const currentCenter = viewCentre();
+  const target = center ? [center[0] * scale, -center[1] * scale] : currentCenter.center;
+  const k = zoom !== undefined ? zoom : factor !== undefined ? view.k * factor : view.k;
+  showView({ center: target, scale: k });
+  return viewState();
 }
 
 /**
@@ -263,10 +404,18 @@ export function showView({ center, scale }) {
 export function showSelection() {
   cancelGesture();
   if (!svg || !view || selected === null) return;
-  const points = doc.levels[current].hits.filter((h) => h.objects.includes(selected)).flatMap((h) => h.points);
+  // (a flyline the page hides is not part of what is selected)
+  const points = doc.levels[current].hits
+    .filter((h) => h.objects.includes(selected) && (h.kind !== "flyline" || flylinesShown())).flatMap((h) => h.points);
   if (!points.length) return;
   const xs = points.map((p) => p[0]), ys = points.map((p) => p[1]);
-  const x0 = Math.min(...xs), y0 = Math.min(...ys), x1 = Math.max(...xs), y1 = Math.max(...ys);
+  showBox({ x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) });
+}
+
+/** Bring a box of the drawing, in its pixels, into the middle of the view, zoomed out as far as it needs to be all in it. */
+export function showBox({ x0, y0, x1, y1 }) {
+  cancelGesture();
+  if (!svg || !view) return;
   const { w, h } = canvasSize();
   const k = clamp(Math.min(view.k, (w - 2 * FIT_MARGIN) / (x1 - x0 || 1), (h - 2 * FIT_MARGIN) / (y1 - y0 || 1)), MIN_ZOOM, MAX_ZOOM);
   view = { k, x: (x0 + x1) / 2 - w / (2 * k), y: (y0 + y1) / 2 - h / (2 * k) };
@@ -389,11 +538,34 @@ function endPress(e, cancelled) {
   if (click) clickAt(e);
 }
 
+/** A box of the drawing, in its pixels, in the canvas's pixels as it is shown now; null before a drawing is shown. */
+export function onScreen({ x0, y0, x1, y1 }) {
+  if (!view) return null;
+  return { x0: (x0 - view.x) * view.k, y0: (y0 - view.y) * view.k, x1: (x1 - view.x) * view.k, y1: (y1 - view.y) * view.k };
+}
+
+/** The box of an object of the level shown, in the drawing's pixels, from its hits; null when it is not drawn. */
+export function objectBox(k) {
+  if (!doc || k === null || k === undefined) return null;
+  const points = doc.levels[current].hits.filter((h) => h.objects.includes(k) && h.kind !== "flyline").flatMap((h) => h.points);
+  if (!points.length) return null;
+  const xs = points.map((p) => p[0]), ys = points.map((p) => p[1]);
+  return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+}
+
 /** A click, or a tap, at the event's point: select what is there, or ask which, or clear the selection. */
 function clickAt(e) {
-  const { hits, blocked } = hitsAt(doc && doc.levels[current], view, canvasPoint(e));
+  // a comment's badge or mark (comment-marks.js): its thread opens
+  const mark = document.elementFromPoint(e.clientX, e.clientY)?.closest(".comment-marks [data-thread]")?.dataset;
+  if (mark?.thread) {
+    const detail = { thread: mark.thread, threadKey: mark.threadKey, recordKey: mark.recordKey };
+    window.dispatchEvent(new CustomEvent("comment-mark-clicked", { detail }));
+    return;
+  }
+  selectSketch(null);
+  const { hits, blocked } = hitsAt(doc && doc.levels[current], view, canvasPoint(e), { flylines: flylinesShown() });
   const objects = hits.length ? objectsOf(hits) : !blocked ? usagesAt(canvasPoint(e)) : [];
-  if (e.shiftKey && objects.some((o) => opens(o) !== null)) return; // Shift-double-click leaves this viewer unchanged
+  if (e.shiftKey && objects.some((o) => canOpen(o))) return; // Shift-double-click leaves this viewer unchanged
   if (objects.length > 1) {
     hideTip();
     openPicker(objects, e.clientX, e.clientY, (o) => select(o, "drawing"));
@@ -404,7 +576,7 @@ function clickAt(e) {
 /** A double click, or a double tap: open the subcircuit instance there, or else fit the drawing. */
 function doubleAt(e) {
   const box = boxAt(doc && doc.levels[current], view, canvasPoint(e));
-  const o = box ? box.objects.find((k) => opens(k) !== null) : undefined;
+  const o = box ? box.objects.find((k) => canOpen(k)) : undefined;
   if (o !== undefined) descend(o, { newWindow: e.shiftKey });
   else fit();
 }
@@ -425,6 +597,13 @@ const gestures = touchGestures({
   onDoubleTap: doubleAt,
 });
 
+/** Hand active touch pointers from a canvas tool to two-finger pan/zoom gestures. */
+export function handoffTouch(pointers) {
+  for (const p of pointers) {
+    gestures.down({ preventDefault() {}, pointerId: p.pointerId, clientX: p.clientX, clientY: p.clientY });
+  }
+}
+
 /**
  * The pointer moved over the drawing with no button down: the cursor says whether a click selects
  * something, and, if names are shown on hover, the box beside the pointer names what it rests on.
@@ -432,17 +611,25 @@ const gestures = touchGestures({
 function pointOut(e, point) {
   // a move the browser makes of a tap names nothing: a finger does not hover
   if (performance.now() - gestures.touchedAt() < TOUCH_CLICK_MS) { hideTip(); return; }
-  const { hits } = hitsAt(doc && doc.levels[current], view, point);
+  const { hits } = hitsAt(doc && doc.levels[current], view, point, { flylines: flylinesShown() });
   canvas.classList.toggle("over-object", hits.length > 0 || usageAt(point) !== null);
+  const skel = skeletonAt(view, point);
+  if (skel !== null) { showTip(skel, e.clientX, e.clientY); return; }
   const name = hoverNamesOn() ? nameOf(doc, hits[0]) : null;
-  if (name === null) hideTip();
-  else showTip(name, e.clientX, e.clientY);
+  if (name === null) { hideTip(); return; }
+  // with View > Show Roles on Hover, the role of the object in its first usage follows its name
+  const note = hoverRolesOn() ? roleNote(doc, hits[0].objects[0]) : null;
+  showTip(note === null ? name : `${name} · ${note}`, e.clientX, e.clientY);
 }
 // a finger that lifts names nothing: a finger does not hover
 const touchUp = (e, cancelled) => { gestures.up(e, cancelled); hideTip(); };
 canvas.addEventListener("pointerup", (e) => (e.pointerType === "touch" ? touchUp(e, false) : endPress(e, false)));
 canvas.addEventListener("pointercancel", (e) => (e.pointerType === "touch" ? touchUp(e, true) : endPress(e, true)));
-canvas.addEventListener("lostpointercapture", (e) => (e.pointerType === "touch" ? touchUp(e, true) : endPress(e, true)));
+canvas.addEventListener("lostpointercapture", (e) => {
+  if (e.target !== canvas) return; // a child handed its capture to the canvas
+  if (e.pointerType === "touch") touchUp(e, true);
+  else endPress(e, true);
+});
 window.addEventListener("blur", cancelGesture);
 canvas.addEventListener("pointerleave", () => {
   pointer = null;
@@ -472,6 +659,7 @@ new ResizeObserver(() => {
 export function paintDrawingSelection() {
   badgeAt = null;
   positionBadge();
+  lower();
   if (!svg) return;
   for (const g of svg.querySelectorAll(".sel")) g.classList.remove("sel");
   overlay.replaceChildren();
@@ -489,7 +677,7 @@ export function paintDrawingSelection() {
       append(overlay, r);
     } else if (h.kind === "box" && h.objects[0] === selected) {
       const [[x0, y0], [x1, y1]] = h.points;
-      if (isInstance && opens(selected) !== null && !badgeAt) badgeAt = [x1, y0];
+      if (isInstance && canOpen(selected) && !badgeAt) badgeAt = [x1, y0];
       const r = svgElement("rect", { x: x0, y: y0, width: x1 - x0, height: y1 - y0 });
       r.setAttribute("vector-effect", "non-scaling-stroke");
       append(overlay, r);
@@ -499,8 +687,38 @@ export function paintDrawingSelection() {
       append(overlay, c);
     }
   }
+  // the object and its texts are drawn over the usages' frames and titles, not under them; a selected usage's own frame
+  // is already over the drawing
+  if (!selectedAsUsage) lift();
+  stack();
   positionBadge();
 }
+
+/**
+ * The selected object's groups of the drawing, with a comment in the place of each in the drawing, so that they go back
+ * to it. They are taken out of the drawing and put over the layer of the usages (usages.js).
+ */
+let lifted = [];
+function lower() {
+  for (const [g, mark] of lifted) mark.replaceWith(g);
+  lifted = [];
+}
+function lift() {
+  for (const g of svg.querySelectorAll(":scope > g.sel")) {
+    const mark = document.createComment("");
+    g.replaceWith(mark);
+    lifted.push([g, mark]);
+  }
+}
+/** The order of the top of the drawing: the usages' layer, over it what is lifted and the marks of the selection, the currents last. */
+function stack() {
+  if (!svg) return;
+  const top = svg.querySelector(":scope > .current-overlays");
+  for (const [g] of lifted) svg.insertBefore(g, top);
+  svg.insertBefore(overlay, top);
+}
+// the layer of the usages is made again when a usage is shown or hidden, over what was lifted
+window.addEventListener("usage-layer", stack);
 
 /** Put the open badge on its corner of the drawing, at the same size whatever the zoom. */
 function positionBadge() {

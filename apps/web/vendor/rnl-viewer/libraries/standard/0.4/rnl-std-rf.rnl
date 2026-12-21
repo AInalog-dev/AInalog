@@ -1,0 +1,74 @@
+/* rnl-std-rf 0.4, a package of the standard series 0.4 (16.3).
+   RF parts: the center-tap inductor and the T-coil.
+   In rnl-std-all; a file that wants it alone names it with USE-PACKAGE (16.2).
+   Coordinates are y-up; one unit is one grid step, ten Analog Canvas units. The pins are named with
+   Analog Canvas's terminal names, which the comment above each symbol lists in order, and bind the
+   terminal of that name (9.2.4, 11.3). A subcircuit instance drawn with one of these symbols needs
+   ports of these names, or terminals= on its SET-SYMBOL (11.3). */
+@RNL(type="header") {
+  @VERSION("0.4");
+  @PACKAGE(name="rnl-std-rf", version="0.4");
+}
+
+/* ---------------------------------------------------------------- symbols (9.2) */
+@RNL {
+  /* An inductor with a center tap. Terminals: n1 n2 tap. */
+  $CENTER_TAP_INDUCTOR = @DEFINE-SYMBOL(box=[-5, -2, 5, 1.6]) {
+    %n1 = (-5, 0) @PIN(terminal="n1", direction="left");
+    %n2 = (5, 0) @PIN(terminal="n2", direction="right");
+    %tap = (0, -2) @PIN(terminal="tap", direction="down");
+    @LINE {(-5, 0) (-4.5, 0)};
+    @ARC(cap="round") {(-4.5, 0) (-4.3536, 0.3536) (-4, 0.5)};
+    @ARC {(-4, 0.5) (-3.6464, 0.3536) (-3.5, 0)};
+    @ARC {(-3.5, 0) (-3, 0.5) (-2.5, 0)};
+    @ARC {(-2.5, 0) (-2, 0.5) (-1.5, 0)};
+    @ARC {(-1.5, 0) (-1.3536, 0.3536) (-1, 0.5)};
+    @ARC(cap="round") {(-1, 0.5) (-0.6464, 0.3536) (-0.5, 0)};
+    @LINE {(-0.5, 0) (0.5, 0)};
+    @ARC(cap="round") {(0.5, 0) (0.6464, 0.3536) (1, 0.5)};
+    @ARC {(1, 0.5) (1.3536, 0.3536) (1.5, 0)};
+    @ARC {(1.5, 0) (2, 0.5) (2.5, 0)};
+    @ARC {(2.5, 0) (3, 0.5) (3.5, 0)};
+    @ARC {(3.5, 0) (3.6464, 0.3536) (4, 0.5)};
+    @ARC(cap="round") {(4, 0.5) (4.3536, 0.3536) (4.5, 0)};
+    @LINE {(4.5, 0) (5, 0)};
+    @LINE {(0, 0) (0, -2)};
+    (0, 0) @CIRCLE(radius=0.3779, fill="linecolor", linestyle="none");
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(0, 1.2);
+  };
+
+  /* A T-coil: two coupled coils with a center tap and a bridging capacitor. Terminals: n1 n2 tap. */
+  $T_COIL = @DEFINE-SYMBOL(box=[-9, -2, 9, 5.6]) {
+    %n1 = (-9, 0) @PIN(terminal="n1", direction="left");
+    %n2 = (9, 0) @PIN(terminal="n2", direction="right");
+    %tap = (0, -2) @PIN(terminal="tap", direction="down");
+    @LINE {(-9, 0) (-6.0624, 0)};
+    @ARC(cap="round") {(-6.0624, 0) (-5.916, -0.3536) (-5.5624, -0.5)};
+    @ARC {(-5.5624, -0.5) (-5.2089, -0.3536) (-5.0624, 0)};
+    @ARC {(-5.0624, 0) (-4.5624, -0.5) (-4.0624, 0)};
+    @ARC {(-4.0624, 0) (-3.5624, -0.5) (-3.0624, 0)};
+    @ARC {(-3.0624, 0) (-2.916, -0.3536) (-2.5624, -0.5)};
+    @ARC(cap="round") {(-2.5624, -0.5) (-2.2089, -0.3536) (-2.0624, 0)};
+    @LINE {(-2.0624, 0) (2.1812, 0)};
+    @ARC(cap="round") {(2.1812, 0) (2.3277, -0.3536) (2.6812, -0.5)};
+    @ARC {(2.6812, -0.5) (3.0348, -0.3536) (3.1812, 0)};
+    @ARC {(3.1812, 0) (3.6812, -0.5) (4.1812, 0)};
+    @ARC {(4.1812, 0) (4.6812, -0.5) (5.1812, 0)};
+    @ARC {(5.1812, 0) (5.3277, -0.3536) (5.6812, -0.5)};
+    @ARC(cap="round") {(5.6812, -0.5) (6.0348, -0.3536) (6.1812, 0)};
+    @LINE {(6.1812, 0) (9, 0)};
+    @LINE {(0, 0) (0, -2)};
+    @LINE {(-8, 0) (-8, 4.3335) (-1.95, 4.3335)};
+    @LINE(linewidth=0.24) {(-0.3234, 5.1386) (-0.3234, 3.5284)};
+    @LINE(linewidth=0.24) {(0.3234, 5.1386) (0.3234, 3.5284)};
+    @LINE {(-0.3234, 4.3335) (-2, 4.3335)};
+    @LINE {(0.3234, 4.3335) (2, 4.3335)};
+    @LINE {(1.95, 4.3335) (8, 4.3335) (8, 0)};
+    (-5.9216, 0.6074) @CIRCLE(radius=0.3779, fill="linecolor", linestyle="none");
+    (2.322, 0.6074) @CIRCLE(radius=0.3779, fill="linecolor", linestyle="none");
+    (-8, 0) @CIRCLE(radius=0.3779, fill="linecolor", linestyle="none");
+    (0, 0) @CIRCLE(radius=0.3779, fill="linecolor", linestyle="none");
+    (8, 0) @CIRCLE(radius=0.3779, fill="linecolor", linestyle="none");
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(0, 5.5);
+  };
+}

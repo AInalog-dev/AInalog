@@ -389,7 +389,7 @@ export function preparePlainNetlistForSolver(text,{
         if(count>=2&&routed.length<96)routed.push(net);
       }
       for(const net of routed){
-        stmts.push({text:`${commentPrefix}  &${rnlQuote(net)} @ROUTE`});
+        stmts.push({text:`${commentPrefix}  &${rnlQuote(net)} @ROUTE-NET`});
       }
     }
 
@@ -491,7 +491,7 @@ export function buildAgentLayoutPrompt({
     ? '\n（说明：该网表从 Virtuoso 导出时未能提取到远端 OpenAccess 原图坐标，已退化为纯网表。）'
     : '';
   return [
-    `请帮我为当前原理图「${fileName}」生成或优化整洁、易读的模拟电路 RNL 0.3 原理图布局与正交连线。`,
+    `请帮我为当前原理图「${fileName}」生成或优化整洁、易读的模拟电路 RNL 0.4 原理图布局与正交连线。`,
     statusLine+virtNote,
     '',
     '优化要求：',

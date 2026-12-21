@@ -4,14 +4,29 @@
 // files under apps/web/vendor/rnl-viewer/.
 
 // solve.js & solve-settings.js (ChipDock uses its own lazy rnl-solver WASM worker)
+export const CANCELLED = Symbol('cancelled');
 export const previewing = () => false;
+export const isPreview = () => false;
+export const previewKind = () => null;
+export const previewLine = () => null;
+export const previewOnOpen = () => false;
+export const previewShown = () => false;
+export const rebuildingConstraints = () => false;
+export const solving = () => false;
 export function endPreview() {}
 export async function solve() { return false; }
 export function closePreview() {}
 export async function saveSolved() { return false; }
 export function startSolvePanel() {}
+export function refreshPreviewBadge() {}
+export async function replaceCommentPreview() { return false; }
 export function settings() {}
 export const solverSettings = () => ({});
+export function setSolverSettings() {}
+export const solverSettingsKept = () => false;
+export const keptTimeall = () => null;
+export function setTimeall() {}
+export function noteReport() {}
 
 // usages.js (Usage / current-direction side pane removed from ChipDock UI)
 export function startUsages() {}
@@ -24,6 +39,9 @@ export const usageAt = () => null;
 export const usagesAt = () => [];
 export function renderUsages() {}
 export function usageSelection() {}
+export const groupLook = () => null;
+export function highlightConstraint() {}
+export function setGroupVisible() {}
 
 // netlist-colors.js (Color scheme modal removed from ChipDock UI)
 export function startNetlistColors() {}

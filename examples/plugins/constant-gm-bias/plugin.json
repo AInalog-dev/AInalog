@@ -3,7 +3,7 @@
   "name": "Constant-gm 镜像偏置",
   "version": "1.0.0",
   "apiVersion": "1.0",
-  "rnl": "0.3",
+  "rnl": "0.4",
   "entry": "main.js",
   "description": "为选中的放大器 MOS 生成 constant-gm 自偏置镜像电路：二极管镜像、退化共栅管、互补电流镜和退化电阻。",
   "author": "AInalog examples",

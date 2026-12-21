@@ -14,7 +14,7 @@ function compile(text,dialect='spectre'){
   return doc;
 }
 const draft=`// Divider
-// @RNL(type="header") { @VERSION("0.3") }
+// @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4") }
 simulator lang=spectre
 V1 (in 0) vsource dc=1
 R1 (in out) resistor r=1k

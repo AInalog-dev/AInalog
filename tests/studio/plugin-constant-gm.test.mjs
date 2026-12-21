@@ -61,7 +61,7 @@ test('constant-gm generates the NMOS mirror-bias topology from topology-synth', 
   assert.match(candidate.text, /MPcgm1 \(vbias vbias_CGM_P vdd vdd\) pmos_180 W=20u L=0\.18u/);
   assert.match(candidate.text, /MPcgm2 \(vbias_CGM_P vbias_CGM_P vdd vdd\) pmos_180 W=20u L=0\.18u/);
   assert.match(candidate.text, /Rcgm1 \(vbias_CGM_R 0\) resistor r=5k/);
-  assert.match(candidate.text, /%cgmMirror = #MPcgm1\(out\) #MPcgm2\(ref\) @AS \$CURRENT_MIRROR;/);
+  assert.match(candidate.text, /%cgmMirror = #MPcgm1\(out\) #MPcgm2\(ref\) @AS \$CURRENT_MIRROR_P;/);
   assert.match(candidate.text, /\{#MPcgm1 #MPcgm2\} @AS \$MATCHED;?/);
   await assertCompiles(candidate.text);
 });
@@ -73,7 +73,7 @@ test('constant-gm mirrors a PMOS target with the NMOS dual core', async () => {
   assert.match(candidate.text, /Mcgm1 \(vbias vbias_CGM_N 0 0\) nmos_180 W=20u L=0\.18u/);
   assert.match(candidate.text, /Mcgm2 \(vbias_CGM_N vbias_CGM_N 0 0\) nmos_180 W=20u L=0\.18u/);
   assert.match(candidate.text, /Rcgm1 \(vbias_CGM_R vdd\) resistor r=5k/);
-  assert.match(candidate.text, /%cgmMirror = #Mcgm1\(out\) #Mcgm2\(ref\) @AS \$CURRENT_MIRROR;/);
+  assert.match(candidate.text, /%cgmMirror = #Mcgm1\(out\) #Mcgm2\(ref\) @AS \$CURRENT_MIRROR_N;/);
   await assertCompiles(candidate.text);
 });
 

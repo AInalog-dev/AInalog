@@ -76,13 +76,13 @@ Connection, account, project and model controls are grouped in the chat's **sett
 
 | Capability | Implementation |
 |---|---|
-| Circuit viewing | RNL Viewer and its WebAssembly renderer; preserved schematic positions and wiring when exported geometry is supplied |
+| Circuit viewing | RNL Viewer 0.6.6 (Core & Solver 0.6.7, Spec 0.4 with automatic in-memory RNL 0.3 compatibility); native object-bound schematic comments, vector freehand sketch/eraser layers, and preserved schematic geometry |
 | Local open-source simulation | Zero-license local `ngspice` / `Xyce` with pure-Python cross-platform supervisor, Web UI configuration, and `builtin` / `SKY130` / `GF180MCU` / `IHP SG13G2` PDK profiles |
 | Remote commercial simulation | Versioned configuration → reviewed changes → plan/preflight → Spectre submission via SSH/SpiceOwl → result collection → GitHub archive |
 | Waveform analysis | Saved TRAN/DC/AC voltage & current signals, exact probe mappings, cursors, smooth pan/zoom, and display decimation |
 | Circuit version control | Library/cell CRUD (`create_library`, `create_cell`, `clone_cell`), Git branch create/switch, source diffs, checkpoints, scoped commits, single/multi-cell PRs, TB CI, and restore |
 | Cross-platform runtime & CI | Native macOS (`Start AInalog.command`), Windows (`Start AInalog.bat`), and Linux support with unified `platform_compat.py`, static guards, local `run_tests.py`, and 3-OS GitHub Actions matrix |
-| Circuit plugins | Installable sandboxed browser plugins with multiple actions, RNL 0.3/instance edit proposals, reports/annotations, host validation and undoable apply, plus agent discovery/invocation via `list_plugins` / `run_plugin`; see [plugin guide](docs/circuit-plugins.md) |
+| Circuit plugins | Installable sandboxed browser plugins with multiple actions, RNL 0.4 (with 0.3 compat)/instance edit proposals, reports/annotations, host validation and undoable apply, plus agent discovery/invocation via `list_plugins` / `run_plugin`; see [plugin guide](docs/circuit-plugins.md) |
 | AI integration | MCP tools and interactive resources; web chat through an explicitly authorized owner node, with models, settings, images and sessions |
 | Workspace | Rearrangeable, closable, floating panels with layout persistence |
 

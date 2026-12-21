@@ -1,4 +1,4 @@
-// Dedicated ES Module Web Worker that lazily loads the official RNL 0.5.7 WASM solver
+// Dedicated ES Module Web Worker that lazily loads the official RNL 0.6.7 WASM solver
 // only when an unplaced plain netlist is imported or the user requests auto-layout.
 import {loadSolver} from '../../vendor/rnl-solver/solver.js';
 

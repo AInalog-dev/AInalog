@@ -3,8 +3,11 @@ import { append, locale, m, setAttr, setText, uiLanguages } from "./i18n.js";
 // that says where they come from, with what the manifest gives of its title, author and source, and
 // the level the manifest names.
 import { notice } from "./drawing.js";
+import { webLink } from "./manifest.js";
+import { sourcePath } from "./source-path.js";
 import { doc } from "./state.js";
-import { enterRoot } from "./subcircuits.js";
+import { enterHost } from "./subcircuits.js";
+import { levelTree } from "./level-tree.js";
 import { $ } from "./util.js";
 
 // the manifest whose bar is shown, for a change of language
@@ -18,7 +21,7 @@ function authors(author) {
   const list = Array.isArray(author) ? author : author ? [author] : [];
   return list.map((a) => (typeof a === "string" ? { name: a } : { name: a?.name, url: a?.url }))
     .filter((a) => typeof a.name === "string" && a.name.trim())
-    .map((a) => ({ name: a.name, url: typeof a.url === "string" && /^https:\/\//i.test(a.url) ? a.url : null }));
+    .map((a) => ({ name: a.name, url: webLink(a.url) }));
 }
 
 /**
@@ -28,7 +31,9 @@ function authors(author) {
 export function showManifestBar(external) {
   const bar = $("manifest-bar");
   shownExternal = external;
-  const { repo, commit, url } = external?.source || {};
+  const { repo, commit } = external?.source || {};
+  // as an author's, a source's address is linked only when it is an https one (manifest.js checks it when it loads too)
+  const url = webLink(external?.source?.url);
   // a manifest writes its title in the codes of i18n/languages.json, such as zh
   const lang = uiLanguages().find((l) => l.code === locale())?.lang;
   const title = external && ((lang && external.title?.[lang]) || external.title?.en);
@@ -79,20 +84,30 @@ export function showManifestBar(external) {
  * no subcircuit of is told, and the level shown stays.
  */
 export function showManifestLevel(source) {
-  return showLevel(new URLSearchParams(location.search).get("level") ?? source?.external?.level);
+  const asked = new URLSearchParams(location.search).get("level");
+  return showLevel(asked ?? source?.external?.level, asked === null ? source?.external?.file : null);
 }
 
-/** Show the level named `wanted`, as a manifest names it (a project's too): a subcircuit's name or "(top)". */
-export function showLevel(wanted) {
+/**
+ * Show the level named `wanted`, as a manifest names it (a project's too): a subcircuit's name or "(top)"; `file`, when
+ * it is given, is the workspace path of the file it is written in, which tells it from a subcircuit of that name in
+ * another file.
+ */
+export function showLevel(wanted, file = null) {
   if (!wanted || !doc) return;
-  if (wanted === "(top)") return enterRoot(0, { here: true });
-  const level = doc.levels.findIndex((l) => l.kind === "subckt" && l.title === wanted);
-  if (level < 0) {
+  // by the levels of every file, those a shell that reads the file shown alone has not read too
+  const { nodes, top } = levelTree();
+  if (wanted === "(top)") return enterHost(top, { here: true });
+  const plain = (path) => path.replace(/^\/?<pool>(?=\/)/, "");
+  const inFile = (l) => !file || (l.file !== null && plain(sourcePath(doc, { path: l.file })) === plain(file));
+  const named = (l, h) => l && h !== top && l.title === wanted;
+  const host = [(l, h) => named(l, h) && inFile(l), named].map((test) => nodes.findIndex(test)).find((h) => h >= 0) ?? -1;
+  if (host < 0) {
     notice(m`The netlist has no level ${wanted}; the level shown is the default one.`);
     return;
   }
   // in the entry's document, with all it includes, even when an included file defines the subcircuit
-  return enterRoot(level, { here: true });
+  return enterHost(host, { here: true });
 }
 
 window.addEventListener("language-changed", () => {

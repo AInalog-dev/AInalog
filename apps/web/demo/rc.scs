@@ -1,5 +1,5 @@
 // ChipDock public example: clean, hand-authored RNL RC low-pass schematic. No PDK required.
-// @RNL(type="header") { @VERSION("0.3") }
+// @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4") }
 simulator lang=spectre
 global 0
 V0 (in 0) vsource type=pulse val0=0 val1=1 delay=1n rise=10p fall=10p width=5n period=10n
@@ -10,20 +10,20 @@ save in out
 saveOptions options save=selected
 // @RNL {
 // %res = @DEFINE-SYMBOL(box=[-5,-1,5,1]) {
-//   (-5,0) @PIN(terminal=1); (5,0) @PIN(terminal=2);
+//   %p = (-5,0) @PIN(terminal=1, direction="left"); %n = (5,0) @PIN(terminal=2, direction="right");
 //   @LINE {(-5,0) (-2.7,0) (-2.25,0.68) (-1.35,-0.68) (-0.45,0.68) (0.45,-0.68) (1.35,0.68) (2.25,-0.68) (2.7,0) (5,0)};
 //   ? @TEXT("${name}",key="name",halign="middle") => @PLACE(0,2.1);
 //   (0,-1.9) @TEXT("1 kΩ",halign="middle")
 // };
 // %cap = @DEFINE-SYMBOL(box=[-2,-4,2,4]) {
-//   (0,4) @PIN(terminal=1); (0,-4) @PIN(terminal=2);
+//   %p = (0,4) @PIN(terminal=1, direction="up"); %n = (0,-4) @PIN(terminal=2, direction="down");
 //   @LINE {(0,4) (0,0.38)}; @LINE {(-1.55,0.38) (1.55,0.38)};
 //   @LINE {(-1.55,-0.38) (1.55,-0.38)}; @LINE {(0,-0.38) (0,-4)};
 //   ? @TEXT("${name}",key="name") => @PLACE(2.4,0.95);
 //   (2.4,-0.95) @TEXT("1 pF")
 // };
 // %voltage = @DEFINE-SYMBOL(box=[-2,-4,2,4]) {
-//   (0,4) @PIN(terminal=1); (0,-4) @PIN(terminal=2);
+//   %p = (0,4) @PIN(terminal=1, direction="up"); %n = (0,-4) @PIN(terminal=2, direction="down");
 //   (0,0) @CIRCLE(radius=1.75); @LINE {(0,4) (0,1.75)}; @LINE {(0,-1.75) (0,-4)};
 //   @LINE {(-0.5,0.68) (0.5,0.68)}; @LINE {(0,0.18) (0,1.18)}; @LINE {(-0.5,-0.68) (0.5,-0.68)};
 //   ? @TEXT("${name}",key="name",halign="end") => @PLACE(-2.5,0.95);

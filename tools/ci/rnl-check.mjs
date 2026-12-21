@@ -3,6 +3,7 @@ import {readFileSync,writeFileSync,lstatSync,realpathSync} from 'node:fs';
 import {resolve,sep} from 'node:path';
 import {loadCore} from '../../apps/web/vendor/rnl-viewer/core/core.js';
 import {repositoryPath,viewAliases} from '../../apps/web/library/model.js';
+import {upgradeRnlFiles03To04} from '../../modules/schematic/rnl-compat-upgrade.js';
 const [rootArg,input,output]=process.argv.slice(2),root=realpathSync(rootArg);
 const source=JSON.parse(readFileSync(input,'utf8')),results=[];
 const core=await loadCore(readFileSync(new URL('../../apps/web/vendor/rnl-viewer/core/rnl_runtime_wasm.wasm',import.meta.url)));
@@ -20,14 +21,15 @@ for(const view of source.rnl_views){
     const files=Object.fromEntries(view.files.map(name=>['/'+name,safe(name)]));
     if(Object.values(files).reduce((n,s)=>n+Buffer.byteLength(s),0)>30*1024*1024)throw Error('Oversized RNL closure');
     for(const [logical,canonical] of Object.entries(aliases))files['/'+logical]=files['/'+canonical];
-    const doc=core.build({entry:'/'+view.entry,files,svg:true,primitives:false});
+    const buildFiles=upgradeRnlFiles03To04(files);
+    const doc=core.build({entry:'/'+view.entry,files:buildFiles,svg:true,primitives:false});
     row.errors=(doc.diagnostics||[]).filter(d=>d.severity==='error').slice(0,50);
     row.levels=(doc.levels||[]).length;
     if(row.errors.length)row.status='failed';
     else if(!row.levels&&view.entry.endsWith('.rnl')){
       // Standalone .rnl files are RNL symbol/style packages rather than netlists.
       const pkgDir='/'+view.entry.split('/').slice(0,-1).join('/');
-      const catalog=core.catalog({catalog:{},files,package_dirs:[pkgDir]});
+      const catalog=core.catalog({catalog:{},files:buildFiles,package_dirs:[pkgDir]});
       const entryBase=view.entry.split('/').pop();
       const matchedPackages=(catalog.packages||[]).filter(p=>p.file===entryBase||p.file==='/'+view.entry);
       row.package_symbols=(catalog.symbols||[]).filter(s=>s.file===entryBase||s.file==='/'+view.entry).length;

@@ -5,27 +5,33 @@ import { append, m, setAttr, setText } from "./i18n.js";
 // is drawn, the text outside its definition is dimmed.
 
 import { current, doc, selected } from "./state.js";
-import { clearEditors, editing, refreshEditing, renderEditors, revealInEditor, showEditor } from "./editor.js";
+import { clearEditors, editing, focusEditor, refreshEditing, renderEditors, revealInEditor, showEditor } from "./editor.js";
+import { sourceFileLabel, sourcePath, stepIncludeTrail } from "./source-path.js";
 import { clearSelection, select } from "./selection.js";
-import { descend, opens } from "./subcircuits.js";
+import { canOpen, descend } from "./subcircuits.js";
+import { isPlainFile } from "./formats.js";
 import { lineModel } from "./text-lines.js";
 import { LineWindow } from "./line-window.js";
 import { TextFind } from "./text-find.js";
 import { $, save } from "./util.js";
 import { navigate } from "./navigation.js";
+import { previewLine } from "./solve.js";
 
 const app = $("app");
 const source = $("source");
 const netlistPane = $("pane-netlist");
 const fileName = $("netlist-file");
+const sourceContext = $("source-context");
 
 export let fileShown = 0; // the file in the text pane
+let sourceTrail = []; // include path from the active circuit/entry anchor to fileShown
 // Drawing levels are the main circuit or a subcircuit with its defining file in `lines`.
 export const circuitFile = () => doc?.levels[current]?.lines?.[0] ?? 0;
 export let fileViews = []; // per file: a LineWindow with text data, rendered rows and saved scroll
 let lineOwners = []; // per file: line number -> the instance whose statement it is
 let pendingReveal = null; // a line to bring into view once the text pane is shown
 let scope = null; // the definition of the subcircuit drawn: { f, from, to }, its file and lines
+let plainFiles = []; // per file: whether it is shown as plain text, being no netlist
 let notDrawn = []; // per file: line number -> why its statement is not drawn
 const find = new TextFind(() => fileViews[fileShown], n => revealLine(fileShown, n, false));
 
@@ -72,6 +78,7 @@ export function paintSourceSelection(reveal) {
 }
 
 function decorateLine(f, n, el) {
+  el.classList.toggle("solve-preview-line", previewLine(doc, f, n));
   const obj = selected === null || !doc ? null : doc.objects[selected];
   el.classList.toggle("hl-line", !!obj?.lines && obj.lines[0] === f && n >= obj.lines[1] && n <= obj.lines[2]);
   for (const span of el.querySelectorAll("[data-obj]")) span.classList.toggle("hl", span.dataset.obj.split(" ").includes(String(selected)));
@@ -81,7 +88,7 @@ function decorateLine(f, n, el) {
   if (reason !== undefined) setAttr(el, "title", reason);
   else setAttr(el, "title", null);
   const severity = fileViews[f]?.diagnostics?.get(n);
-  for (const kind of ["error", "warning", "hint"]) el.classList.toggle(`d-${kind}`, severity === kind);
+  for (const kind of ["error", "violation", "warning", "hint"]) el.classList.toggle(`d-${kind}`, severity === kind);
 }
 
 function repaintLines() {
@@ -124,13 +131,42 @@ export function clearSource(message) {
   source.classList.remove("scoped");
   fileViews = [];
   lineOwners = [];
+  sourceTrail = [];
+  fileShown = 0;
   fileName.hidden = true;
   $("source-file").hidden = true;
+  if (sourceContext) {
+    sourceContext.hidden = true;
+    sourceContext.replaceChildren();
+  }
   source.replaceChildren();
   const p = document.createElement("p");
   p.className = "placeholder";
   setText(p, message);
   append(source, p);
+}
+
+// the spans of the Document shown, by its files (`spansByFile`), which a file's lines are made with when it is first shown
+let fileSpans = [];
+
+/** The spans of the Document shown, by the file they are in, but none in a file that is plain text. */
+function spansByFile() {
+  const spans = doc.files.map(() => []);
+  for (const span of doc.spans) if (!plainFiles[span.file]) spans[span.file]?.push(span);
+  return spans;
+}
+
+/**
+ * The spans of the Document shown came after its text was shown (open.js `restShown`): the lines of the files shown
+ * so far are made with them, and the others will be.
+ */
+export function spansCame() {
+  fileSpans = spansByFile();
+  fileViews.forEach((view, f) => {
+    if (!view._model) return;
+    view._model.setSpans(fileSpans[f]);
+    view.rerender();
+  });
 }
 
 export function renderFiles(shown = 0) {
@@ -141,6 +177,7 @@ export function renderFiles(shown = 0) {
   source.classList.remove("scoped");
   fileViews = [];
   fileShown = shown;
+  sourceTrail = [];
   lineOwners = doc.files.map(() => new Map());
   doc.objects.forEach((o, k) => {
     if (o.kind !== "instance" || !o.lines) return;
@@ -148,21 +185,92 @@ export function renderFiles(shown = 0) {
     for (let n = a; n <= b; n++) lineOwners[f].set(n, k);
   });
   fileName.hidden = !doc.files.length;
-  const spans = doc.files.map(() => []), folds = doc.files.map(() => []);
-  for (const span of doc.spans) spans[span.file]?.push(span);
+  // a file that is no netlist is plain text: none of the reading of it as one is shown in it
+  plainFiles = doc.files.map(isPlainFile);
+  fileSpans = spansByFile();
+  const folds = doc.files.map(() => []);
   for (const level of doc.levels) if (level.lines) {
     const [f, from, to] = level.lines;
-    folds[f]?.push([from, to]);
+    if (!plainFiles[f]) folds[f]?.push([from, to]);
   }
   doc.files.forEach((file, f) => {
     const dialect = doc.dialect;
-    const view = new LineWindow(source, () => lineModel(file, f, spans[f], dialect), (el, n) => decorateLine(f, n, el), folds[f]);
+    const view = new LineWindow(source, () => lineModel(file, f, fileSpans[f], dialect, plainFiles[f]), (el, n) => decorateLine(f, n, el), folds[f]);
     Object.assign(view, sourceFilters());
     fileViews.push(view);
     append(source, view.el);
   });
   renderEditors();
   if (doc.files.length === 0) clearSource(m("This document has no host file to show."));
+  window.dispatchEvent(new Event("viewer-file"));
+}
+
+/** The document file that anchors the currently displayed level or opened file. */
+function anchorFile() {
+  if (!doc?.files?.length) return 0;
+  const levelFile = doc.levels[current]?.lines?.[0];
+  if (typeof levelFile === "number" && doc.files[levelFile]) return levelFile;
+  if (typeof doc.file === "string") {
+    const index = doc.files.findIndex((f) => f.path === doc.file);
+    if (index >= 0) return index;
+  }
+  return 0;
+}
+
+/** Show a clickable return trail whenever the netlist pane views an included file other than the anchor. */
+function renderSourceContext() {
+  if (!sourceContext) return;
+  if (!doc?.files?.length || !fileViews[fileShown]) {
+    sourceTrail = [];
+    sourceContext.hidden = true;
+    sourceContext.replaceChildren();
+    return;
+  }
+  const anchor = anchorFile();
+  sourceTrail = stepIncludeTrail(sourceTrail, anchor, fileShown, doc.files);
+  if (fileShown === anchor || sourceTrail.length <= 1) {
+    sourceContext.hidden = true;
+    sourceContext.replaceChildren();
+    return;
+  }
+  const parts = [];
+  sourceTrail.forEach((index, pos) => {
+    if (pos > 0) {
+      const sep = document.createElement("span");
+      sep.className = "source-sep";
+      sep.setAttribute("aria-hidden", "true");
+      sep.textContent = "›";
+      parts.push(sep);
+    }
+    const label = sourceFileLabel(doc, index);
+    const full = sourcePath(doc, doc.files[index]);
+    if (pos < sourceTrail.length - 1) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "source-crumb";
+      button.dataset.file = String(index);
+      if (pos === 0) {
+        const back = document.createElement("span");
+        back.className = "source-back";
+        back.setAttribute("aria-hidden", "true");
+        back.textContent = "← ";
+        button.append(back, label);
+      } else {
+        button.textContent = label;
+      }
+      button.title = full;
+      parts.push(button);
+    } else {
+      const currentEl = document.createElement("span");
+      currentEl.className = "source-crumb current";
+      currentEl.setAttribute("aria-current", "page");
+      currentEl.textContent = label;
+      currentEl.title = full;
+      parts.push(currentEl);
+    }
+  });
+  sourceContext.replaceChildren(...parts);
+  sourceContext.hidden = false;
 }
 
 export function showFile(f) {
@@ -176,6 +284,7 @@ export function showFile(f) {
   setText(origin, doc.files[f].name.split(/[\\/]/).pop());
   setAttr(origin, "title", doc.files[f].path);
   refreshEditing();
+  renderSourceContext();
   showEditor(f);
   if (editing) find.close(false);
   if (!editing) fileViews[f].refresh();
@@ -183,6 +292,8 @@ export function showFile(f) {
   source.scrollTop = fileViews[f].scroll;
   refreshSource();
   find.changed();
+  // the problems say where they are by the file shown (problems.js)
+  window.dispatchEvent(new Event("viewer-file"));
 }
 
 /** Whether the text pane is on screen, so that lines can be scrolled to. */
@@ -233,12 +344,13 @@ export function scopeSource(i) {
   repaintLines();
   source.classList.toggle("scoped", scope !== null && scope.f === fileShown);
   refreshEditing();
+  renderSourceContext();
   $("source-file").hidden = true;
 }
 
 /**
- * Grey the statements of the objects of level `i` that are not drawn, those that have no position
- * and those that cannot be drawn at all, the way the text outside the subcircuit drawn is dimmed;
+ * Grey the statements of the objects of level `i` that are not drawn, those that have no position,
+ * the way the text outside the subcircuit drawn is dimmed;
  * the statements of the level drawn before are no longer greyed.
  */
 export function markUnplaced(i) {
@@ -249,7 +361,8 @@ export function markUnplaced(i) {
       const lines = doc.objects[o].lines;
       if (!lines) continue;
       const [f, from, to] = lines;
-      for (let n = from; n <= to; n++) notDrawn[f]?.set(n, u.reason ? m`Not drawn: ${u.reason}` : m("Not drawn: it has no position yet"));
+      if (plainFiles[f]) continue;
+      for (let n = from; n <= to; n++) notDrawn[f]?.set(n, m("Not drawn: it has no position yet"));
     }
   }
   for (const [f, view] of fileViews.entries()) view.setInactive(notDrawn[f]);
@@ -264,11 +377,29 @@ export function revealDefinition(i) {
   else showFile(0);
 }
 
+sourceContext?.addEventListener("click", (e) => {
+  const button = e.target.closest("button[data-file]");
+  if (!button) return;
+  const target = Number(button.dataset.file);
+  if (!fileViews[target]) return;
+  showFile(target);
+  if (editing) focusEditor();
+  else source.focus({ preventScroll: true });
+});
+
 source.addEventListener("click", (e) => {
   const link = e.target.closest('a[data-include]');
   if (link) {
     e.preventDefault();
-    if (!String(window.getSelection())) navigate({file: Number(link.dataset.include)}, {newWindow: e.shiftKey});
+    if (!String(window.getSelection())) {
+      const target = Number(link.dataset.include);
+      if (e.shiftKey) navigate({ file: target }, { newWindow: true });
+      else if (fileViews[target]) {
+        fileViews[target].scroll = 0;
+        showFile(target);
+        source.focus({ preventScroll: true });
+      }
+    }
     return;
   }
   if (!doc || String(window.getSelection())) return; // selecting text is not a click
@@ -290,9 +421,9 @@ source.addEventListener("dblclick", (e) => {
   const s = e.target.closest("[data-obj]");
   const ln = e.target.closest(".ln");
   const o = s
-    ? s.dataset.obj.split(" ").map(Number).find((k) => opens(k) !== null)
+    ? s.dataset.obj.split(" ").map(Number).find((k) => canOpen(k))
     : ln ? lineOwners[fileShown].get(Number(ln.dataset.line)) : undefined;
-  if (opens(o) === null) return;
+  if (!canOpen(o)) return;
   window.getSelection().removeAllRanges(); // the word the double click selected
   fileViews[fileShown]?.selection?.clear();
   descend(o, { newWindow: e.shiftKey });

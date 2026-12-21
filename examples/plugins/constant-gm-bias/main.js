@@ -4,7 +4,7 @@
 // D:\THU\SRT\topology-synth\editor\constant_gm_bias_generation.py
 // (`build_constant_gm_starter_netlist`, lines 54-234). The original emits a
 // symbolic topology netlist; this plugin emits the same topology as Spectre
-// instances plus RNL 0.3 structure records. It imports nothing: the host
+// instances plus RNL 0.4 structure records. It imports nothing: the host
 // validates and applies the proposal transactionally.
 
 const DEFAULT_SIZE_RATIO = 4;
@@ -302,10 +302,11 @@ function generateBias(context, options) {
 
   const mirrorOutput = complementaryOutputName;
   const mirrorDiode = complementaryDiodeName;
+  const mirrorSemantic = type === 'nmos' ? '$CURRENT_MIRROR_P' : '$CURRENT_MIRROR_N';
   operations.push({
     op: 'rnl.add',
     statements: [
-      `%cgmMirror = #${mirrorOutput}(out) #${mirrorDiode}(ref) @AS $CURRENT_MIRROR;`,
+      `%cgmMirror = #${mirrorOutput}(out) #${mirrorDiode}(ref) @AS ${mirrorSemantic};`,
       `{#${mirrorOutput} #${mirrorDiode}} @AS $MATCHED;`,
     ],
   });

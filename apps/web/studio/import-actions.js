@@ -1,6 +1,6 @@
 // Shared post-import schematic workflow for both Studio and Demo:
 // 1. Automatically lays out & routes plain (coordinate-free) Spectre/SPICE netlists via
-//    the vendored official RNL 0.5.7 WASM solver (in a non-blocking Web Worker).
+//    the vendored official RNL 0.6.7 WASM solver (in a non-blocking Web Worker).
 // 2. Preserves Cadence Virtuoso OpenAccess coordinates verbatim without Agent involvement.
 // 3. Offers one-click Agent layout optimization, local .scs export, browser snapshot
 //    persistence, and permanent saving into the Git-backed ChipDock circuit library.
@@ -299,7 +299,7 @@ export function mountImportedLayoutActions({
     relayoutBtn.type='button';
     relayoutBtn.className='cg-import-act-btn';
     relayoutBtn.textContent='⚡ 自动布局';
-    relayoutBtn.title='使用内置 RNL 0.5.7 WASM 求解器自动摆放器件并正交布线（无需 Agent）';
+    relayoutBtn.title='使用内置 RNL 0.6.7 WASM 求解器自动摆放器件并正交布线（无需 Agent）';
     relayoutBtn.onclick=()=>void triggerRelayout();
 
     agentBtn=document.createElement('button');
@@ -406,7 +406,7 @@ export function mountImportedLayoutActions({
     const lead=document.createElement('p');
     lead.className='cg-import-note';
     lead.textContent=imp.rnlApplied
-      ? '当前源码包含从 Virtuoso 原图提取的完整 OpenAccess 坐标、符号与连线（RNL 0.3），保存后将作为正式单元写入本地 lib/ 并纳入 Git 版本控制。'
+      ? '当前源码包含从 Virtuoso 原图提取的完整 OpenAccess 坐标、符号与连线（RNL 0.4），保存后将作为正式单元写入本地 lib/ 并纳入 Git 版本控制。'
       : imp.autoLayoutApplied
         ? '当前源码包含 RNL Solver 自动生成的坐标与正交连线，保存后将作为正式单元写入本地 lib/ 并纳入 Git 版本控制。'
         : '将当前导入的网表源码写入本地 lib/ 电路库并纳入 Git 版本控制。';

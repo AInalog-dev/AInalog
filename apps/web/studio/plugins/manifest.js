@@ -3,7 +3,8 @@
 // validate the same contract before a plugin can be installed or run.
 
 export const PLUGIN_API_VERSION = '1.0';
-export const PLUGIN_RNL_VERSION = '0.3';
+export const PLUGIN_RNL_VERSION = '0.4';
+export const SUPPORTED_PLUGIN_RNL_VERSIONS = Object.freeze(['0.4', '0.3']);
 export const MAX_ACTIONS = 32;
 export const MAX_OPTIONS = 16;
 export const MAX_TIMEOUT_MS = 60000;
@@ -299,7 +300,9 @@ export function validateManifest(raw) {
   const apiVersion = text(raw.apiVersion, 20, 'apiVersion', errors, { required: true });
   if (apiVersion && apiVersion !== PLUGIN_API_VERSION) errors.push(`apiVersion 必须是 ${PLUGIN_API_VERSION}。`);
   const rnl = text(raw.rnl, 10, 'rnl', errors, { required: true });
-  if (rnl && rnl !== PLUGIN_RNL_VERSION) errors.push(`rnl 必须是 ${PLUGIN_RNL_VERSION}。`);
+  if (rnl && !SUPPORTED_PLUGIN_RNL_VERSIONS.includes(rnl)) {
+    errors.push(`rnl 必须是 ${SUPPORTED_PLUGIN_RNL_VERSIONS.join(' 或 ')}。`);
+  }
   const entry = text(raw.entry, 80, 'entry', errors) || 'main.js';
   if (!ENTRY_RE.test(entry) || entry === '.' || entry === '..' || entry.includes('/')) {
     errors.push('entry 必须是插件根目录下的单个文件名。');

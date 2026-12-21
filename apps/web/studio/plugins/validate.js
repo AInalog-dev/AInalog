@@ -1,6 +1,7 @@
 // Final netlist validation against the vendored RNL core before a plugin edit is committed.
 // The core is authoritative: a candidate with an error or fatal diagnostic never reaches the editor.
 import {loadCore} from '../../vendor/rnl-viewer/core/core.js';
+import {upgradeRnlFiles03To04} from '../../../../modules/schematic/rnl-compat-upgrade.js';
 
 const WASM_URL = new URL('../../vendor/rnl-viewer/core/rnl_runtime_wasm.wasm', import.meta.url);
 let corePromise = null;
@@ -21,7 +22,7 @@ function diagnosticText(diagnostic) {
  */
 export async function validateCandidate({entry = '/plugin-preview.scs', text, supportFiles = {}, dialect = 'spectre'} = {}) {
   if (typeof text !== 'string' || !text.trim()) return {ok: false, failed: 'empty', diagnostics: [], errors: ['候选网表为空。']};
-  const files = {...supportFiles, [entry]: text};
+  const files = upgradeRnlFiles03To04({...supportFiles, [entry]: text});
   const instance = await core();
   const doc = instance.build({entry, files, dialect});
   const diagnostics = Array.isArray(doc?.diagnostics) ? doc.diagnostics : [];

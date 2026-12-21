@@ -115,7 +115,7 @@ function generateBias(context, options) {
     {
       op: 'rnl.add',
       statements: [
-        `%biasMirror = #${biasName}(ref) #${instance.name}(out) @AS $CURRENT_MIRROR;`,
+        `%biasMirror = #${biasName}(ref) #${instance.name}(out) @AS ${isPmos ? '$CURRENT_MIRROR_P' : '$CURRENT_MIRROR_N'};`,
         `{#${biasName} #${instance.name}} @AS $MATCHED;`,
       ],
     },

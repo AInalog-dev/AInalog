@@ -138,6 +138,11 @@ export type HostInstance = {
    * The name in the model position: a model, a subcircuit or a Spectre master.
    */
   master: string | null,
+  /**
+   * The type, lower case, as the rules and the `${type}` of a text read it: the host's (an M
+   * card, the type of a model card) or else DEVICE's (6.12); none where neither gives one.
+   */
+  type: string | null,
   terminals: Array<HostTerminal>,
 };
 
@@ -163,6 +168,138 @@ export type HostNet = {
   id: string,
   global: boolean,
   port: boolean,
+  /**
+   * The usages it is a member of in the level ([`UsageOf`]); only for a net that is in some.
+   */
+  usages?: Array<UsageOf>,
+};
+
+/**
+ * A usage an object is a member of, in the object's level, by the usage's id: what the Document
+ * gives as `Object::usages` (`MemberOf`). The usage's own object view lists the usages it is a
+ * member of in turn: the chain upward.
+ */
+export type UsageOf = {
+  /**
+   * "usage", or "group", a set marked with GROUP (11.5), by its id in `groups`.
+   */
+  kind: string,
+  /**
+   * The usage's id, as its object view has it: `%dp1`, `@file:line:col`. A failed application,
+   * which made no usage, has the name it binds, or where it is written.
+   */
+  id: string,
+  /**
+   * Its definition, such as `$DIFFERENTIAL_PAIR`, or `%dot` for one a level defines; empty for a
+   * group, and when a failed statement names none.
+   */
+  definition: string,
+  /**
+   * The roles the object fills in it: for a group, `members`; none for a group within this one,
+   * as `MemberOf::roles`.
+   */
+  roles: Array<RoleOf>,
+  /**
+   * The statement that applies the definition: its file, by index in `files` when it is one of
+   * them, and its first line.
+   */
+  file: number | null,
+  line: number,
+  /**
+   * "written", "solver", "rule" or "body", as `MemberOf::source`.
+   */
+  source: string,
+  /**
+   * For a usage a rule made: the rule's package and where the rule is written.
+   */
+  rule?: RuleAt,
+  /**
+   * For a usage the body of a definition made: the usage whose definition it is, by id.
+   */
+  made_in?: string,
+  /**
+   * "in-effect", "failed", "overridden" or "disabled", as `MemberOf::state`.
+   */
+  state: string,
+  /**
+   * Why it failed or was overridden.
+   */
+  reason?: string,
+};
+
+/**
+ * A role an object fills in a usage.
+ */
+export type RoleOf = {
+  /**
+   * The role, such as `in_p`.
+   */
+  role: string,
+  /**
+   * The role is a set role (9.4), and the object one of its members.
+   */
+  set: boolean,
+  /**
+   * How the role names the object, as the snapshot writes ids: `#M1`, `#M5:1` for a terminal of
+   * an instance by its number, `&vdd`, `%dp1`, `%g1:p` for a terminal of a usage.
+   */
+  member: string,
+  /**
+   * For a terminal: its name, such as `d`, when it has one; its number otherwise.
+   */
+  terminal: string | null,
+};
+
+/**
+ * Where a rule is written.
+ */
+export type RuleAt = { package: string, file: string, line: number };
+
+/**
+ * A set marked with GROUP (11.5), which a viewer lists with the usages.
+ */
+export type GroupView = {
+  /**
+   * Whole grid-unit addition to the solver's default spacing (11.5).
+   */
+  spacing_x?: number,
+  /**
+   * Whole grid-unit addition to the solver's default spacing (11.5).
+   */
+  spacing_y?: number,
+  /**
+   * `%core` when a record of the level names it; otherwise where GROUP is written,
+   * `@file:line:col`, with `#n` after it when several groups have that place.
+   */
+  id: string,
+  /**
+   * Its members in order, each an id or a point, nested sets followed down.
+   */
+  members: (string | [number, number])[],
+  /**
+   * The statement that gives GROUP: its file, by index in `files` when it is one of them, and
+   * its first line.
+   */
+  file: number | null,
+  line: number,
+  /**
+   * "written", "solver", "rule" or "body", as `UsageOf::source`.
+   */
+  source: string,
+  rule?: RuleAt,
+  /**
+   * For a group the body of a definition made: the usage whose definition it is, by id.
+   */
+  made_in?: string,
+  /**
+   * "in-effect", or "disabled" when PRIORITY turns it off (11.5, 14.8).
+   */
+  state: string,
+  /**
+   * The groups it is within, the smallest ones, and the usages it fills a role of
+   * ([`UsageOf`]); only for a group that has some.
+   */
+  usages?: Array<UsageOf>,
 };
 
 /**
@@ -198,6 +335,19 @@ export type LevelModel = {
    * The graphics of the scene (13.4) that have their points, in the order written.
    */
   shapes: Array<ShapeView>,
+  /**
+   * Compound annotations retain their identity and local graphics.
+   */
+  annotations?: Array<AnnotationView>,
+  /**
+   * The sets marked with GROUP (11.5), in the order of writing; only for a level that has some.
+   */
+  groups?: Array<GroupView>,
+  /**
+   * The definition of the level's junction dots, which SOLVER-CONFIG `junction` selects (13.2,
+   * 14.10), readable before any solve; absent when none is selected.
+   */
+  junction?: JunctionView,
 };
 
 /**
@@ -250,6 +400,14 @@ export type SymbolDefinition = {
 
 export type SymbolPin = {
   /**
+   * Local names of a pin, in binding order; empty for an unnamed pin.
+   */
+  names?: Array<string>,
+  /**
+   * Whether the binding is a bus, including a one-element array.
+   */
+  bus?: boolean,
+  /**
    * The terminals at the pin, by number or name as the symbol writes them.
    */
   terminals: Array<string>,
@@ -295,6 +453,14 @@ export type Slot<T> = { value: T | null, source: string | null };
 
 export type ObjectView = {
   /**
+   * The owner id of a usage's pin attachment; absent without a unique structural host.
+   */
+  pin_of?: string,
+  /**
+   * The enclosing usage's id. Follow this chain for inherited pin attachment.
+   */
+  parent?: string,
+  /**
    * Unique in the level: `#M1`, `%gnd1`, or `@file:line:col` where the statement that made an
    * object without a name of its own is, with `#n` after it when it made several.
    */
@@ -308,7 +474,7 @@ export type ObjectView = {
    */
   host: Array<string>,
   /**
-   * A usage's definition, such as `$GROUND`.
+   * A usage's definition, such as `$GROUND`, or `%dot` for one a level defines.
    */
   definition: string | null,
   /**
@@ -342,17 +508,47 @@ export type ObjectView = {
    */
   orient: Slot<string>,
   /**
-   * The symbol's pins where they are drawn, when it has a symbol and a position.
+   * The assigned symbol's pins, unplaced pins included, with a null scene position.
    */
   pins: Array<PinView>,
+  /**
+   * The usages it is a member of in the level, with the roles it fills, those of its terminals
+   * too for an instance ([`UsageOf`]); only for an object that is in some.
+   */
+  usages?: Array<UsageOf>,
 };
 
 export type PinView = {
   /**
+   * The independent pin object kind, present when the pin is an object of its own.
+   */
+  kind?: "pin",
+  /**
+   * Opaque editor id. Use `reference`, when present, for writing RNL source.
+   */
+  id?: string,
+  /**
+   * Zero-based physical index in the owner's assigned symbol.
+   */
+  index?: number,
+  names?: Array<string>,
+  bus?: boolean,
+  /**
+   * A source expression that reaches this exact pin; absent when none is available.
+   */
+  reference?: string,
+  /**
+   * Symbol-local position, before the owner's orientation and translation.
+   */
+  local_at?: [number, number],
+  /**
    * An instance's terminals by number, `#M1:1`; a usage's roles, `p`.
    */
   terminals: Array<string>,
-  at: [number, number],
+  /**
+   * Scene position; null when the owner has no position yet.
+   */
+  at: [number, number] | null,
   /**
    * The exit direction after the orientation, in degrees: 0 right, 90 up, 180 left, 270 down.
    */
@@ -399,6 +595,7 @@ export type WireView = {
  */
 export type Vertex =
   | { terminal: string }
+  | { owner: string, pin: number, reference: string | null }
   | { point: string }
   | { usage: string, role: string }
   | { at: [number, number] };
@@ -409,9 +606,17 @@ export type TextView = {
    */
   id: string,
   /**
-   * The id of the object it is attached to; null for a text at a point.
+   * The id of the object it is attached to, or of the point, for a text at a point the level
+   * names, such as `%j1`; null for a text at a point written in place, such as `(10, 0)`, or at
+   * one that the level does not name alone.
    */
   attach: string | null,
+  /**
+   * For a text attached to a point, named or written in place, the point's position `[x, y]`:
+   * what it hangs on even where `attach` is null. Null for a text at no point, and while its
+   * point has no position yet, such as `(_, 7)`.
+   */
+  attach_point: [number, number] | null,
   /**
    * The key of a label, such as "name".
    */
@@ -433,6 +638,20 @@ export type TextView = {
   halign: string,
   valign: string,
   rotate: number,
+  /**
+   * Effective fixed rotation, when supplied by a TEXT statement.
+   */
+  fix_rotate?: boolean,
+  /**
+   * Effective upright, when supplied by a TEXT statement.
+   */
+  upright?: boolean,
+  /**
+   * False when its style in effect hides it, `textvisible=false` (9.3), whether the document or a
+   * package gives it, as a package's rule hiding default labels does; absent when it is shown.
+   * A hidden text takes no room and is not drawn, but its content stays.
+   */
+  visible?: boolean,
   /**
    * Its size, from the document or a package, when one gives it.
    */
@@ -473,4 +692,42 @@ export type ShapeView = {
    * "bottom", "middle" or "top".
    */
   layer: string,
+};
+
+export type AnnotationView = { id: string, source_kind: string, source: string, anchor_kind: string, anchor_object: string | null, anchor: [number, number], rotate: number, mirror: boolean, style: Record<string, string | number | boolean>, layer: string, graphics: Array<AnnotationGraphic> };
+
+export type AnnotationGraphic = {
+  shape: string,
+  points: Array<[number, number]>,
+  params: Record<string, string | number>,
+  style: Record<string, string | number | boolean>,
+  lines: Array<Array<Run>>,
+  text: string | null,
+  text_refs: Array<string>,
+  halign: string | null,
+  valign: string | null,
+  rotate: number | null,
+  fix_rotate: boolean,
+  upright: boolean | null,
+  /**
+   * For a text, false when its style in effect, its own over the annotation's, hides it
+   * (`textvisible=false`, 9.3); absent when it is shown.
+   */
+  visible?: boolean,
+};
+
+/**
+ * The junction dots of a level ([`LevelModel::junction`]).
+ */
+export type JunctionView = {
+  /**
+   * The definition, as a usage names it: `$JUNCTION`, or `%dot` for one a level defines.
+   */
+  definition: string,
+  /**
+   * The symbol its dots in the level are drawn with, by its id in `symbols`, whose `definition`
+   * gives its graphics, such as the radius of its circle; null while the level has no dot yet,
+   * such as before a solve, as the symbol a rule gives a usage is only known for one.
+   */
+  symbol: string | null,
 };

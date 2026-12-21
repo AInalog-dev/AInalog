@@ -41,7 +41,7 @@ test('example generate-bias produces a compilable mirror bias proposal', async (
   });
   assert.match(candidate.text, /MBIAS \(vbias vbias 0 0\) nmos_180 W=2u L=0\.18u/);
   assert.match(candidate.text, /IBIAS \(vdd vbias\) isource dc=20u/);
-  assert.match(candidate.text, /\$CURRENT_MIRROR/);
+  assert.match(candidate.text, /\$CURRENT_MIRROR_N/);
 
   const core = await loadCore(readFileSync(new URL('../../apps/web/vendor/rnl-viewer/core/rnl_runtime_wasm.wasm', import.meta.url)));
   const doc = core.build({entry: '/plugin.scs', files: {'/plugin.scs': candidate.text}, dialect: 'spectre'});
@@ -59,7 +59,7 @@ test('example check-bias reports an open gate and then a complete bias', async (
 
   const biased = FIXTURE
     .replace('M2 (out vbias vdd vdd) pmos_180 W=4u L=0.18u', 'M2 (out vbias vdd vdd) pmos_180 W=4u L=0.18u\nMBIAS (vbias vbias 0 0) nmos_180 W=2u L=0.18u\nIBIAS (vdd vbias) isource dc=20u')
-    .replace(/\n\.end/, '\n%bias1 = #MBIAS(ref) #M1(out) @AS $CURRENT_MIRROR;\n{#MBIAS #M1} @AS $MATCHED;\n\n.end');
+    .replace(/\n\.end/, '\n%bias1 = #MBIAS(ref) #M1(out) @AS $CURRENT_MIRROR_N;\n{#MBIAS #M1} @AS $MATCHED;\n\n.end');
   const closed = normalizeResult(await actions['check-bias'](contextFor(biased, 'M1'), {}), action);
   const m1 = closed.annotations.find((annotation) => annotation.target.name === 'M1');
   assert.equal(m1.severity, 'info');

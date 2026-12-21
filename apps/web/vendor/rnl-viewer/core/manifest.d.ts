@@ -38,8 +38,9 @@ export interface Manifest {
   /**
    * Each file by its relative path, with the SHA-256 and size of its bytes. A file with a `url` is
    * fetched from there (in an archive, the archive's copy is read and `url` says where it was from).
+   * `member` is the file's name in the archive when that is not its path.
    */
-  files: { path: string; sha256: string; size: number; url?: string }[];
+  files: { path: string; sha256: string; size: number; url?: string; member?: string }[];
   /** Files of `files`, in the order a bare include and a package by name look for them: a build's `pool`. */
   pool?: string[];
   /** The parse format chosen for some files, by path: a build's `formats`. */
@@ -61,8 +62,16 @@ export interface DisplaySettings {
   background?: "light" | "dark";
   /** Colours by the viewer's names (component, net, rnl, keyword, definition, local, string, parameter, free, text, background, highlight, subcircuit). */
   colors?: Record<string, string>;
+  names?: boolean;
+  roles?: boolean;
   usages?: boolean;
   currents?: boolean;
+  origins?: boolean;
+  flylines?: boolean;
+  "net-labels"?: boolean;
+  layout?: boolean;
+  "skeleton-parts"?: boolean;
+  "skeleton-wires"?: boolean;
   grid?: "none" | "dots" | "lines";
 }
 
@@ -121,12 +130,18 @@ export declare function loadManifest(
   options?: ReadOptions & { readFile?: (path: string) => Promise<Uint8Array | null> | Uint8Array | null },
 ): Promise<ManifestRead>;
 
+/**
+ * `url` when it is an https address, which a page may link: the only addresses a manifest's author and source link to;
+ * null for anything else, such as a javascript: or data: address. `loadManifest` keeps a source's url only when it is one.
+ */
+export declare function webLink(url: unknown): string | null;
+
 /** Read the manifest at `url` and its files, each checked against its SHA-256. */
 export declare function readManifest(url: string, options?: ReadOptions): Promise<ManifestRead>;
 
 /** Write the manifest of `files`, with their SHA-256 and sizes; checked as a reader checks it. */
 export declare function writeManifest(options: {
-  files: { path: string; bytes: Uint8Array; url?: string }[];
+  files: { path: string; bytes: Uint8Array; url?: string; member?: string }[];
   entry: string;
   pool?: string[];
   formats?: Record<string, string>;
@@ -144,3 +159,58 @@ export declare function writeManifest(options: {
   license?: string;
   base?: string;
 }): Promise<Manifest>;
+
+/** The format of a library read in place. */
+export declare const LIBRARY_FORMAT: 2;
+/** At most `units` units, `bindings` names bound by their `uses` in all, and ids of `idLength` characters. */
+export declare const LIBRARY_LIMITS: Readonly<{ units: number; bindings: number; idLength: number }>;
+
+/**
+ * A library read in place, format 2: units by opaque ids, each read where it is, its names bound by its
+ * own `uses`. Paths are relative: `dir`, `symbol`, `packageDirs` and `searchPaths` to the manifest's
+ * folder, and may start with `..`; `entry` to its unit's `dir`. Nothing hidden.
+ */
+export interface Library {
+  format: 2;
+  title?: Manifest["title"];
+  description?: Manifest["description"];
+  author?: Manifest["author"];
+  source?: Manifest["source"];
+  license?: string;
+  /** The ids of the units offered to open, in order; the first opens. */
+  entries: string[];
+  units: Record<string, {
+    dir: string;
+    entry: string;
+    /** The subcircuits it defines; none for a unit that is only an entry. */
+    definitions?: string[];
+    /** The RNL package file its instances are drawn with. */
+    symbol?: string;
+    label?: string;
+    /** A name its netlist instantiates, bound to a unit of one definition, or to a unit and one of its definitions. */
+    uses?: Record<string, string | { unit: string; definition: string }>;
+  }>;
+  /** Names meant to stay outside the library, not reported as missing. */
+  leaves?: string[];
+  packageDirs?: string[];
+  searchPaths?: string[];
+  level?: string;
+  display?: DisplaySettings;
+}
+
+/** A library checked: its units in the manifest's order, every binding with its unit and definition. */
+export interface LibraryRead {
+  units: { id: string; dir: string; entry: string; definitions: string[]; symbol: string | null; label: string | null;
+    uses: { name: string; unit: string; definition: string }[] }[];
+  entries: string[];
+  leaves: string[];
+  packageDirs: string[];
+  searchPaths: string[];
+  level: string | null;
+  display: DisplaySettings;
+  /** The display settings this viewer will not apply. */
+  displayIgnored: string[];
+}
+
+/** Check a library: its units, ids, paths, bindings and limits, and that no unit's uses come back to it. */
+export declare function checkLibrary(manifest: unknown, options?: { limits?: Partial<typeof LIBRARY_LIMITS> }): LibraryRead;

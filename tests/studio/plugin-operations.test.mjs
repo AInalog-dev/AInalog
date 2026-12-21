@@ -29,7 +29,7 @@ test('instance.add and rnl.add build a valid mirror-bias candidate', async () =>
       {
         op: 'rnl.add',
         statements: [
-          '%bias1 = #MBIAS(ref) #M1(out) @AS $CURRENT_MIRROR;',
+          '%bias1 = #MBIAS(ref) #M1(out) @AS $CURRENT_MIRROR_N;',
           '{#MBIAS #M1} @AS $MATCHED;',
         ],
       },
@@ -38,7 +38,7 @@ test('instance.add and rnl.add build a valid mirror-bias candidate', async () =>
 
   assert.match(candidate.text, /MBIAS \(vbias vbias 0 0\) nmos_180/);
   assert.match(candidate.text, /@PLACE\(12, 0, priority="high"\)/);
-  assert.match(candidate.text, /%bias1 = #MBIAS\(ref\) #M1\(out\) @AS \$CURRENT_MIRROR;/);
+  assert.match(candidate.text, /%bias1 = #MBIAS\(ref\) #M1\(out\) @AS \$CURRENT_MIRROR_N;/);
   assert.equal(parseEditableScope(candidate.text).instances.some((instance) => instance.name === 'MBIAS'), true);
 
   const core = await loadCore(readFileSync(new URL('../../apps/web/vendor/rnl-viewer/core/rnl_runtime_wasm.wasm', import.meta.url)));

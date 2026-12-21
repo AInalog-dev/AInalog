@@ -1,4 +1,5 @@
 import { setText } from "./i18n.js";
+import { STORAGE_PREFIX } from "./storage-prefix.js";
 // Small helpers for building the page.
 
 export const $ = (id) => document.getElementById(id);
@@ -32,8 +33,8 @@ export async function startSettings(shell) {
   if (ephemeral) return;
   if (!shell.loadSettings) return;
   const keys = ["language", "netlist-colors", "sidebar-width", "sidebar-shown", "side-pane", "problems-height", "problems-shown",
-    "index-height", "usage-list-height", "usages-shown", "currents-shown", "usage-preferences", "show-failed", "rnl-only", "semantics-only", "symbol-box", "symbol-origin", "symbol-pins", "symbol-labels", "hover-names", "grid-shown", "grid-style", "grid-spacing",
-    "grid-major", "grid-axes", "solve-options", "solve-time-limit", "search-paths", "background", "auto-include"];
+    "index-height", "usage-list-height", "usages-shown", "currents-shown", "usage-preferences", "show-failed", "rnl-only", "semantics-only", "symbol-box", "symbol-origin", "symbol-pins", "symbol-labels", "hover-names", "hover-roles", "grid-shown", "grid-style", "grid-spacing",
+    "grid-major", "grid-axes", "solve-config", "solve-timeall", "search-paths", "background", "auto-include", "include-std"];
   const legacy = {};
   for (const key of keys) {
     const value = load(key, undefined);
@@ -44,7 +45,7 @@ export async function startSettings(shell) {
   settingsPath = loaded.path;
   persist = shell.saveSetting;
   for (const key of keys) {
-    try { localStorage.removeItem(key); } catch { /* browser storage may be disabled */ }
+    try { localStorage.removeItem(STORAGE_PREFIX + key); } catch { /* browser storage may be disabled */ }
   }
 }
 
@@ -56,7 +57,7 @@ export function load(key, fallback) {
   if (ephemeral) return fallback;
   if (preferences) return Object.hasOwn(preferences, key) ? preferences[key] : fallback;
   try {
-    const v = localStorage.getItem(key);
+    const v = localStorage.getItem(STORAGE_PREFIX + key);
     return v === null ? fallback : JSON.parse(v);
   } catch {
     return fallback;
@@ -81,7 +82,7 @@ export function save(key, value) {
     return pending;
   }
   try {
-    localStorage.setItem(key, JSON.stringify(value));
+    localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(value));
   } catch {
     // the next start has the default
   }

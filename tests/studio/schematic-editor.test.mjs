@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {loadCore} from '../../apps/web/vendor/rnl-viewer/core/core.js';
+import {upgradeRnlFiles03To04} from '../../modules/schematic/rnl-compat-upgrade.js';
 import {boxAt,hitsAt} from '../../apps/web/vendor/rnl-viewer/hits.js';
 import {
   addInstance,
@@ -132,7 +133,7 @@ test('I key addInstance inserts Spectre statement, symbol definition, and semico
   // Adding a custom subcircuit onto a bare Spectre file creates header + RNL block + block symbol
   const bare='simulator lang=spectre\nR0 (a b) resistor r=1k\n';
   const bareAdded=addInstance(bare,{scopeName:'(top)',prefix:'X',model:'MyAmp',ports:['vinp','vinn','vout','vdd'],x:10,y:0});
-  assert.match(bareAdded.text,/@RNL\(type="header"\)\s*\{\s*@VERSION\("0\.3"\)\s*\}/);
+  assert.match(bareAdded.text,/@RNL\(type="header"\)\s*\{\s*@VERSION\("0\.4"\);\s*@USE-PACKAGE\(name="rnl-std-all", version="0\.4"\)\s*\}/);
   assert.match(bareAdded.text,/X1 \(net1 net2 net3 net4\) MyAmp/);
   assert.match(bareAdded.text,/%cg_sym_MyAmp = @DEFINE-SYMBOL/);
   assert.match(bareAdded.text,/#"X1" @PLACE\(10, 0\) => @ORIENT\("R0"\)/);
@@ -351,7 +352,7 @@ test('multi-file library projects resolve relative doc paths and aliases so edit
 
   const wasm=readFileSync(new URL('../../apps/web/vendor/rnl-viewer/core/rnl_runtime_wasm.wasm',import.meta.url));
   const core=await loadCore(wasm);
-  const doc1=core.build({entry:entryPath,files:snapshot,dialect:'spectre'});
+  const doc1=core.build({entry:entryPath,files:upgradeRnlFiles03To04(snapshot),dialect:'spectre'});
   assert.equal(doc1.files[0].path,'TB_PIPE_RS9_N06.scs');
   assert.equal(resolveDocFilePath(doc1,doc1.files[0]),entryPath);
 
@@ -378,12 +379,12 @@ test('multi-file library projects resolve relative doc paths and aliases so edit
   });
   assert.equal(patchedTop.nextSource.text,undefined);
   assert.equal(patchedTop.nextSource.rawSnapshot[entryPath],addedTop.text);
-  assert.equal((await patchedTop.nextSource.open()).text,patchedTop.nextSource.snapshot[entryPath]);
+  assert.equal((await patchedTop.nextSource.open()).text,patchedTop.nextSource.coreSnapshot[entryPath]);
   assert.equal(patchedTop.canonicalPath,entryPath);
 
-  const doc2=core.build({entry:entryPath,files:patchedTop.nextSource.snapshot,dialect:'spectre'});
+  const doc2=core.build({entry:entryPath,files:patchedTop.nextSource.coreSnapshot,dialect:'spectre'});
   assert.equal(doc2.failed,null);
-  assert.equal(doc2.files[0].text,patchedTop.nextSource.snapshot[entryPath]);
+  assert.equal(doc2.files[0].text,patchedTop.nextSource.coreSnapshot[entryPath]);
   assert.ok(doc2.objects.some(o=>o.name==='C1'));
   assert.ok(doc2.levels[0].svg.includes('C1'));
 
@@ -420,7 +421,7 @@ test('multi-file library projects resolve relative doc paths and aliases so edit
   assert.equal(patchedSub.nextSource.snapshot[bsResolved],addedSub.text);
   assert.equal(patchedSub.nextSource.rawSnapshot[bsCanonical],addedSub.text);
 
-  const doc3=core.build({entry:entryPath,files:patchedSub.nextSource.snapshot,dialect:'spectre'});
+  const doc3=core.build({entry:entryPath,files:patchedSub.nextSource.coreSnapshot,dialect:'spectre'});
   assert.equal(doc3.failed,null);
   const bsLevel3=doc3.levels.find(l=>l.title==='RS9_L5_9bit_Bootstrap');
   assert.ok(bsLevel3.svg.includes(addedSub.instanceName));
@@ -466,7 +467,7 @@ test('fast local rebuild + spliceLocalLevel updates multi-file subcircuits witho
   assert.match(incStub,/include "first\.scs"/);
 
   const tFull0=performance.now();
-  const fullDoc=core.build({entry:entryPath,files:snapshot,dialect:'spectre'});
+  const fullDoc=core.build({entry:entryPath,files:upgradeRnlFiles03To04(snapshot),dialect:'spectre'});
   const fullMs=performance.now()-tFull0;
   assert.equal(fullDoc.failed,null);
   assert.ok(fullDoc.levels.length>10);
@@ -492,7 +493,7 @@ test('fast local rebuild + spliceLocalLevel updates multi-file subcircuits witho
       nextText:fObj.text,
       updatedKeys:patchedId.updatedKeys,
     });
-    const localIdDoc=core.build({entry:focusedId.path,files:focusedId.snapshot,dialect:'spectre'});
+    const localIdDoc=core.build({entry:focusedId.path,files:focusedId.coreSnapshot||upgradeRnlFiles03To04(focusedId.snapshot),dialect:'spectre'});
     assert.equal(localIdDoc.failed,null);
     assert.deepEqual(localIdDoc.diagnostics.filter(d=>d.severity==='error'||d.severity==='fatal'),[]);
     const localIdLv=localIdDoc.levels.find(l=>l.title===lvl.title&&l.kind===lvl.kind);
@@ -541,13 +542,13 @@ test('fast local rebuild + spliceLocalLevel updates multi-file subcircuits witho
   assert.ok(focused);
 
   const tFast0=performance.now();
-  const localDoc=core.build({entry:focused.path,files:focused.snapshot,dialect:'spectre'});
+  const localDoc=core.build({entry:focused.path,files:focused.coreSnapshot,dialect:'spectre'});
   const fastMs=performance.now()-tFast0;
   assert.equal(localDoc.failed,null);
   assert.equal(localDoc.diagnostics.filter(d=>d.severity==='error'||d.severity==='fatal').length,0);
 
   // Full build of mutated snapshot must also match spliced SVG byte-for-byte!
-  const fullMutatedDoc=core.build({entry:entryPath,files:patched.nextSource.snapshot,dialect:'spectre'});
+  const fullMutatedDoc=core.build({entry:entryPath,files:patched.nextSource.coreSnapshot,dialect:'spectre'});
   assert.equal(fullMutatedDoc.failed,null);
 
   const spliced=spliceLocalLevel(fullDoc,localDoc,{
@@ -710,7 +711,7 @@ test('real RNL WASM multi-file build resolves cross-file included instance lines
   const core=await loadCore(wasm);
   const topText=[
     '// test top-level circuit',
-    '// @RNL(type="header") { @VERSION("0.3") }',
+    '// @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4") }',
     'simulator lang=spectre',
     'include "sub.scs"',
     'include "extra_top.scs"',
@@ -718,7 +719,7 @@ test('real RNL WASM multi-file build resolves cross-file included instance lines
     'R0 (in out) resistor r=1k',
     'XEXT (mid out) UNDEF_SUB',
     '// @RNL {',
-    '// %sym_box = @DEFINE-SYMBOL(box=[-2,-1.5,2,1.5]) { (-2,0) @PIN(terminal=1); (2,0) @PIN(terminal=2); (-2,-1.5) @RECTANGLE(width=4,height=3); ? @TEXT("${name}",key="name",halign="middle") => @PLACE(0,2.5) };',
+    '// %sym_box = @DEFINE-SYMBOL(box=[-2,-1.5,2,1.5]) { %p1 = (-2,0) @PIN(terminal=1, direction="left"); %p2 = (2,0) @PIN(terminal=2, direction="right"); (-2,-1.5) @RECTANGLE(width=4,height=3); ? @TEXT("${name}",key="name",halign="middle") => @PLACE(0,2.5) };',
     '// #"R0" @SET-SYMBOL %sym_box; #"R0" @PLACE(12,0);',
     '// #"C_INC" @SET-SYMBOL %sym_box; #"C_INC" @PLACE(24,0);',
     '// #"XEXT" @SET-SYMBOL %sym_box; #"XEXT" @PLACE(36,0);',
@@ -728,12 +729,12 @@ test('real RNL WASM multi-file build resolves cross-file included instance lines
   ].join('\n');
   const subText=[
     '// subcircuit file',
-    '// @RNL(type="header") { @VERSION("0.3") }',
+    '// @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4") }',
     'simulator lang=spectre',
     'subckt SUB_BUF (a b)',
     'R_IN (a b) resistor r=500',
     '// @RNL {',
-    '// %sub_sym = @DEFINE-SYMBOL(box=[-2,-1.5,2,1.5]) { (-2,0) @PIN(terminal=1); (2,0) @PIN(terminal=2); (-2,-1.5) @RECTANGLE(width=4,height=3); ? @TEXT("${name}",key="name",halign="middle") => @PLACE(0,2.5) };',
+    '// %sub_sym = @DEFINE-SYMBOL(box=[-2,-1.5,2,1.5]) { %p1 = (-2,0) @PIN(terminal=1, direction="left"); %p2 = (2,0) @PIN(terminal=2, direction="right"); (-2,-1.5) @RECTANGLE(width=4,height=3); ? @TEXT("${name}",key="name",halign="middle") => @PLACE(0,2.5) };',
     '// # @SET-SYMBOL %sub_sym;',
     '// #"R_IN" @SET-SYMBOL %sub_sym; #"R_IN" @PLACE(0,0)',
     '// }',

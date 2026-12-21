@@ -1,5 +1,5 @@
 // Non-blocking browser Web Worker client (and injectable Node test seam) for
-// automatic schematic placement & orthogonal routing via official RNL 0.5.7 WASM solver.
+// automatic schematic placement & orthogonal routing via official RNL 0.6.7 WASM solver.
 import {
   detectNetlistDialect,
   hasAuthoredRnlGeometry,
@@ -79,7 +79,7 @@ function runSolverInWorker(request,{onProgress,signal}={}){
 
 /**
  * Automatically lay out and route a plain Spectre/SPICE netlist using the vendored
- * official RNL 0.5.7 WASM solver (RNL 0.3 compatible).
+ * official RNL 0.6.7 WASM solver (RNL 0.4, with automatic in-memory RNL 0.3 upgrade).
  */
 export async function autoLayoutNetlist({
   entryPath='',
@@ -141,10 +141,11 @@ export async function autoLayoutNetlist({
 
   const safeLayout=['lines','rows','tree'].includes(layout)?layout:'lines';
   const solverConfig=`layout="${safeLayout}",limit="time",seconds=${Math.max(1,Math.min(20,Number(seconds)||6))},safety_seconds=${Math.max(4,Math.min(30,(Number(seconds)||6)+6))}`;
-  const {snapshot}=projectSource({path:normEntry,snapshot:files});
+  const {snapshot,coreSnapshot}=projectSource({path:normEntry,snapshot:files});
+  const solverFiles=coreSnapshot||snapshot;
   const request={
     entry:normEntry,
-    files:snapshot,
+    files:solverFiles,
     dialect:effDialect,
     std:true,
     solver_config:solverConfig,

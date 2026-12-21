@@ -1,6 +1,7 @@
 // Virtual source tree for the RNL core. Only the projection may mask duplicate
 // definitions. Editors, undo, Git and synchronization operate on rawSnapshot.
 import {sha256} from '../core.js';
+import {isLegacyStdPackagePath,upgradeRnlFiles03To04} from '../../../modules/schematic/rnl-compat-upgrade.js';
 
 const include=/^(\s*(?:\.?include|\.inc|ahdl_include|`include)\s+["']?)([^"'\s]+)([^\r\n]*)\r?$/i;
 // Only files declared in the catalog can extend a published view.
@@ -94,9 +95,15 @@ export function projectSource(source){
   }
   visit(source.path);
   for(const [key,value] of Object.entries(aliases))snapshot['/'+key]=snapshot['/'+value];
-  return {...source,rawSnapshot:raw,snapshot,
-    open:async()=>({path:source.path,text:snapshot[source.path]}),
-    read:async p=>Object.hasOwn(snapshot,p)?snapshot[p]:source.read?.(p)};
+  const coreSnapshot=upgradeRnlFiles03To04(snapshot);
+  const compatUpgraded=coreSnapshot!==snapshot;
+  return {...source,rawSnapshot:raw,snapshot,coreSnapshot,
+    open:async()=>({path:source.path,text:coreSnapshot[source.path]}),
+    read:async p=>{
+      if(Object.hasOwn(coreSnapshot,p))return coreSnapshot[p];
+      if(compatUpgraded&&isLegacyStdPackagePath(p))return null;
+      return source.read?.(p);
+    }};
 }
 
 // The transport stages the entry as input.scs. Rebase its relative imports,

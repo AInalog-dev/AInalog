@@ -1,0 +1,67 @@
+/* rnl-std-fill 0.4, a package of the standard series 0.4 (16.3).
+   The sets and rules of the automatic fill: attaches ground, supply, bias and net-label stubs to
+   unwired pins, including the pins of virtual parts, and a port tag to every port net in
+   $PORT_FILL_SET (10.5, 12.4, 16.3). A file that does not want the fill drops it with an empty
+   inline package of its name. The *_FILL_SET sets hold what the fill is still to stub: once a solve writes the stubs back they no longer hold those pins, so build no other rule on them. */
+@RNL(type="header") {
+  @VERSION("0.4");
+  @PACKAGE(name="rnl-std-fill", version="0.4");
+  @USE-PACKAGE(name="rnl-std-basic", version="0.4");
+}
+
+/* ---------------------------------------------------------------- automatic fill (10.5) */
+@RNL {
+  /* Ground, supply and bias nets are left unrouted unless a file overrides with priority="high" or WIRE. */
+  {$GROUND_NET_SET $SUPPLY_NET_SET $BIAS_NET_SET} @UNROUTE-NET(priority="high");
+
+  /* Pins of virtual parts that the fill places itself, plus pins marked with $NO_CONNECT, get no fill. */
+  %own_pin_set = # @SELECT-USAGE(recursive=true) $GROUND => @SELECT-PIN(recursive=true);
+  # @SELECT-USAGE(recursive=true) $SUPPLY => @SELECT-PIN(recursive=true) => @ADD-TO %own_pin_set;
+  # @SELECT-USAGE(recursive=true) $BIAS => @SELECT-PIN(recursive=true) => @ADD-TO %own_pin_set;
+  # @SELECT-USAGE(recursive=true) $NET_LABEL => @SELECT-PIN(recursive=true) => @ADD-TO %own_pin_set;
+  # @SELECT-USAGE(recursive=true) $IO_PORT => @SELECT-PIN(recursive=true) => @ADD-TO %own_pin_set;
+  # @SELECT-USAGE(recursive=true) $NO_CONNECT => @SELECT-PIN(role="t", recursive=true) => @ADD-TO %own_pin_set;
+  # @SELECT-USAGE(recursive=true) $NO_CONNECT => @SELECT-TERMINAL(role="t", recursive=true) => @SELECT-PIN(recursive=true) => @ADD-TO %own_pin_set;
+
+  /* Drawn four-terminal MOS bulk pins get net-label stubs rather than ground, supply or bias stubs. */
+  %bulk_pin_set = # @SELECT-TERMINAL(type="nmos", terminal="b", recursive=true) => @SELECT-PIN(recursive=true);
+  # @SELECT-TERMINAL(type="pmos", terminal="b", recursive=true) => @SELECT-PIN(recursive=true) => @ADD-TO %bulk_pin_set;
+
+  /* The unwired pins on ground nets, which the fill gives a ground stub. Each set below is stubbed without its repeats (UNION, 5.2.2) and without the pins that already have a stub of its kind, so a pin that a file adds again, or adds after a solve wrote its stub back, gets one stub. A bus pin (9.2.4) whose nets are not all ground nets is not in it: it gets a net label, as the other nets of the bus are not grounds. A bus pin on two different nets of one rail class, such as vdda and vddd both in $SUPPLY_NET_SET, gives errors: take one of them out of the class, or wire it. */
+  $GROUND_FILL_SET = $GROUND_NET_SET @SELECT-PIN(wired=false, recursive=true); %off_ground_net_set = # @SELECT-NET(recursive=true); $GROUND_NET_SET @REMOVE-FROM %off_ground_net_set; %off_ground_pin_set = %off_ground_net_set @SELECT-PIN(recursive=true); %off_ground_pin_set @REMOVE-FROM $GROUND_FILL_SET;
+  %own_pin_set @REMOVE-FROM $GROUND_FILL_SET;
+  %bulk_pin_set @REMOVE-FROM $GROUND_FILL_SET; %ground_stub_pin_set = $GROUND_FILL_SET @UNION; # @SELECT-USAGE(recursive=true) $GROUND_STUB => @SELECT-PIN(role="t", recursive=true) => @REMOVE-FROM %ground_stub_pin_set;
+  $GROUND_STUB @ATTACH %ground_stub_pin_set;
+
+  /* The unwired pins on supply nets, which the fill gives a supply stub; a bus pin only when all its nets are supply nets. */
+  $SUPPLY_FILL_SET = $SUPPLY_NET_SET @SELECT-PIN(wired=false, recursive=true); %off_supply_net_set = # @SELECT-NET(recursive=true); $SUPPLY_NET_SET @REMOVE-FROM %off_supply_net_set; %off_supply_pin_set = %off_supply_net_set @SELECT-PIN(recursive=true); %off_supply_pin_set @REMOVE-FROM $SUPPLY_FILL_SET;
+  %own_pin_set @REMOVE-FROM $SUPPLY_FILL_SET;
+  %bulk_pin_set @REMOVE-FROM $SUPPLY_FILL_SET; %supply_stub_pin_set = $SUPPLY_FILL_SET @UNION; # @SELECT-USAGE(recursive=true) $SUPPLY_STUB => @SELECT-PIN(role="t", recursive=true) => @REMOVE-FROM %supply_stub_pin_set;
+  $SUPPLY_STUB @ATTACH %supply_stub_pin_set;
+
+  /* The unwired pins on bias nets, which the fill gives a bias stub; a bus pin only when all its nets are bias nets. */
+  $BIAS_FILL_SET = $BIAS_NET_SET @SELECT-PIN(wired=false, recursive=true); %off_bias_net_set = # @SELECT-NET(recursive=true); $BIAS_NET_SET @REMOVE-FROM %off_bias_net_set; %off_bias_pin_set = %off_bias_net_set @SELECT-PIN(recursive=true); %off_bias_pin_set @REMOVE-FROM $BIAS_FILL_SET;
+  %own_pin_set @REMOVE-FROM $BIAS_FILL_SET;
+  %bulk_pin_set @REMOVE-FROM $BIAS_FILL_SET;
+  # @SELECT-USAGE(recursive=true) $BIAS_STUB => @SELECT-PIN(role="t", recursive=true) => @REMOVE-FROM $BIAS_FILL_SET; %bias_stub_pin_set = $BIAS_FILL_SET @UNION; # @SELECT-USAGE(recursive=true) $BIAS_STUB => @SELECT-PIN(role="t", recursive=true) => @REMOVE-FROM %bias_stub_pin_set;
+  $BIAS_STUB @ATTACH %bias_stub_pin_set;
+  /* The pins that a rail's stub takes, all of whose nets are of that rail; the label fill leaves them out. */
+  %rail_pin_set = $GROUND_NET_SET @SELECT-PIN(recursive=true); %off_ground_pin_set @REMOVE-FROM %rail_pin_set; %rail_supply_pin_set = $SUPPLY_NET_SET @SELECT-PIN(recursive=true); %off_supply_pin_set @REMOVE-FROM %rail_supply_pin_set; %rail_supply_pin_set @ADD-TO %rail_pin_set; %rail_bias_pin_set = $BIAS_NET_SET @SELECT-PIN(recursive=true); %off_bias_pin_set @REMOVE-FROM %rail_bias_pin_set; %rail_bias_pin_set @ADD-TO %rail_pin_set;
+  %bulk_pin_set @REMOVE-FROM %rail_pin_set;
+  /* The remaining unwired pins on nets, which the fill gives a net-label stub; a bus pin gets one. */
+  $LABEL_FILL_SET = # @SELECT-NET(recursive=true) => @SELECT-PIN(wired=false, recursive=true);
+  %rail_pin_set @REMOVE-FROM $LABEL_FILL_SET;
+  %own_pin_set @REMOVE-FROM $LABEL_FILL_SET;
+  # @SELECT-USAGE(recursive=true) $NET_LABEL_STUB => @SELECT-PIN(role="t", recursive=true) => @REMOVE-FROM $LABEL_FILL_SET;
+  # @SELECT-USAGE(recursive=true) $IO_PORT_STUB => @SELECT-PIN(role="t", recursive=true) => @REMOVE-FROM $LABEL_FILL_SET; %label_stub_pin_set = $LABEL_FILL_SET @UNION; # @SELECT-USAGE(recursive=true) $NET_LABEL_STUB => @SELECT-PIN(role="t", recursive=true) => @REMOVE-FROM %label_stub_pin_set; # @SELECT-USAGE(recursive=true) $IO_PORT_STUB => @SELECT-PIN(role="t", recursive=true) => @REMOVE-FROM %label_stub_pin_set;
+  $NET_LABEL_STUB @ATTACH %label_stub_pin_set;
+  /* The port nets of $PORT_FILL_SET that have no $IO_PORT written get a port tag. The tags of a level go into one %port_column, private to this package, which stands them in one column as $PORT_LIST does: each at R0 with its pin to the right, the column at least 6 units left of every instance of the level. A level with no such net gets no column (9.4, 12.4). */
+  %port_column = @DEFINE(roles=[["{tags}", "usage"]]) { ?tags @ORDER("top-to-bottom", priority="low"); ?tags @GROUP; {?tags ?} @ALIGN("x", priority="low"); };
+  # @SELECT-USAGE(recursive=true) $IO_PORT => @SELECT-NET(recursive=true) => @REMOVE-FROM $PORT_FILL_SET; %port_fill_net_set = $PORT_FILL_SET @UNION; # @SELECT-USAGE(recursive=true) $IO_PORT => @SELECT-NET(recursive=true) => @REMOVE-FROM %port_fill_net_set;
+  $IO_PORT @ATTACH %port_fill_net_set => %port_tag_set => %port_column @ATTACH => %port_column_set;
+  %port_tag_set @ORIENT("R0", priority="low");
+  /* The distance is measured from the one point of the column, so a level has one fact for each of its
+     instances: with 10 port tags and 103 instances, 103 facts, where a fact for each tag would give 1030. */
+  %port_instance_set = # @SELECT-INSTANCE(recursive=true);
+  %port_column_set::position %port_instance_set @DISTANCE("left-to-right", min=6, priority="low");
+}

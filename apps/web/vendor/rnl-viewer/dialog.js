@@ -16,6 +16,22 @@ export function modal() {
   return shown > 0;
 }
 
+let turn = Promise.resolve(); // the last question asked in turn, answered or not
+
+/**
+ * Ask `ask`, a question that an opening asks of its own accord, such as whether to solve the netlist
+ * opened or to apply a project's display settings, after those asked in turn before it are done: one
+ * at a time, so that none finds the dialog of another shown and gives up. What `ask` gives, given.
+ * @template T
+ * @param {() => Promise<T> | T} ask
+ * @returns {Promise<T>}
+ */
+export function inTurn(ask) {
+  const asked = turn.then(ask, ask);
+  turn = asked.catch(() => {});
+  return asked;
+}
+
 /**
  * Ask for one of `items`, each `{ label, value }`, listed in the order given. With `filter`, a box
  * above the list keeps the items whose label has its text, whatever the case. Enter or a double
@@ -256,7 +272,7 @@ function frame(title, text, action, cancel = true, others = []) {
     const no = document.createElement("button");
     no.type = "button";
     setText(no, m(typeof cancel === "string" ? cancel : "Cancel"));
-    no.addEventListener("click", () => el.close());
+    no.addEventListener("click", () => dismiss());
     append(buttons, no);
   }
   let result = null;
@@ -266,7 +282,7 @@ function frame(title, text, action, cancel = true, others = []) {
     setText(other, m(label));
     other.addEventListener("click", () => {
       result = label;
-      el.close();
+      dismiss();
     });
     append(buttons, other);
   }
@@ -283,7 +299,7 @@ function frame(title, text, action, cancel = true, others = []) {
         const a = await answer();
         if (a === undefined) return;
         result = a;
-        el.close();
+        dismiss();
       } finally {
         answering = false;
         ok.disabled = false;
@@ -304,6 +320,8 @@ function frame(title, text, action, cancel = true, others = []) {
     append(document.body, el);
     shown += 1;
     el.showModal();
+    // the agent API tells an agent that a command waits for the person (agent-api.js)
+    window.dispatchEvent(new Event("dialog-shown"));
     focus.focus();
     if (focus instanceof HTMLInputElement) focus.select();
     return new Promise((resolve) => {
@@ -317,6 +335,8 @@ function frame(title, text, action, cancel = true, others = []) {
         resolve(result);
       };
       el.addEventListener("close", finish, { once: true });
+      // Button actions must release focus and the modal guard before another
+      // shortcut arrives. The native close event can wait until the next frame.
       dismiss = () => { el.close(); finish(); };
     });
   }

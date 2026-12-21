@@ -50,14 +50,14 @@ PMOS 目标是对偶：镜像 `S=VDD`，共栅 PMOS 经电阻退化到 VDD，底
 
 镜像比 K 在源码中写作 `Scale=K`；Spectre 没有 `Scale`，插件用 MOS 的 `m=K`（K 个并联单元）表达同一语义，W/L 与镜像管保持一致。所有 MOS 都带体端：NMOS 接 `groundNet`，PMOS 接 `supplyNet`。
 
-同时写入两条 RNL 0.3 记录：
+同时写入两条 RNL 0.4 记录：
 
 ```rnl
-%cgmMirror = #MPcgm1(out) #MPcgm2(ref) @AS $CURRENT_MIRROR;
+%cgmMirror = #MPcgm1(out) #MPcgm2(ref) @AS $CURRENT_MIRROR_P;
 {#MPcgm1 #MPcgm2} @AS $MATCHED;
 ```
 
-PMOS 目标时换成 `Mcgm1/Mcgm2`。
+PMOS 目标时换成 `Mcgm1/Mcgm2` 与 `$CURRENT_MIRROR_N`。
 
 ## 选项
 

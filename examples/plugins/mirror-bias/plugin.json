@@ -3,7 +3,7 @@
   "name": "镜像偏置生成器",
   "version": "1.0.0",
   "apiVersion": "1.0",
-  "rnl": "0.3",
+  "rnl": "0.4",
   "entry": "main.js",
   "description": "为一个 MOS 放大器生成二极管连接的镜像偏置与参考电流，并检查偏置网络。",
   "author": "AInalog examples",

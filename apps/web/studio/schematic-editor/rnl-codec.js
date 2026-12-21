@@ -334,10 +334,16 @@ function suggestUniqueWireId(wireIds){
 }
 
 function ensureHeader(lines){
-  const hasHeader=lines.some(l=>/^\s*\/\/\s*@RNL\s*\([^)]*type\s*=\s*"header"/i.test(l));
+  const hasHeader=lines.some(l=>/^\s*(?:\/\/|\*)\s*@RNL\s*\([^)]*type\s*=\s*"header"/i.test(l));
   if(hasHeader)return 0;
-  lines.unshift('// @RNL(type="header") { @VERSION("0.3") }');
-  return 1;
+  // RNL 0.4 ignores @RNL on line 1 of a host netlist file (SPICE title card rule, RNL0014).
+  const header='// @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4") }';
+  if(lines.length>0&&/^\s*(?:\/\/|\*)/.test(lines[0])){
+    lines.splice(1,0,header);
+    return 1;
+  }
+  lines.unshift('// ChipDock schematic',header);
+  return 2;
 }
 
 /**
@@ -454,7 +460,7 @@ export function updateInstanceProperties(text,{scopeName='(top)',instanceName,ne
 }
 
 /**
- * Generate a clean, valid RNL v0.3 rectangular block symbol definition for any subcircuit / Verilog-A module.
+ * Generate a clean, valid RNL v0.4 rectangular block symbol definition for any subcircuit / Verilog-A module.
  */
 export function buildBlockSymbolDef(symId,modelName,ports=[]){
   const list=Array.isArray(ports)&&ports.length?ports:['1','2'];
@@ -472,7 +478,7 @@ export function buildBlockSymbolDef(symId,modelName,ports=[]){
     const py=formatCoord(halfH-2-i*4);
     const portName=list[i];
     stmts.push(`@LINE {(0, ${py}) (2, ${py})}`);
-    stmts.push(`(0, ${py}) @PIN(terminal=${i+1})`);
+    stmts.push(`%_pin_${i+1} = (0, ${py}) @PIN(terminal=${i+1}, direction="left")`);
     stmts.push(`(2.6, ${py}) @TEXT("${portName}", size=0.8, halign="start", valign="middle")`);
   }
   for(let i=0;i<rightCount;i++){
@@ -480,7 +486,7 @@ export function buildBlockSymbolDef(symId,modelName,ports=[]){
     const portIdx=leftCount+i;
     const portName=list[portIdx];
     stmts.push(`@LINE {(${w-2}, ${py}) (${w}, ${py})}`);
-    stmts.push(`(${w}, ${py}) @PIN(terminal=${portIdx+1})`);
+    stmts.push(`%_pin_${portIdx+1} = (${w}, ${py}) @PIN(terminal=${portIdx+1}, direction="right")`);
     stmts.push(`(${w-2.6}, ${py}) @TEXT("${portName}", size=0.8, halign="end", valign="middle")`);
   }
   const inner=stmts.map((s,idx)=>`//     ${s}${idx<stmts.length-1?';':''}`).join('\n');
@@ -529,7 +535,7 @@ export function addInstance(text,{
           `//     @LINE {(-1.8, -1.2) (1.8, -1.2)};\n`+
           `//     @LINE {(-1.1, -2.0) (1.1, -2.0)};\n`+
           `//     @LINE {(-0.5, -2.8) (0.5, -2.8)};\n`+
-          `//     (0, 0) @PIN(terminal=1)\n`+
+          `//     %pin = (0, 0) @PIN(terminal=1, direction="up")\n`+
           `//   }`,
         );
       }

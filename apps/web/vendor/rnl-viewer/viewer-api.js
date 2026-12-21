@@ -2,12 +2,14 @@
 import { viewerChannel } from "./window-session.js";
 import { shell } from "./shell.js";
 import { sourceFromManifest, sourceFromUrl } from "./shells/web.js";
-import { API_FEATURES, EMBED_FEATURES, MAX_OPEN_BYTES } from "./viewer-api-contract.js";
+import { API_FEATURES, EMBED_FEATURES, MAX_COMMAND_BYTES, MAX_OPEN_BYTES } from "./viewer-api-contract.js";
+
+const validId = (value) => typeof value === "string" && value.length >= 1 && value.length <= 128;
 
 function validateOpen(message) {
   const bytes = new TextEncoder().encode(JSON.stringify(message)).byteLength;
   if (bytes > MAX_OPEN_BYTES) throw new Error(`open is ${bytes} bytes; the limit is ${MAX_OPEN_BYTES} bytes (64 MiB).`);
-  if (message.requestId !== undefined && (typeof message.requestId !== "string" || !message.requestId.length || message.requestId.length > 128))
+  if (message.requestId !== undefined && !validId(message.requestId))
     throw new Error("requestId must be a nonempty string of at most 128 characters.");
   const packages = message.packages ?? [];
   if (!Array.isArray(packages) || packages.length > 64 || packages.some(p => !p ||
@@ -21,6 +23,32 @@ function validateOpen(message) {
   else if (typeof message.manifest === "string") source = sourceFromManifest(message.manifest);
   else throw new Error("open needs text and name, url, or manifest.");
   return { source, packages };
+}
+
+function validateCommand(message) {
+  const { requestId, command, args = {} } = message;
+  if (!validId(requestId)) throw new Error("requestId must be a nonempty string of at most 128 characters.");
+  if (!validId(command)) throw new Error("command must be a nonempty string of at most 128 characters.");
+  if (!args || typeof args !== "object" || Object.getPrototypeOf(args) !== Object.prototype)
+    throw new Error("args must be an object.");
+  let json;
+  try { json = JSON.stringify(message); }
+  catch { throw new Error("The command message must be serializable as JSON."); }
+  const bytes = new TextEncoder().encode(json).byteLength;
+  if (bytes > MAX_COMMAND_BYTES) throw new Error(`command is ${bytes} bytes; the limit is ${MAX_COMMAND_BYTES} bytes (1 MiB).`);
+  return { command, args };
+}
+
+function runPostedCommand(command, args, opener) {
+  const agent = window.rnlViewer;
+  if (opener) {
+    const offered = agent.commands().find(({ id }) => id === command);
+    if (command === "save") return { ok: false, reason: "refused", message: "Download File is unavailable through postMessage." };
+    if (Object.values(offered?.args ?? {}).some((kind) => kind === "path" || kind === "path?"))
+      return { ok: false, reason: "refused", message: "A command sent through postMessage cannot take a local path." };
+  }
+  // The agent API already limits the embed to its canvas commands and refuses commands for a person.
+  return agent.run(command, args);
 }
 
 export function startViewerApi({ version, opener = false, begin = () => null, open, command = () => {}, onError = () => {} }) {
@@ -68,12 +96,30 @@ export function startViewerApi({ version, opener = false, begin = () => null, op
       if (error.reason !== "declined") onError(message);
     }
   }
+  async function receiveCommand(message) {
+    const fields = validId(message.requestId) ? { requestId: message.requestId } : {};
+    let input;
+    try { input = validateCommand(message); }
+    catch (error) { send("error", { ...fields, reason: "invalid", message: error.message }); return; }
+    if (pending && !pending.done) {
+      send("result", { ...fields, ok: false, reason: "busy", message: "A netlist is being read." });
+      return;
+    }
+    try {
+      const result = await runPostedCommand(input.command, input.args, opener);
+      send("result", { ...fields, ...result });
+    } catch (error) {
+      send("result", { ...fields, ok: false, reason: "failed", message: String(error.message || error) });
+    }
+  }
   const stop = channel.listen(message => {
     if (message.type === "open") { void receiveOpen(message); return; }
+    if (message.type === "command") { void receiveCommand(message); return; }
     try { Promise.resolve(command(message)).catch(error => send("error", { message: String(error.message || error) })); }
     catch (error) { send("error", { message: String(error.message || error) }); }
   });
-  send("ready", { version, features: [...API_FEATURES.filter(f => opener || f !== "opener"), ...(opener ? [] : EMBED_FEATURES)], maxOpenBytes: MAX_OPEN_BYTES });
+  send("ready", { version, features: [...API_FEATURES.filter(f => opener || f !== "opener"), ...(opener ? [] : EMBED_FEATURES)],
+    maxOpenBytes: MAX_OPEN_BYTES, maxCommandBytes: MAX_COMMAND_BYTES });
   window.addEventListener("pagehide", stop, { once: true });
   return { send, open: receiveOpen };
 }

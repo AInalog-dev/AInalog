@@ -28,10 +28,6 @@ window.addEventListener("language-changed", () => {
   build();
 });
 
-window.addEventListener("studio-commands-changed",()=>{
-  if(!built)return;leave();bar.replaceChildren();build();
-});
-
 /** Show or hide the menu bar. */
 export function showMenuBar(shown) {
   if (shown && !built) build();

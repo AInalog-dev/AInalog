@@ -37,7 +37,7 @@ mirror-bias.zip
   "name": "镜像偏置生成器",
   "version": "1.0.0",
   "apiVersion": "1.0",
-  "rnl": "0.3",
+  "rnl": "0.4",
   "entry": "main.js",
   "description": "为选中的 MOS 生成二极管接法偏置与镜像结构。",
   "author": "Example",

@@ -145,8 +145,32 @@ export function mountSchematicSidebar({
   });
   sideHead.insertBefore(libIconBtn,viewTabs);
 
+  const commentsTabBtn=el('button',undefined,'cg-comments-tab-btn');
+  commentsTabBtn.type='button';
+  commentsTabBtn.dataset.action='toggle-comments-pane';
+  commentsTabBtn.title='切换电路层级 / 原生 RNL 批注面板（快捷键 8）';
+  const commentsTabBadge=el('span','','cg-comments-tab-badge');
+  commentsTabBadge.hidden=true;
+  commentsTabBtn.append(el('span','批注'),commentsTabBadge);
+  const paneComments=document.getElementById('pane-comments');
+  function syncCommentsTabBtn(){
+    const open=Boolean(paneComments&&!paneComments.hidden);
+    commentsTabBtn.classList.toggle('is-active',open);
+    commentsTabBtn.setAttribute('aria-pressed',String(open));
+    const count=(doc?.levels?.[current]?.comments||[]).filter(c=>!c.resolved).length;
+    commentsTabBadge.textContent=String(count);
+    commentsTabBadge.hidden=count<=0;
+  }
+  commentsTabBtn.addEventListener('click',()=>{
+    const open=Boolean(paneComments&&!paneComments.hidden);
+    setPane(open?'files':'comments');
+    syncCommentsTabBtn();
+  });
+  sideHead.insertBefore(commentsTabBtn,viewTabs);
+
   // Keep the files/explorer pane active; source netlist remains available via the top "源码…" button.
   setPane('files');
+  syncCommentsTabBtn();
 
   function syncDiagnosticsFold(){
     if(!doc)return;
@@ -618,10 +642,16 @@ export function mountSchematicSidebar({
       if(!disposed)syncTreeRowStates(activeTreePath());
     });
   };
-  const onViewerEvent=()=>scheduleRefresh();
+  const onViewerEvent=()=>{syncCommentsTabBtn();scheduleRefresh();};
   window.addEventListener('viewer-navigate',onViewerEvent);
   window.addEventListener('viewer-selection',onSelectionEvent);
   window.addEventListener('library-shown',onViewerEvent);
+  window.addEventListener('document-shown',syncCommentsTabBtn);
+  window.addEventListener('viewer-level',syncCommentsTabBtn);
+  window.addEventListener('comments-changed',syncCommentsTabBtn);
+  window.addEventListener('studio-commands-changed',syncCommentsTabBtn);
+  const paneObserver=paneComments?new MutationObserver(syncCommentsTabBtn):null;
+  if(paneComments&&paneObserver)paneObserver.observe(paneComments,{attributes:true,attributeFilter:['hidden']});
   const hierarchyPane=document.getElementById('pane-hierarchy');
   const onHierarchyClick=event=>{
     if(app.classList.contains('cg-showing-veriloga')&&event.target?.closest?.('[role="treeitem"],.tree-row,button')){
@@ -645,15 +675,21 @@ export function mountSchematicSidebar({
       if(selectionFrame)cancelAnimationFrame(selectionFrame);
       appResizeObserver.disconnect();
       pathObserver?.disconnect();
+      paneObserver?.disconnect();
       hierarchyPane?.removeEventListener('click',onHierarchyClick);
       window.removeEventListener('viewer-navigate',onViewerEvent);
       window.removeEventListener('viewer-selection',onSelectionEvent);
       window.removeEventListener('library-shown',onViewerEvent);
+      window.removeEventListener('document-shown',syncCommentsTabBtn);
+      window.removeEventListener('viewer-level',syncCommentsTabBtn);
+      window.removeEventListener('comments-changed',syncCommentsTabBtn);
+      window.removeEventListener('studio-commands-changed',syncCommentsTabBtn);
       vsplit.removeEventListener('dblclick',onSplitterDoubleClick);
       vsplit.removeEventListener('pointerup',onSplitterPointerUp);
       vsplit.removeEventListener('pointercancel',onSplitterPointerUp);
       sidebar.classList.remove('cg-sidebar-clean');
       libIconBtn.remove();
+      commentsTabBtn.remove();
       explorer.remove();
       for(const node of [...hiddenPool.children])paneFiles.append(node);
       hiddenPool.remove();

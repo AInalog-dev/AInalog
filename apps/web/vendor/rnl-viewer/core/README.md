@@ -6,7 +6,7 @@ The core of [RNL](https://github.com/rich-netlist/rnl), the Rich Netlist, as Web
 - the editor interface's snapshot;
 - the netlist with an edit's operations written into it.
 
-It is the same core as the `rnl` command and the desktop viewer, and gives the Documents they give. It bundles only the standard packages, the series 0.2 and 0.3 (including `rnl-zh`). Other packages must be supplied explicitly. Starting with the next npm version after 0.1.0-preview.14, optional package files are distributed by the [public package catalog](https://rich-netlist.github.io/rnl-packages/catalog.json), rather than the npm tarball. Published preview.14 is unchanged.
+It is the same core as the `rnl` command and the desktop viewer, and gives the Documents they give. It reads the language 0.4 alone, and bundles only the standard packages, the series 0.4 (including `alias-zh`); core 0.5.7 reads files of 0.2 and 0.3 and converts them to 0.4. Other packages must be supplied explicitly. The [public package catalog](https://rich-netlist.github.io/rnl-packages/catalog.json) distributes optional packages separately.
 
 ## Install
 
@@ -32,6 +32,23 @@ core.terminate();
 ```
 
 `@rich-netlist/runtime/core` loads the module in the calling thread instead, and `@rich-netlist/runtime/worker` is the Worker itself. The requests, the Document, the snapshot and the catalog are declared in the package's TypeScript files. The [binding's README](https://github.com/rich-netlist/rnl/tree/main/bindings/runtime-wasm#readme) describes the requests, `collect` for a frontend's own file access, and `decodeText`.
+
+## Standard packages and saved files
+
+To draw a plain netlist with the standard collection, pass `include_std: true`
+to the build request. This setting defaults to false in the runtime and CLI.
+The Viewer enables it by default. An explicit choice in the netlist takes precedence.
+
+When saving the entry, pass the same request with the current texts of the entry
+and its dependencies to `await core.prepareSave(request)`. It returns the entry
+text with the selected package reference if needed. The caller writes the result.
+Keep the original entry when saving only an included file.
+
+Use `core.commentFile(source, dialect)` to create comment file text,
+`core.editComments(request)` to change a comment and
+`core.pathListing(dir, paths, subfolders)` to list files in a package search folder.
+See the [runtime API](https://github.com/rich-netlist/rnl/tree/main/bindings/runtime-wasm#readme)
+for the request and response types.
 
 ## Inspection overlays
 
@@ -97,11 +114,29 @@ fixture uses its single `packages.lock.json` via `python scripts/packages.py dow
 ```js
 const catalog = await core.catalog({ catalog: {} });
 const resistor = catalog.symbols.find((s) => s.symbol === "$RESISTOR");
-// resistor.package is "rnl-std-basic", resistor.version "0.3", resistor.box [-1, -2.4, 1, 2.4], and
-// resistor.pins [{ terminal: 1, at: [0, 2], direction: "up" }, { terminal: 2, at: [0, -2], direction: "down" }]
+// resistor.package is "rnl-std-basic", resistor.version "0.4", resistor.box [-1, -2, 1, 2], and
+// resistor.pins [{ terminal: "p", at: [0, 2], direction: "up" }, { terminal: "n", at: [0, -2], direction: "down" }]
 ```
 
 Of each name only the newest version is listed; `{ catalog: { packages: ["rnl-std-basic"], all_versions: true } }` keeps the packages of these names, every version of each. A symbol's `definition` names the definition whose usages a rule of the packages draws with it, such as `$GROUND` for `$GROUND_SYMBOL`.
+
+## Replacing one level's records
+
+A netlist that has RNL records already, which a person or a tool edited, can have the drawing of one level put back without touching anything else. `replaceRecords` takes the level by its title, a subcircuit name or, for a file level, the name of its file, and the new records as RNL source without comment markers, and gives the one file that holds the level, with its new text:
+
+```js
+const done = await core.replaceRecords({
+  replace_records: { level: "amp", records: '@RNL(author="analog-canvas") {\n  #R1 @PLACE(2, 2)\n}\n' },
+  entry: "/top.sp",
+  files, // the netlist's files, the entry among them, an included file too
+});
+// done.path is "/lib/amp.inc", the file that holds the subcircuit amp, done.text its new text,
+// done.removed the records of amp that went and done.added the records that took their place
+```
+
+Every record of the level in that file goes, the ones an author wrote and the solver's (`type="generated"`), and the records given are written at the end of the level's own text, behind the comment marker the file uses for RNL, in its line endings. The header record, the records of every other level and every other byte stay, and no other file changes: the caller writes `done.text` over the file. Nothing is merged into the records that were there.
+
+It rejects, with a message that begins with the kind of the refusal such as `RNL8405 writeback-replace-region-encrypted`, and gives no text, when no level has the title (RNL8403) or several do (RNL8404), when the level has no place for a record, as in a region written to be encrypted (RNL8405 to RNL8407), when the records would come before the header record of the file (RNL8408), when the file declares a language version that is not interpreted (RNL8409), and when the records given do not read: the netlist is read again with the new text, and an error in the new lines, or records that read back otherwise than they were given, refuses (RNL8410, RNL8411). The request takes the fields of a build that read the files: `pool`, `package_dirs`, `dialect`, `formats`, `std` and `std_version`.
 
 ## Objects without a position
 
@@ -134,7 +169,44 @@ const document = await core.build({ entry: design.entry, files: design.files, po
 
 `files` holds the text of every file by its path under `/<id>/` (or the `root` given), `bytes` their bytes, `pool` the manifest's pool in its order, `formats` the parse format chosen for some files by the same paths, and `level` the level the files open on, a subcircuit's name or `"(top)"`. Files are fetched from their own `url` or from the manifest's `base` joined with their path, https addresses (http only on this computer), and their bytes checked before they are decoded. A file that does not match or cannot be fetched rejects with a `ManifestError` whose `file` names it. A fetched manifest's files are at most 300, 2 MB each and 20 MB in all.
 
+Format 2, planned and not read yet, describes a library of units read in place, such as one an external tool keeps: `units` by opaque ids, each with its `dir`, `entry`, `definitions`, optional `symbol` and `label`, and `uses`, which binds a name its netlist instantiates to a unit and one of its definitions; `entries`, the units offered to open; `leaves`, names meant to stay outside the library; and `packageDirs` and `searchPaths` that every unit shares. Each unit is built as its own document, its names bound by its own `uses`, so units may define the same names. Files read in place need no hashes; files fetched from an address do. The web viewer's README describes it in full, with an example ([Libraries read in place](https://github.com/rich-netlist/rnl/blob/main/apps/web/README.md#libraries-read-in-place-format-2)):
+
+```json
+{ "format": 2, "entries": ["tb"],
+  "units": {
+    "tb": { "dir": "benches/tb", "entry": "tb.scs", "uses": { "dut": "cmp-a" } },
+    "cmp-a": { "dir": "units/cmp-a", "entry": "cmp.scs", "definitions": ["strongarm_comp"], "symbol": "interfaces/cmp/symbol.rnl" } } }
+```
+
+`checkLibrary(json)` checks such a manifest and gives its units in order, each binding with its unit and definition. It reads no file: where a path leads is for the tool that reads the files. A `ManifestError` says what is wrong:
+- a unit or definition the manifest has not;
+- a unit of several definitions bound by its id alone;
+- a cycle of `uses`, named in order;
+- an absolute or hidden path, or a `..` anywhere but at the start of a folder's path;
+- more units (`LIBRARY_LIMITS.units`, 10 000) or names bound (`bindings`, 100 000) than the limits allow.
+
 `loadManifest(json, { readFile })` reads a manifest already parsed, such as a project's, with `readFile(path)` giving each file's bytes from its archive; `writeManifest({ files, entry, pool, formats, level, archive })` writes one, with the SHA-256 and size of each file's bytes, and checks it as a reader would. Node 18 and later, and browsers, are supported.
+
+## Solver
+
+The solver, which places and wires a draft 0.4 level, is a second module that the core does not load. A page fetches it only when the user solves:
+
+```js
+import { loadSolver } from "@rich-netlist/runtime/solver";
+
+// In a Worker of its own: the call is synchronous and can take the solver's whole time limit.
+// The module is the package's ./solver.wasm: its URL in Node is
+// import.meta.resolve("@rich-netlist/runtime/solver.wasm"); a bundler has its own way to give the
+// URL of a file of a package.
+const bytes = await (await fetch(solverWasmUrl)).arrayBuffer();
+const solver = await loadSolver(bytes);
+const answer = solver.solve({ entry: "/top.sp", files, solver_config: 'limit="time",seconds=10' }, (event) => {
+  // progress events; return false to cancel
+});
+// answer is { document, report, files, copy }, { cancelled: true } or { error }
+```
+
+`files` in the answer holds the texts the solve wrote, by the paths of the request. `copy.entry` names the entry and `copy.read` lists the netlists read, including unchanged dependencies. With `respace: true` the request spaces a solved drawing again and searches nothing. The [solver binding's README](https://github.com/rich-netlist/rnl/tree/main/bindings/solver-wasm#readme) describes the request, the answer, the clock and cancelling. Terminating the Worker cancels at once.
 
 ## Vite
 
@@ -152,11 +224,11 @@ The npm package and CLI share the root workspace version, released together by `
 Viewer and language-standard versions are independent. Versions 0.x may change requests,
 Documents and snapshots. Historical `runtime-v0.1.0-preview.N` tags published npm-only
 previews (through preview.15); that trigger is retired and those versions remain unchanged.
-The first core version and npm dist-tag (`next` or `latest`) are pending the user's decision.
-A bare install follows npm's `latest`, which may still point to an older preview; use an exact
-version until the release decision is applied. See [release procedures](../../docs/releases.md)
-for CI, trusted publishing and partial-publication recovery.
+A bare install follows npm's `latest`. Pin an exact version for reproducible builds.
+For the last release that reads RNL 0.2 and 0.3, use `@rich-netlist/runtime@legacy-0.3`
+(0.5.7). See [release procedures](https://github.com/rich-netlist/rnl/blob/main/docs/releases.md)
+for CI, trusted publishing and recovery after a partial release.
 
 ## License
 
-The JavaScript modules and the code compiled into the module are under the MIT license (`LICENSE`). The package also holds the built-in standard packages under CC0-1.0, and the metrics of the font Noto Sans SC, copyright 2014-2021 Adobe, under the SIL Open Font License 1.1 (`LICENSES/`).
+The JavaScript modules and the code compiled into the two modules are under the MIT license (`LICENSE`). The package also holds the built-in standard packages under CC0-1.0, and the metrics of the font Noto Sans SC, copyright 2014-2021 Adobe, under the SIL Open Font License 1.1 (`LICENSES/`).

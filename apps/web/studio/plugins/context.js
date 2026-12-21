@@ -56,7 +56,7 @@ export function buildPluginContext({
       title: action?.title || '',
       category: action?.category || 'other',
     },
-    rnl: {language: '0.3'},
+    rnl: {language: '0.4'},
     document: {
       path: current?.path || '',
       dialect: 'spectre',
