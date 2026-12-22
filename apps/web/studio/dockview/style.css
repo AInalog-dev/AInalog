@@ -402,7 +402,7 @@ body.ic-dockview #app.sidebar-hidden .drawing { grid-column: 3 !important; grid-
 body.ic-dockview[data-agent-mode="mcp"] > #page-switch { display: none !important; }
 body.ic-dockview[data-agent-mode="mcp"] #hide-sidebar { display: inline-flex !important; }
 
-/* MCP Single-Stage Companion Mode: 1 full-bleed view at a time + sleek bottom switcher */
+/* MCP Companion Mode: tabbed single-stage by default, draggable to split/combine + sleek bottom switcher */
 body.ic-studio.ic-dockview.ic-mcp-single-stage {
   grid-template-rows: 38px minmax(0, 1fr) 40px;
 }
@@ -411,7 +411,13 @@ body.ic-dockview.ic-mcp-single-stage #studio-dockview {
   grid-column: 1 / -1;
 }
 body.ic-dockview.ic-mcp-single-stage .dv-tabs-and-actions-container {
-  display: none !important;
+  --dv-tabs-and-actions-container-height: 30px;
+}
+body.ic-dockview .dv-tab {
+  cursor: grab;
+}
+body.ic-dockview .dv-tab:active {
+  cursor: grabbing;
 }
 body.ic-dockview #mcp-stage-dock {
   display: none;
@@ -450,8 +456,44 @@ body.ic-dockview .mcp-stage-btn:hover {
   background: var(--cd-surface-hover, #e8f3ee);
   color: var(--cd-ink, #162831);
 }
+body.ic-dockview .mcp-stage-btn.is-visible {
+  border-color: var(--cd-line-strong, #c5d7ce);
+  background: var(--cd-surface-subtle, #f5f9f7);
+  color: var(--cd-ink, #162831);
+}
 body.ic-dockview .mcp-stage-btn.is-active {
   background: var(--cd-accent-soft, #e5f5ee);
+  border-color: var(--cd-accent-line, #a8d8c5);
+  color: var(--cd-accent-ink, #115e48);
+}
+body.ic-dockview .mcp-stage-btn.is-closed {
+  opacity: 0.72;
+}
+body.ic-dockview .mcp-stage-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--cd-line, #d8e3dd);
+  margin: 0 2px;
+  flex: none;
+}
+body.ic-dockview .mcp-stage-collapse {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--cd-line, #d8e3dd);
+  background: var(--cd-surface-subtle, #f5f9f7);
+  color: var(--cd-ink-2, #4b636b);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background .12s ease, border-color .12s ease, color .12s ease;
+}
+body.ic-dockview .mcp-stage-collapse:hover {
+  background: var(--cd-surface-hover, #e8f3ee);
   border-color: var(--cd-accent-line, #a8d8c5);
   color: var(--cd-accent-ink, #115e48);
 }

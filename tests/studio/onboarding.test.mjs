@@ -75,10 +75,14 @@ test('onboarding steps cover all 3 questions with 2 visual choices each', () => 
   }
 });
 
-test('resolveDefaultWorkspacePanels opens adaptive single schematic in MCP agent-first mode and omits redundant AI pane in MCP workbench', () => {
+test('resolveDefaultWorkspacePanels opens single-group stacked workbench tabs in MCP agent-first mode and omits redundant AI pane in MCP workbench', () => {
   assert.deepEqual(
     resolveDefaultWorkspacePanels({ agentMode: 'mcp', workspaceStart: 'agent-first' }),
-    { kind: 'mcp-schematic', panels: ['schematic'], active: 'schematic' },
+    {
+      kind: 'mcp-schematic',
+      panels: ['schematic', 'waveforms', 'simulation', 'versions'],
+      active: 'schematic',
+    },
   );
   assert.deepEqual(
     resolveDefaultWorkspacePanels({ agentMode: 'mcp', workspaceStart: 'full-workbench' }),
@@ -94,7 +98,7 @@ test('resolveDefaultWorkspacePanels opens adaptive single schematic in MCP agent
   );
 });
 
-test('?mode=mcp URL forces clean schematic-only MCP companion preferences without blocking onboarding modal', () => {
+test('?mode=mcp URL forces clean MCP companion preferences without blocking onboarding modal', () => {
   const storage = makeMemoryStorage();
   assert.equal(isMcpModeFromSearch('?layout=dockview&mode=mcp'), true);
   assert.equal(isMcpModeFromSearch('?agent=mcp'), true);
@@ -107,7 +111,7 @@ test('?mode=mcp URL forces clean schematic-only MCP companion preferences withou
   assert.equal(eff.fromUrl, true);
   assert.deepEqual(resolveDefaultWorkspacePanels(eff), {
     kind: 'mcp-schematic',
-    panels: ['schematic'],
+    panels: ['schematic', 'waveforms', 'simulation', 'versions'],
     active: 'schematic',
   });
   assert.equal(isMcpSingleStageMode(eff), true);

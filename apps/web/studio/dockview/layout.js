@@ -8,6 +8,7 @@ import {createPanelPluginRegistry,orchestratePanelComposition} from './panel-plu
 const TITLES={schematic:'原理图',simulation:'仿真',waveforms:'波形',ai:'AI',versions:'版本管理',veriloga:'Verilog-A'};
 const SOLO_POPOUT_SIZES={schematic:[980,700],waveforms:[940,620],simulation:[560,680],ai:[540,740],versions:[720,620],veriloga:[760,640]};
 const KEY='ic-studio.dockview.v1';
+const KEY_MCP='ic-studio.dockview.mcp.v1';
 
 function parseSoloPanelsFromUrl(){
   try{
@@ -253,6 +254,7 @@ export async function mountDockview(ui){
     return true;
   };
   const singleStageMode=()=>!soloPanels&&isMcpSingleStageMode(resolveEffectiveOnboardingPrefs());
+  const storageKey=()=>singleStageMode()?KEY_MCP:KEY;
   let stageSwitchHandler=null;
   let agentScheduledPanel=null;
   let agentBadgeTimer=null;
@@ -268,7 +270,35 @@ export async function mountDockview(ui){
     {id:'simulation',label:'仿真'},
     {id:'versions',label:'版本'},
   ];
+  const CORE_STAGE_IDS=new Set(CORE_STAGE_TABS.map(t=>t.id));
   const EXTRA_STAGE_LABELS={veriloga:'Verilog-A',ai:'AI'};
+  const collapseToSingleStage=focusId=>{
+    if(!api)return false;
+    const prevActive=focusId||api.activePanel?.id||'schematic';
+    const openSet=new Set(Object.keys(TITLES).filter(id=>Boolean(api.getPanel(id))));
+    for(const t of CORE_STAGE_TABS)openSet.add(t.id);
+    if(TITLES[prevActive])openSet.add(prevActive);
+    const ordered=[
+      ...CORE_STAGE_TABS.map(t=>t.id).filter(id=>openSet.has(id)),
+      ...[...openSet].filter(id=>!CORE_STAGE_IDS.has(id)&&TITLES[id]),
+    ];
+    restoring=true;homes.clear();dragHomes.clear();
+    try{
+      clearPendingOverlayUpdates();api.clear();
+      let firstGroup=null;
+      for(const id of ordered){
+        const pos=firstGroup?{position:{referenceGroup:firstGroup,direction:'within'}}:{};
+        const p=api.addPanel({id,component:id,title:TITLES[id],renderer:'always',...pos});
+        if(!firstGroup)firstGroup=p.group;
+      }
+      api.layout(area.clientWidth,area.clientHeight);
+      const target=api.getPanel(prevActive)||api.getPanel('schematic')||api.panels[0];
+      target?.api?.setActive?.();
+    }finally{restoring=false;}
+    for(const id of Object.keys(roots))visibility(id,!!api.getPanel(id)?.api.isVisible);
+    syncSharedSidebar();syncOverlaysNow();scheduleOverlaySync();save();resize();renderStageDock();emitPanelLayout();
+    return true;
+  };
   function renderStageDock(){
     const on=singleStageMode();
     document.body.classList.toggle('ic-mcp-single-stage',on);
@@ -276,20 +306,26 @@ export async function mountDockview(ui){
     if(!on)return;
     const activeId=api?.activePanel?.id||'schematic';
     const tabs=[...CORE_STAGE_TABS];
-    for(const extraId of ['veriloga','ai']){
+    for(const extraId of Object.keys(TITLES)){
+      if(CORE_STAGE_IDS.has(extraId))continue;
       if(api?.getPanel(extraId)||activeId===extraId){
         tabs.push({id:extraId,label:EXTRA_STAGE_LABELS[extraId]||TITLES[extraId]||extraId});
       }
     }
     stageDock.replaceChildren();
     for(const tab of tabs){
+      const panel=api?.getPanel(tab.id)||null;
       const btn=document.createElement('button');
       btn.type='button';
       btn.className='mcp-stage-btn';
       btn.dataset.panel=tab.id;
       const isActive=activeId===tab.id;
+      const isVisible=Boolean(panel?.api?.isVisible);
       if(isActive)btn.classList.add('is-active');
+      else if(isVisible)btn.classList.add('is-visible');
+      if(!panel)btn.classList.add('is-closed');
       btn.setAttribute('aria-pressed',String(isActive));
+      btn.title=panel?'点击切换视图；拖动顶部标签页可上下/左右分屏组合':'点击重新打开此视图';
       btn.append(document.createTextNode(tab.label));
       if(agentScheduledPanel===tab.id){
         const dot=document.createElement('span');
@@ -304,6 +340,19 @@ export async function mountDockview(ui){
         renderStageDock();
       };
       stageDock.append(btn);
+    }
+    const isMultiGroup=(api?.groups?.length||0)>1||Boolean(api?.groups?.some?.(g=>g.api.location.type==='floating'));
+    if(isMultiGroup){
+      const div=document.createElement('span');
+      div.className='mcp-stage-divider';
+      stageDock.append(div);
+      const mergeBtn=document.createElement('button');
+      mergeBtn.type='button';
+      mergeBtn.className='mcp-stage-collapse';
+      mergeBtn.textContent='合回单窗';
+      mergeBtn.title='把已分屏或浮动的窗口重新合并为单个标签页';
+      mergeBtn.onclick=()=>collapseToSingleStage(activeId);
+      stageDock.append(mergeBtn);
     }
   }
   const markAgentScheduledPanel=id=>{
@@ -327,12 +376,12 @@ export async function mountDockview(ui){
     let panel=api.getPanel(id);
     const schematic=api.getPanel('schematic');
     if(singleStageMode()){
-      const primaryGroup=api.activePanel?.group||schematic?.group||api.groups.find(g=>g.api.location.type==='grid')||null;
+      const activeGridGroup=api.activePanel?.api?.location?.type==='grid'?api.activePanel.group:null;
+      const schematicGridGroup=schematic?.api?.location?.type==='grid'?schematic.group:null;
+      const primaryGroup=activeGridGroup||schematicGridGroup||api.groups.find(g=>g.api.location.type==='grid')||null;
       if(!panel){
         const pos=primaryGroup?{position:{referenceGroup:primaryGroup,direction:'within'}}:{};
         panel=api.addPanel({id,component:id,title:TITLES[id],renderer:'always',...pos});
-      }else if(primaryGroup&&panel.group!==primaryGroup){
-        panel.api.moveTo({group:primaryGroup,position:'center'});
       }
       panel.api.setActive();visibility(id,true);scheduleOverlaySync();renderStageDock();return panel;
     }
@@ -385,9 +434,17 @@ export async function mountDockview(ui){
     try{
       clearPendingOverlayUpdates();api.clear();
       if(plan.kind==='mcp-schematic'){
-        const s=open('schematic');
+        const panelIds=Array.isArray(plan.panels)&&plan.panels.length?plan.panels:['schematic'];
+        let firstGroup=null;
+        for(const id of panelIds){
+          if(!TITLES[id])continue;
+          const pos=firstGroup?{position:{referenceGroup:firstGroup,direction:'within'}}:{};
+          const p=api.addPanel({id,component:id,title:TITLES[id],renderer:'always',...pos});
+          if(!firstGroup)firstGroup=p.group;
+        }
         api.layout(area.clientWidth,area.clientHeight);
-        s?.api?.setActive?.();
+        const activePanel=api.getPanel(plan.active)||api.getPanel('schematic')||api.panels[0];
+        activePanel?.api?.setActive?.();
       }else if(plan.kind==='agent-first'){
         const ai=open('ai');
         api.layout(area.clientWidth,area.clientHeight);
@@ -416,8 +473,8 @@ export async function mountDockview(ui){
     syncSharedSidebar();syncOverlaysNow();scheduleOverlaySync();save();resize();renderStageDock();emitPanelLayout();
   }
   function resetLayout(mode,agentMode){applyWorkspaceStartLayout(mode,agentMode);}
-  function storedLayout(){return {schema:KEY,layout:api.toJSON(),homes:Object.fromEntries(homes),floatPositions:Object.fromEntries(floatPositions)};}
-  function save(){if(restoring||saveFailed||soloPanels)return;clearTimeout(saveTimer);saveTimer=setTimeout(()=>{try{localStorage.setItem(KEY,JSON.stringify(storedLayout()));}catch{saveFailed=true;ui.notify('布局无法保存；当前排列仍保留。',{kind:'warning'});}},180);}
+  function storedLayout(){const key=storageKey();return {schema:key,layout:api.toJSON(),homes:Object.fromEntries(homes),floatPositions:Object.fromEntries(floatPositions)};}
+  function save(){if(restoring||saveFailed||soloPanels)return;clearTimeout(saveTimer);saveTimer=setTimeout(()=>{try{localStorage.setItem(storageKey(),JSON.stringify(storedLayout()));}catch{saveFailed=true;ui.notify('布局无法保存；当前排列仍保留。',{kind:'warning'});}},180);}
   api.onDidLayoutChange(()=>{syncSharedSidebar();renderStageDock();if(restoring)return;const layout=api.toJSON();for(const [id,home] of dragHomes){if(api.getPanel(id)?.api.location.type==='floating'){home.remaining=remainingLayout(layout,home.ids);for(const member of home.ids)homes.set(member,home);dragHomes.delete(id);}}save();emitPanelLayout();});
   api.onDidRemovePanel(()=>queueMicrotask(()=>{for(const id of Object.keys(roots))if(!api.getPanel(id))visibility(id,false);syncSharedSidebar();renderStageDock();emitPanelLayout();}));
   api.onDidActivePanelChange?.(()=>{renderStageDock();emitPanelLayout();});
@@ -443,6 +500,7 @@ export async function mountDockview(ui){
   const recallBtn=document.createElement('button');recallBtn.type='button';recallBtn.textContent='收回独立弹窗回工作台';recallBtn.onclick=()=>{recallPopouts();menu.open=false;};choices.insertBefore(recallBtn,reset);
   let restored=false;
   const startupPrefs=resolveEffectiveOnboardingPrefs();
+  const startupKey=storageKey();
   if(soloPanels){
     restoring=true;
     try{
@@ -452,18 +510,14 @@ export async function mountDockview(ui){
       api.getPanel(soloPanels[0])?.api?.setActive?.();
     }finally{restoring=false;}
     restored=true;
-  }else if(startupPrefs.fromUrl&&startupPrefs.agentMode==='mcp'){
-    applyWorkspaceStartLayout('agent-first','mcp');
-    restored=true;
   }else{
-    try{const raw=localStorage.getItem(KEY);if(raw){const stored=JSON.parse(raw);if(stored.schema!==KEY||!stored.layout||Object.keys(stored.layout.panels||{}).some(id=>!TITLES[id]))throw Error('未知布局格式');for(const [id,home] of Object.entries(stored.homes||{}))if(TITLES[id]&&home?.before&&Array.isArray(home.ids)&&Array.isArray(home.relations))homes.set(id,home);for(const [id,position] of Object.entries(stored.floatPositions||{}))if(TITLES[id])floatPositions.set(id,position);restoring=true;api.fromJSON(stored.layout);restoring=false;restored=true;}}
+    try{const raw=localStorage.getItem(startupKey);if(raw){const stored=JSON.parse(raw);if(stored.schema!==startupKey||!stored.layout||Object.keys(stored.layout.panels||{}).some(id=>!TITLES[id]))throw Error('未知布局格式');for(const [id,home] of Object.entries(stored.homes||{}))if(TITLES[id]&&home?.before&&Array.isArray(home.ids)&&Array.isArray(home.relations))homes.set(id,home);for(const [id,position] of Object.entries(stored.floatPositions||{}))if(TITLES[id])floatPositions.set(id,position);restoring=true;api.fromJSON(stored.layout);restoring=false;restored=true;}}
     catch(error){restoring=false;ui.notify('保存的布局不可用，已恢复默认布局：'+error.message,{kind:'warning'});}
   }
-  if(!restored)resetLayout();
-  else if(!(startupPrefs.fromUrl&&startupPrefs.agentMode==='mcp')){
+  if(!restored)resetLayout(startupPrefs.workspaceStart,startupPrefs.agentMode);
+  else{
     const currentPanels=gridPanelIds();
-    const multiGroup=api.groups.filter(g=>g.api.location.type==='grid').length>1;
-    if(!soloPanels&&singleStageMode()&&(multiGroup||(currentPanels.length===1&&currentPanels[0]==='ai'))){
+    if(!soloPanels&&singleStageMode()&&(!currentPanels.length||(currentPanels.length===1&&currentPanels[0]==='ai'))){
       applyWorkspaceStartLayout('agent-first','mcp');
     }
     const vaPanel=api.getPanel('veriloga'),schematicPanel=api.getPanel('schematic');
@@ -471,9 +525,13 @@ export async function mountDockview(ui){
       vaPanel.api.moveTo({group:schematicPanel.group,position:'center'});
     }
   }
+  const urlFocusPanel=(()=>{try{const v=new URLSearchParams(location.search).get('focus')||'';return TITLES[v]?v:null;}catch{return null;}})();
+  if(urlFocusPanel&&!soloPanels){
+    open(urlFocusPanel);
+  }
   renderStageDock();
   for(const id of Object.keys(roots))visibility(id,!!api.getPanel(id)?.api.isVisible);
-  window.addEventListener('beforeunload',()=>{clearTimeout(saveTimer);try{localStorage.setItem(KEY,JSON.stringify(storedLayout()));}catch{}});
+  window.addEventListener('beforeunload',()=>{clearTimeout(saveTimer);try{localStorage.setItem(storageKey(),JSON.stringify(storedLayout()));}catch{}});
   const pluginRegistry=createPanelPluginRegistry();
   const floatPanel=id=>{
     const panel=open(id);
@@ -623,7 +681,7 @@ export async function mountDockview(ui){
   },directive);
 
   // Read-only handle for integration checks and controlled Window actions.
-  Object.defineProperty(window,'ICStudioDock',{value:Object.freeze({api,open,close:closePanel,reset:resetLayout,applyWorkspaceStartLayout,getPanelState,setPanelMaximized,exitMaximized,floatPanel,dockPanel,popoutPanel,tilePopouts,recallPopouts,orchestratePopouts,registerPanel,unregisterPanel,listPanels:()=>pluginRegistry.list(),orchestratePanels}),writable:false});
+  Object.defineProperty(window,'ICStudioDock',{value:Object.freeze({api,open,close:closePanel,reset:resetLayout,applyWorkspaceStartLayout,collapseToSingleStage,getPanelState,setPanelMaximized,exitMaximized,floatPanel,dockPanel,popoutPanel,tilePopouts,recallPopouts,orchestratePopouts,registerPanel,unregisterPanel,listPanels:()=>pluginRegistry.list(),orchestratePanels}),writable:false});
   const onPanelLayoutChange=fn=>{if(typeof fn!=='function')return()=>{};panelLayoutListeners.add(fn);return()=>panelLayoutListeners.delete(fn);};
-  return {...ui,resetLayout,applyWorkspaceStartLayout,getPanelState,closePanel,setPanelMaximized,exitMaximized,floatPanel,dockPanel,popoutPanel,tilePopouts,recallPopouts,orchestratePopouts,registerPanel,unregisterPanel,listPanels:()=>pluginRegistry.list(),orchestratePanels,onPanelLayoutChange,setStageSwitchHandler,markAgentScheduledPanel,syncStageDock:renderStageDock};
+  return {...ui,resetLayout,applyWorkspaceStartLayout,collapseToSingleStage,getPanelState,closePanel,setPanelMaximized,exitMaximized,floatPanel,dockPanel,popoutPanel,tilePopouts,recallPopouts,orchestratePopouts,registerPanel,unregisterPanel,listPanels:()=>pluginRegistry.list(),orchestratePanels,onPanelLayoutChange,setStageSwitchHandler,markAgentScheduledPanel,syncStageDock:renderStageDock};
 }

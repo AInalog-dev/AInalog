@@ -173,7 +173,11 @@ export function resolveDefaultWorkspacePanels(prefs) {
   const p = normalizeOnboardingPrefs(prefs);
   if (p.agentMode === 'mcp') {
     if (p.workspaceStart === 'agent-first') {
-      return { kind: 'mcp-schematic', panels: ['schematic'], active: 'schematic' };
+      return {
+        kind: 'mcp-schematic',
+        panels: ['schematic', 'waveforms', 'simulation', 'versions'],
+        active: 'schematic',
+      };
     }
     return { kind: 'mcp-workbench', panels: ['schematic', 'simulation', 'waveforms'], active: 'schematic' };
   }
