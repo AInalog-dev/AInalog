@@ -2,6 +2,8 @@
 // Handles relative Document.files[].path values (via sourcePath) and library alias closures
 // so schematic edits apply reliably to both top-level cells and descended subcircuits.
 
+import {projectSource} from '../reference-source.js';
+import {isLegacyStdPackagePath,upgradeRnlFiles03To04} from '../../../../modules/schematic/rnl-compat-upgrade.js';
 export function resolveDocFilePath(doc,file){
   if(!file?.path)return doc?.path||'/circuit.scs';
   const raw=String(file.path).replaceAll('\\','/');
@@ -43,7 +45,7 @@ export function patchSourceSnapshot(baseSource,{
 
   const snap=Object.create(null);
   if(baseSource?.snapshot){
-    for(const [k,v] of Object.entries(baseSource.snapshot))snap[k]=v;
+    for(const [k,v] of Object.entries(baseSource.rawSnapshot||baseSource.snapshot))snap[k]=v;
   }
   if(doc?.files){
     for(const f of doc.files){
@@ -54,7 +56,7 @@ export function patchSourceSnapshot(baseSource,{
   }
 
   const updateKeys=new Set([resolved,canonical]);
-  if(fileIndex===0&&baseSource?.path)updateKeys.add(baseSource.path);
+  if(!targetPath&&fileIndex===0&&baseSource?.path)updateKeys.add(baseSource.path);
   if(effectiveAliases&&typeof effectiveAliases==='object'){
     for(const [logical,target] of Object.entries(effectiveAliases)){
       if(typeof target==='string'&&target.replace(/^\/+/,'')===canonRel){
@@ -99,7 +101,8 @@ export function patchSourceSnapshot(baseSource,{
   }else{
     delete nextSource.text;
   }
-  return {nextSource,resolvedPath:resolved,canonicalPath:canonical,updatedKeys:[...updateKeys]};
+  const projected=projectSource({...nextSource,rawSnapshot:snap});
+  return {nextSource:projected,resolvedPath:resolved,canonicalPath:canonical,updatedKeys:[...updateKeys]};
 }
 
 const _stubCache=new Map();
@@ -265,8 +268,8 @@ export function stubNetlistForFastBuild(text,{keepIncludes=false}={}){
     }
   }
   // Ensure line 1 of a stubbed deck is never parsed as a SPICE title card
-  // (which would silently swallow a leading `include "..."` statement).
-  if(out.length&&!/^\s*(?:\/\/|\*|simulator\s+lang\s*=)/i.test(out[0])){
+  // (which would silently swallow a leading `include "..."` or `@RNL` header).
+  if(out.length&&(!/^\s*(?:\/\/|\*|simulator\s+lang\s*=)/i.test(out[0])||/^\s*(?:\/\/|\*)\s*@RNL\b/i.test(out[0]))){
     out.unshift('// RNL stub');
   }
   const stub=out.length?out.join('\n')+'\n':'';
@@ -303,15 +306,22 @@ export function buildFocusedSource(nextSource,{entryPath,editedPath,nextText,upd
   if(!Object.hasOwn(focusedSnap,rootEntry)){
     focusedSnap[rootEntry]=keepExact.has(rootEntry)?nextText:'';
   }
+  const coreSnap=upgradeRnlFiles03To04(focusedSnap);
+  const compatUpgraded=coreSnap!==focusedSnap;
   return {
     name:rootEntry.split('/').pop()||nextSource.name||'circuit.scs',
     path:rootEntry,
     readonly:true,
     snapshot:focusedSnap,
+    coreSnapshot:coreSnap,
     pool:nextSource.pool,
     external:nextSource.external,
-    open:async()=>({path:rootEntry,text:focusedSnap[rootEntry]}),
-    read:async requested=>Object.hasOwn(focusedSnap,requested)?focusedSnap[requested]:null,
+    open:async()=>({path:rootEntry,text:coreSnap[rootEntry]}),
+    read:async requested=>{
+      if(Object.hasOwn(coreSnap,requested))return coreSnap[requested];
+      if(compatUpgraded&&isLegacyStdPackagePath(requested))return null;
+      return null;
+    },
   };
 }
 

@@ -2,6 +2,7 @@
 // Dynamically incorporates real PDK models probed from SSH/SpiceOwl and models observed in the open netlist.
 import {parseVerilogAModule,verilogaModuleBasename} from '../../library/veriloga.js';
 import {parseParamsText} from './rnl-codec.js';
+import {definition} from '../reference-source.js';
 
 const NMOS4_SYMBOL_DEF=`%cg_sym_nmos4 = @DEFINE-SYMBOL(box=[0, -3, 4, 3]) {
 //     @LINE {(2, 1.5) (4, 1.5) (4, 3)};
@@ -12,10 +13,10 @@ const NMOS4_SYMBOL_DEF=`%cg_sym_nmos4 = @DEFINE-SYMBOL(box=[0, -3, 4, 3]) {
 //     @LINE {(2, -1.5) (4, -1.5) (4, -3)};
 //     ? @TEXT("\${name}", size=0.85, halign="start", valign="baseline", key="name") => @PLACE(4.8, 2.4);
 //     ? @TEXT("\${model}", size=0.75, halign="start", valign="baseline", key="model") => @PLACE(4.8, 1.1);
-//     (4, 3) @PIN(terminal=1);
-//     (0, 0) @PIN(terminal=2);
-//     (4, -3) @PIN(terminal=3);
-//     (4, -1) @PIN(terminal=4)
+//     %d = (4, 3) @PIN(terminal=1, direction="up");
+//     %g = (0, 0) @PIN(terminal=2, direction="left");
+//     %s = (4, -3) @PIN(terminal=3, direction="down");
+//     %b = (4, -1) @PIN(terminal=4, direction="right")
 //   }`;
 
 const PMOS4_SYMBOL_DEF=`%cg_sym_pmos4 = @DEFINE-SYMBOL(box=[0, -3, 4, 3]) {
@@ -28,23 +29,23 @@ const PMOS4_SYMBOL_DEF=`%cg_sym_pmos4 = @DEFINE-SYMBOL(box=[0, -3, 4, 3]) {
 //     @LINE {(2, -1.5) (2, 1.5)};
 //     ? @TEXT("\${name}", size=0.85, halign="start", valign="baseline", key="name") => @PLACE(4.8, 2.4);
 //     ? @TEXT("\${model}", size=0.75, halign="start", valign="baseline", key="model") => @PLACE(4.8, 1.1);
-//     (4, -3) @PIN(terminal=1);
-//     (0, 0) @PIN(terminal=2);
-//     (4, 3) @PIN(terminal=3);
-//     (4, 1) @PIN(terminal=4)
+//     %d = (4, -3) @PIN(terminal=1, direction="down");
+//     %g = (0, 0) @PIN(terminal=2, direction="left");
+//     %s = (4, 3) @PIN(terminal=3, direction="up");
+//     %b = (4, 1) @PIN(terminal=4, direction="right")
 //   }`;
 
 const RES_SYMBOL_DEF=`%cg_sym_resistor = @DEFINE-SYMBOL(box=[-5, -1.4, 5, 1.4]) {
-//     (-5, 0) @PIN(terminal=1);
-//     (5, 0) @PIN(terminal=2);
+//     %p = (-5, 0) @PIN(terminal=1, direction="left");
+//     %n = (5, 0) @PIN(terminal=2, direction="right");
 //     @LINE {(-5, 0) (-3, 0) (-2.5, 0.8) (-1.5, -0.8) (-0.5, 0.8) (0.5, -0.8) (1.5, 0.8) (2.5, -0.8) (3, 0) (5, 0)};
 //     ? @TEXT("\${name}", size=1, key="name", halign="middle") => @PLACE(0, 2.2);
 //     ? @TEXT("\${r}", size=0.9, halign="middle") => @PLACE(0, -2.2)
 //   }`;
 
 const CAP_SYMBOL_DEF=`%cg_sym_capacitor = @DEFINE-SYMBOL(box=[-2.2, -4, 2.2, 4]) {
-//     (0, 4) @PIN(terminal=1);
-//     (0, -4) @PIN(terminal=2);
+//     %p = (0, 4) @PIN(terminal=1, direction="up");
+//     %n = (0, -4) @PIN(terminal=2, direction="down");
 //     @LINE {(0, 4) (0, 0.5)};
 //     @LINE {(-2, 0.5) (2, 0.5)};
 //     @LINE {(-2, -0.5) (2, -0.5)};
@@ -92,8 +93,8 @@ export const BUILTIN_DEVICES=[
     symbolId:'%cg_sym_inductor',
     previewBox:[-5,-1.5,5,1.5],
     symbolDef:`%cg_sym_inductor = @DEFINE-SYMBOL(box=[-5, -1.5, 5, 1.5]) {
-//     (-5, 0) @PIN(terminal=1);
-//     (5, 0) @PIN(terminal=2);
+//     %p = (-5, 0) @PIN(terminal=1, direction="left");
+//     %n = (5, 0) @PIN(terminal=2, direction="right");
 //     @LINE {(-5, 0) (-3, 0)};
 //     @ARC {(-3, 0) (-2, 1.2) (-1, 0)};
 //     @ARC {(-1, 0) (0, 1.2) (1, 0)};
@@ -114,8 +115,8 @@ export const BUILTIN_DEVICES=[
     symbolId:'%cg_sym_vsource',
     previewBox:[-2.2,-4,2.2,4],
     symbolDef:`%cg_sym_vsource = @DEFINE-SYMBOL(box=[-2.2, -4, 2.2, 4]) {
-//     (0, 4) @PIN(terminal=1);
-//     (0, -4) @PIN(terminal=2);
+//     %p = (0, 4) @PIN(terminal=1, direction="up");
+//     %n = (0, -4) @PIN(terminal=2, direction="down");
 //     (0, 0) @CIRCLE(radius=2);
 //     @LINE {(0, 4) (0, 2)};
 //     @LINE {(0, -2) (0, -4)};
@@ -137,8 +138,8 @@ export const BUILTIN_DEVICES=[
     symbolId:'%cg_sym_isource',
     previewBox:[-2.2,-4,2.2,4],
     symbolDef:`%cg_sym_isource = @DEFINE-SYMBOL(box=[-2.2, -4, 2.2, 4]) {
-//     (0, 4) @PIN(terminal=1);
-//     (0, -4) @PIN(terminal=2);
+//     %p = (0, 4) @PIN(terminal=1, direction="up");
+//     %n = (0, -4) @PIN(terminal=2, direction="down");
 //     (0, 0) @CIRCLE(radius=2);
 //     @LINE {(0, 4) (0, 2)};
 //     @LINE {(0, -2) (0, -4)};
@@ -375,11 +376,14 @@ export function buildInstanceCatalog({doc=null,activeLibrary=null,verilogaModels
     for(let i=1;i<doc.levels.length;i++){
       const lv=doc.levels[i];
       if(!lv?.title||seen.has(lv.title.toLowerCase()))continue;
-      const ports=Array.isArray(lv.ports)&&lv.ports.length?lv.ports:['in','out'];
+      const definitionIndex=lv.lines?.[0];
+      const child=definition(doc.files?.[definitionIndex]?.text||'');
+      if(!child||child.name!==lv.title)continue;
+      const ports=child.ports;
       const rows=Math.max(Math.ceil(ports.length/2),1);
       const halfH=Math.max(3,rows*2+1);
       pushUnique({
-        id:'subckt:'+lv.title,
+        id:'subckt:'+lv.title,definitionIndex,
         category:'当前项目子电路',
         name:lv.title,
         label:`${lv.title} (${ports.length} 端口)`,
@@ -398,6 +402,7 @@ export function buildInstanceCatalog({doc=null,activeLibrary=null,verilogaModels
       if(!cell?.name||cell.kind==='testbench'||seen.has(cell.name.toLowerCase()))continue;
       pushUnique({
         id:'cell:'+cell.id,
+        cellId:cell.id,
         category:'当前项目子电路',
         name:cell.name,
         label:`${cell.name} (库单元)`,

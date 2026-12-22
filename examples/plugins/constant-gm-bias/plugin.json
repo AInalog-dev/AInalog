@@ -1,0 +1,56 @@
+{
+  "id": "com.ainalog.constant-gm-bias",
+  "name": "Constant-gm 镜像偏置",
+  "version": "1.0.0",
+  "apiVersion": "1.0",
+  "rnl": "0.4",
+  "entry": "main.js",
+  "description": "为选中的放大器 MOS 生成 constant-gm 自偏置镜像电路：二极管镜像、退化共栅管、互补电流镜和退化电阻。",
+  "author": "AInalog examples",
+  "license": "MIT",
+  "permissions": ["read:circuit", "propose:edit"],
+  "contributes": {
+    "actions": [
+      {
+        "id": "generate-bias",
+        "title": "生成 constant-gm 偏置",
+        "description": "选中放大器中的 NMOS 或 PMOS，在它的栅极偏置网络上生成 constant-gm 镜像偏置。",
+        "category": "generator",
+        "target": {"selection": "required", "kinds": ["instance"]},
+        "outputs": ["proposal"],
+        "placement": "host",
+        "timeoutMs": 10000,
+        "agent": {
+          "callable": true,
+          "hint": "target 传放大器实例名（例如 M5）；W/L 留空时沿用目标管参数。",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "mirrorWidth": {"type": "string", "default": "", "description": "镜像管 W，留空沿用目标管"},
+              "length": {"type": "string", "default": "", "description": "沟道长度 L，留空沿用目标管"},
+              "complementaryWidth": {"type": "string", "default": "20u"},
+              "sizeRatio": {"type": "number", "default": 4, "minimum": 1, "maximum": 16},
+              "degenerationResistance": {"type": "string", "default": "5k"},
+              "supplyNet": {"type": "string", "default": "vdd"},
+              "groundNet": {"type": "string", "default": "0"},
+              "nmosModel": {"type": "string", "default": ""},
+              "pmosModel": {"type": "string", "default": ""}
+            },
+            "additionalProperties": false
+          }
+        },
+        "options": [
+          {"id": "mirrorWidth", "label": "镜像管 W（留空沿用目标）", "type": "string", "default": ""},
+          {"id": "length", "label": "L（留空沿用目标）", "type": "string", "default": ""},
+          {"id": "complementaryWidth", "label": "互补电流镜 W", "type": "string", "default": "20u"},
+          {"id": "sizeRatio", "label": "尺寸比 K", "type": "number", "default": 4, "min": 1, "max": 16, "step": 1},
+          {"id": "degenerationResistance", "label": "退化电阻", "type": "string", "default": "5k"},
+          {"id": "supplyNet", "label": "电源网络", "type": "string", "default": "vdd"},
+          {"id": "groundNet", "label": "地网络", "type": "string", "default": "0"},
+          {"id": "nmosModel", "label": "NMOS 型号（留空自动）", "type": "string", "default": ""},
+          {"id": "pmosModel", "label": "PMOS 型号（留空自动）", "type": "string", "default": ""}
+        ]
+      }
+    ]
+  }
+}

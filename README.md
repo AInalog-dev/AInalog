@@ -28,6 +28,18 @@ AInalog *(formerly ChipDock / CircuitGit)* is an AI-native analog &amp; mixed-si
 
 **Related project:** [SpiceOwl — independent simulation management for engineers and Agents](https://spiceowl-dev.github.io/spiceowl/workflow.html). Use its own console, CLI and SDK for server capacity, PDK setup, run supervision and result diagnosis, or integrate its tools into AInalog.
 
+## RNL drafts and delivery
+
+Keep each reusable Cell in its own file. Use relative `include` or `.include` lines in the parent and place instances there. The root remains the simulation entry when you descend into a child. Editing a shared definition affects all its instances. A repeated pure definition is loaded once in the temporary render and simulation inputs. The source files retain their direct references.
+
+The library save button writes changed source files to the selected local working tree after checking the branch, commit and source hashes. It does not commit. A published library is a snapshot. Use a Connector with `read_design` and `save_design` for working libraries.
+
+Existing libraries and historical runs are left intact. A managed file containing multiple Cell definitions must be separated before editing. Missing definitions, include cycles and conflicting definitions block preparation. Historical signals remain viewable when the design hash differs, with schematic probing disabled.
+
+With the matching SpiceOwl Connector, Agent `new_project` and `load_rnl` drafts keep SPICE or Spectre text and optional RNL roles and labels. Existing authored layouts are preserved. Request `auto_layout: true` for an explicit solver pass. Regular file imports retain their layout behavior.
+
+Consult the SpiceOwl `rnl-syntax` skill once if needed. Before delivery save placement and routing in the file, run `chipdock_workbench` with `{"operation":"check_delivery","arguments":{}}` and inspect the corresponding canvas for missing connections or overlapping labels.
+
 ## Simulation integration
 
 The optional [SpiceOwl simulation runtime](docs/standalone-simulation-runtime.md) selects an eligible registered server, runs standalone Spectre through the existing Runner, monitors disconnections, and derives supported waveforms from collected native results. CLI, local web and native-agent operations share an explicit operator grant. Install the paired pinned packages to use this path; the public static demo does not execute remote simulations.
@@ -37,6 +49,8 @@ The optional [SpiceOwl simulation runtime](docs/standalone-simulation-runtime.md
 [Agent-authored testbenches](docs/agent-testbenches.md) add general DUT/TB imports, full human review before execution, host-bound PDK lookup and saved-data FFT/ADC analysis. Reviewed cell bundles can be versioned under `lib/<library>/<cell>/testbenches/` and evaluated against an exactly matching run. Automatic experiment acceptance uses a single scalar transient export. Separately selected native AC and unswept DC datasets support saved-data Bode and operating-point analysis; they do not automatically enable AC/DC CI acceptance.
 
 The interface builds on [Rich Netlist](https://github.com/rich-netlist/rnl), with movable, closable Dockview panels for schematics, simulation, waveforms, AI, and version history.
+
+Circuit plugins extend the workbench without a second backend: a user installs a sandboxed browser plugin (ZIP with `plugin.json` + one ESM entry), selects a device or net, runs an action, and reviews a typed RNL/instance proposal or report before applying it. v1 supports multiple actions per plugin, host-validated additive edits, annotations, timeout/size limits, and local IndexedDB storage; enabled actions can also be discovered and invoked by the ACP/MCP agent through `chipdock_workbench` (`list_plugins` / `run_plugin`), with the browser still executing and validating the edit. See the [circuit plugin guide](docs/circuit-plugins.md), the [mirror-bias example](examples/plugins/mirror-bias/), and the [constant-gm mirror-bias example](examples/plugins/constant-gm-bias/) with an installable ZIP.
 
 ## Try it
 
@@ -62,12 +76,13 @@ Connection, account, project and model controls are grouped in the chat's **sett
 
 | Capability | Implementation |
 |---|---|
-| Circuit viewing | RNL Viewer and its WebAssembly renderer; preserved schematic positions and wiring when exported geometry is supplied |
+| Circuit viewing | RNL Viewer 0.6.6 (Core & Solver 0.6.7, Spec 0.4 with automatic in-memory RNL 0.3 compatibility); native object-bound schematic comments, vector freehand sketch/eraser layers, and preserved schematic geometry |
 | Local open-source simulation | Zero-license local `ngspice` / `Xyce` with pure-Python cross-platform supervisor, Web UI configuration, and `builtin` / `SKY130` / `GF180MCU` / `IHP SG13G2` PDK profiles |
 | Remote commercial simulation | Versioned configuration → reviewed changes → plan/preflight → Spectre submission via SSH/SpiceOwl → result collection → GitHub archive |
 | Waveform analysis | Saved TRAN/DC/AC voltage & current signals, exact probe mappings, cursors, smooth pan/zoom, and display decimation |
 | Circuit version control | Library/cell CRUD (`create_library`, `create_cell`, `clone_cell`), Git branch create/switch, source diffs, checkpoints, scoped commits, single/multi-cell PRs, TB CI, and restore |
 | Cross-platform runtime & CI | Native macOS (`Start AInalog.command`), Windows (`Start AInalog.bat`), and Linux support with unified `platform_compat.py`, static guards, local `run_tests.py`, and 3-OS GitHub Actions matrix |
+| Circuit plugins | Installable sandboxed browser plugins with multiple actions, RNL 0.4 (with 0.3 compat)/instance edit proposals, reports/annotations, host validation and undoable apply, plus agent discovery/invocation via `list_plugins` / `run_plugin`; see [plugin guide](docs/circuit-plugins.md) |
 | AI integration | MCP tools and interactive resources; web chat through an explicitly authorized owner node, with models, settings, images and sessions |
 | Workspace | Rearrangeable, closable, floating panels with layout persistence |
 

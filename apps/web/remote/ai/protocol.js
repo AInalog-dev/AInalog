@@ -173,6 +173,20 @@ export function mapSpiceOwlUiPatchToCoDesign(patch) {
       ? Number(patch.revision)
       : 0;
     const actionWithRev = patchRev ? { ...data, revision: patchRev } : data;
+    if (op === 'plugin.run') {
+      const pluginId = String(data.plugin_id || data.pluginId || 'plugin');
+      const actionId = String(data.action_id || data.actionId || 'run');
+      const target = data.target && typeof data.target === 'object'
+        ? String(data.target.name || data.target.kind || '')
+        : String(data.target || '');
+      return {
+        actor: 'ai',
+        kind: 'schematic_edit',
+        title: `AI 运行插件：${pluginId} / ${actionId}`,
+        changes: [{ action: 'modified', target: target || pluginId }],
+        meta: { chipdock_action: actionWithRev },
+      };
+    }
     if (op === 'new_project' || op === 'switch_project' || op === 'load_rnl' || op === 'edit_design_vars') {
       const target = op === 'switch_project'
         ? (data.cell_id || data.project || data.library_id || 'project')
@@ -354,9 +368,16 @@ export function buildChipDockContextPrefix(active, wbCtx = null) {
   } else {
     lines.push('[AInalog 工作台上下文]');
   }
-  const vars = Array.isArray(wbCtx?.designVariables) ? wbCtx.designVariables.slice(0, 10) : [];
+  const ref = active?.entryPayload?.workspace_ref;
+  if (ref) {
+    const {library_id,cell_id,view_id,branch,base_commit,workspace_revision,design_sha256} = ref;
+    lines.push('受管工作树快照 ' + JSON.stringify({library_id,cell_id,view_id,branch,base_commit,workspace_revision,design_sha256}));
+    lines.push('操作前用 read_state 和 workspace_status 核对磁盘草稿。画布编辑取活动 read_source 原文双哈希，apply_changes 取 read_design 的库身份。共享定义改一次，查 impact。');
+  }
+  const vars = Array.isArray(wbCtx?.designVariables) ? wbCtx.designVariables : [];
   if (vars.length) {
-    lines.push(`当前设计变量：${vars.map(v => `${v.name}=${v.value}`).join(', ')}`);
+    lines.push(`当前设计变量：${vars.slice(0, 10).map(v => `${v.name}=${v.value}`).join(', ')}`
+      + (vars.length > 10 ? `（共 ${vars.length} 项，另 ${vars.length - 10} 项见 read_source）` : ''));
   }
   const st = wbCtx?.schematicStatus;
   if (st && typeof st === 'object') {
@@ -387,12 +408,42 @@ export function buildChipDockContextPrefix(active, wbCtx = null) {
   }
   const builtins = Array.isArray(wbCtx?.builtinProjects) && wbCtx.builtinProjects.length
     ? wbCtx.builtinProjects.map(p => `${p.project}(${p.label})`).join(' / ')
-    : '5t-ota(5T-OTA) / 1g-adc(1G 12-bit ADC) / rc-smoke(RC)';
+    : '5t-ota(5T-OTA) / 1g-adc(1G 12-bit ADC)';
+  const plugins = Array.isArray(wbCtx?.plugins) ? wbCtx.plugins.slice(0, 16) : [];
+  if (plugins.length) {
+    lines.push(`已安装电路插件：${plugins.map(plugin => {
+      const actions = (plugin.actions || []).slice(0, 6).map(action => {
+        const target = action.target?.selection === 'required'
+          ? `需要 ${(action.target.kinds || []).join('/') || '目标'}`
+          : '可直接运行';
+        return `${action.id}(${target})`;
+      }).join(' / ');
+      return `${plugin.id}@${plugin.version || '?'} [${actions || '无 Agent 动作'}]`;
+    }).join('；')}`);
+  }
   lines.push(`内置库快捷项：${builtins}`);
-  lines.push('提示：新建电路调 chipdock_workbench(operation="new_project")，改图调 load_rnl，改变量调 edit_design_vars，窗口调度调 manage_panels，每次改版/提交仿真/验收指标请调 log_milestone 记录大节点并用 submit_pr（或 log_milestone(..., submit_pr=true)）提交同名 PR；搭完首版 TB 请用 save_tb_ci 写成 Testbench CI 并每轮用 run_tb_ci 验收；指标退化或用户要求回退时调 list_versions / rollback_version 一键无损回档；交付报告一律输出自包含 HTML 并附上工具返回的 markdown_link（详见 skill: spiceowl-circuit-vcs-ci / chipdock-workbench-ops / chipdock-window-orchestration / chipdock-live-waveform-story / spiceowl-analog-design-loop）；切勿用 shell 探测网页状态。');
   return lines.join('\n') + '\n';
 }
 
+
+// Keep simulation identity in the editable draft even when the embedded host
+// supplies it separately. Never truncate a user's text to fit a generated hint.
+export function buildAssistanceDraft(request) {
+  const raw = typeof request === 'string' ? request : request?.prompt?.trim?.() || request?.text;
+  const prompt = typeof raw === 'string' ? raw.trim() : '';
+  const ctx = request?.context;
+  if (!prompt || ctx?.schema !== 'ic.simulation.agent-assistance.v1') return prompt;
+  const fields = ['run_id', 'host_id', 'scope', 'project', 'testbench', 'mode']
+    .filter(key => typeof ctx[key] === 'string' && ctx[key] && !prompt.includes(ctx[key]))
+    .map(key => `${key}=${JSON.stringify(ctx[key])}`);
+  const draft = `${prompt}\n\n[SpiceOwl ${fields.join(' ')}]`;
+  return fields.length && draft.length <= 24000 ? draft : prompt;
+}
+
+export function composeAgentMessage(raw, context, recap) {
+  if (context.length + recap.length + raw.length <= 24000) return context + recap + raw;
+  return context.length + raw.length <= 24000 ? context + raw : raw;
+}
 
 /** Shared projection for live errors and status snapshots after a page refresh. */
 export function agentFailureMessage(error) {

@@ -215,6 +215,7 @@ test('tokenizeVerilogALine classifies directives, keywords, builtins, operators,
 
 test('TB_PIPE_RS9_N06 full RNL closure preserves all Virtuoso subcircuit symbols and orthogonal PIPE_TOP wiring',async()=>{
   const {loadCore}=await import('../../apps/web/vendor/rnl-viewer/core/core.js');
+  const {upgradeRnlFiles03To04}=await import('../../modules/schematic/rnl-compat-upgrade.js');
   const core=await loadCore(readFileSync(new URL('../../apps/web/vendor/rnl-viewer/core/rnl_runtime_wasm.wasm',import.meta.url)));
   const realLib=JSON.parse(readFileSync(new URL('../../lib/pipetisar-real/library.json',import.meta.url),'utf8'));
   const tb=realLib.cells.find(c=>c.id==='TB_PIPE_RS9_N06');
@@ -222,7 +223,7 @@ test('TB_PIPE_RS9_N06 full RNL closure preserves all Virtuoso subcircuit symbols
   const files={};
   for(const p of view.files)files['/'+p]=readFileSync(new URL('../../'+p,import.meta.url),'utf8');
   for(const [k,v] of Object.entries(view.aliases||{}))files['/'+k]=files['/'+v];
-  const doc=core.build({entry:'/'+view.entry,files,svg:false,primitives:true});
+  const doc=core.build({entry:'/'+view.entry,files:upgradeRnlFiles03To04(files),svg:false,primitives:true});
   assert.equal(doc.failed,null);
 
   // Every single level across the 1G 12-bit ADC hierarchy must keep its Virtuoso block symbols (zero fallback defaults).

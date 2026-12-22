@@ -389,8 +389,80 @@ body.ic-dockview #app {
   grid-template-columns: clamp(210px, var(--sidebar-w, 260px), max(230px, calc(100% - 220px))) 6px minmax(0, 1fr);
   min-height: 0;
 }
-body.ic-dockview #app.sidebar-hidden { grid-template-columns: 0 0 minmax(0, 1fr); }
+body.ic-dockview #app.sidebar-hidden {
+  grid-template-columns: 0 0 minmax(0, 1fr) !important;
+  grid-template-rows: minmax(0, 1fr) !important;
+}
+body.ic-dockview #app.sidebar-hidden .sidebar,
+body.ic-dockview #app.sidebar-hidden .vsplit {
+  display: none !important;
+}
 body.ic-dockview #app .drawing { grid-column: 3; grid-row: 1; visibility: visible; min-height: 0; }
+body.ic-dockview #app.sidebar-hidden .drawing { grid-column: 3 !important; grid-row: 1 !important; visibility: visible !important; }
+body.ic-dockview[data-agent-mode="mcp"] > #page-switch { display: none !important; }
+body.ic-dockview[data-agent-mode="mcp"] #hide-sidebar { display: inline-flex !important; }
+
+/* MCP Single-Stage Companion Mode: 1 full-bleed view at a time + sleek bottom switcher */
+body.ic-studio.ic-dockview.ic-mcp-single-stage {
+  grid-template-rows: 38px minmax(0, 1fr) 40px;
+}
+body.ic-dockview.ic-mcp-single-stage #studio-dockview {
+  grid-row: 2;
+  grid-column: 1 / -1;
+}
+body.ic-dockview.ic-mcp-single-stage .dv-tabs-and-actions-container {
+  display: none !important;
+}
+body.ic-dockview #mcp-stage-dock {
+  display: none;
+}
+body.ic-dockview.ic-mcp-single-stage #mcp-stage-dock {
+  grid-row: 3;
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 10px;
+  background: var(--cd-surface, #ffffff);
+  border-top: 1px solid var(--cd-line, #d8e3dd);
+  z-index: 32;
+  overflow-x: auto;
+}
+body.ic-dockview .mcp-stage-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--cd-ink-2, #4b636b);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background .12s ease, border-color .12s ease, color .12s ease;
+}
+body.ic-dockview .mcp-stage-btn:hover {
+  background: var(--cd-surface-hover, #e8f3ee);
+  color: var(--cd-ink, #162831);
+}
+body.ic-dockview .mcp-stage-btn.is-active {
+  background: var(--cd-accent-soft, #e5f5ee);
+  border-color: var(--cd-accent-line, #a8d8c5);
+  color: var(--cd-accent-ink, #115e48);
+}
+body.ic-dockview .mcp-stage-agent-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--cd-accent, #179B78);
+  box-shadow: 0 0 0 3px rgba(23, 155, 120, 0.22);
+  flex: none;
+}
 body.ic-dockview #app.cg-showing-veriloga .drawing { display: none !important; }
 body.ic-dockview #app.cg-showing-veriloga > #studio-veriloga-content {
   grid-column: 3;
@@ -2199,6 +2271,7 @@ body.ic-solo-panel .statusbar {
 }
 
 body.ic-solo-panel #studio-dockview {
-  height: 100vh !important;
-  flex: 1 1 100% !important;
+  height: auto !important;
+  min-height: 0 !important;
+  flex: 1 1 auto !important;
 }

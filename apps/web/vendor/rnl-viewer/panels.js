@@ -7,6 +7,7 @@ import { paintSourceSelection, revealPending, refreshSource, updateSourceFilters
 import { showSelection } from "./drawing.js";
 import { selected } from "./state.js";
 import { showUnplaced } from "./unplaced.js";
+import { renderComments } from "./comments-panel.js";
 import { renderSymbol } from "./symbol.js";
 import { renderUsages } from "./usages.js";
 import { $, clamp, load, save } from "./util.js";
@@ -19,6 +20,11 @@ const hierarchyPane = $("pane-hierarchy");
 
 const SIDEBAR_MIN = 220;
 const DRAWING_MIN = 280;
+/**
+ * The side panel's width when the user has given none: 420 pixels, but not more than 45 % of a narrow window, such as
+ * an agent's browser panel (a window 700 pixels wide keeps 380 for the drawing). A width the user gave stays theirs.
+ */
+export const defaultSidebarWidth = () => Math.min(420, Math.round(window.innerWidth * 0.45));
 // a phone, narrow, or a touch screen's low, as style.css says (a low window of a mouse keeps its
 // side panel): the drawing and the side panel are two pages of the screen, and the bar at the bottom
 // switches them; the side panel shown is the panel's page
@@ -44,7 +50,7 @@ const TREE_MIN = 100;
 // All entry points (tabs, shortcuts, restore and menu) publish the same visible-pane state.
 function syncPanelCommands() {
   const shown = !app.classList.contains("sidebar-hidden");
-  for (const name of ["files", "netlist", "hierarchy", "symbol", "usages", "unplaced", "solve"]) {
+  for (const name of ["files", "netlist", "hierarchy", "symbol", "usages", "unplaced", "solve", "comments"]) {
     const tab = $(`tab-${name}`);
     setCheck(`panel-${name}`, shown && !tab.hidden && tab.getAttribute("aria-selected") === "true");
   }
@@ -74,8 +80,12 @@ function showPage() {
 /** Select a side-panel view; Solve is available in shells with a solver. */
 export function setPane(name) {
   const view =
-    name === "files" || name === "hierarchy" || name === "symbol" || name === "usages" || name === "unplaced" || (name === "solve" && !$("tab-solve").hidden) ? name : "netlist";
-  const panes = { files: $("pane-files"), netlist: netlistPane, hierarchy: hierarchyPane, symbol: $("pane-symbol"), usages: $("pane-usages"), unplaced: $("pane-unplaced"), solve: $("pane-solve") };
+    name === "files" || name === "hierarchy" || name === "symbol" || name === "usages" || name === "unplaced" || name === "comments"
+    || (name === "solve" && !$("tab-solve").hidden) ? name : "netlist";
+  const panes = {
+    files: $("pane-files"), netlist: netlistPane, hierarchy: hierarchyPane, symbol: $("pane-symbol"), usages: $("pane-usages"), unplaced: $("pane-unplaced"),
+    solve: $("pane-solve"), comments: $("pane-comments"),
+  };
   for (const [k, el] of Object.entries(panes)) {
     el.hidden = k !== view;
     $(`tab-${k}`).setAttribute("aria-selected", String(k === view));
@@ -98,6 +108,10 @@ export function setPane(name) {
     renderSymbol();
   } else if (view === "usages") {
     renderUsages();
+  } else if (view === "solve") {
+    window.dispatchEvent(new Event("solve-shown"));
+  } else if (view === "comments") {
+    renderComments();
   }
 }
 
@@ -265,7 +279,7 @@ splitter($("usage-split"), "y", 1, () => $("usage-list").getBoundingClientRect()
 
 window.addEventListener("resize", () => {
   if (upright.matches && !app.classList.contains("sidebar-hidden")) setPanelHeight(sidebar.getBoundingClientRect().height);
-  else if (!upright.matches && !onPhone()) setSidebarWidth(sidebar.getBoundingClientRect().width || load("sidebar-width", 420));
+  else if (!upright.matches && !onPhone()) setSidebarWidth(sidebar.getBoundingClientRect().width || load("sidebar-width", defaultSidebarWidth()));
   fitProblems();
   if (!hierarchyPane.hidden) setIndexHeight($("index-section").getBoundingClientRect().height);
 });
@@ -302,6 +316,7 @@ $("tab-symbol").addEventListener("click", () => setPane("symbol"));
 $("tab-usages").addEventListener("click", () => setPane("usages"));
 $("tab-unplaced").addEventListener("click", () => setPane("unplaced"));
 $("tab-solve").addEventListener("click", () => setPane("solve"));
+$("tab-comments").addEventListener("click", () => setPane("comments"));
 
 // a phone's netlist keeps its options behind a button, to leave the netlist its lines
 $("netlist-options-button").addEventListener("click", () => {

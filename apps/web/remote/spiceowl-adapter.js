@@ -309,6 +309,7 @@ export function createSpiceOwlAdapter({
           ...(payload || {}),
         };
         delete body.parent_origin;
+        if(body.workspace_ref){delete body.netlist_text;delete body.support_files;}
         if (!body.netlist_text && typeof body.text === 'string') {
           body.netlist_text = body.text;
           delete body.text;
@@ -349,6 +350,24 @@ export function createSpiceOwlAdapter({
         }
         throw err;
       }
+    },
+    async reportPluginCatalog(payload) {
+      const client = directClient();
+      if (!client || !payload || typeof payload !== 'object') return null;
+      return client.request('/api/chipdock/plugin-catalog', {
+        method: 'POST',
+        body: {schema: 'chipdock.plugin-catalog.v1', ...payload},
+        timeout: 8000,
+      });
+    },
+    async reportPluginResult(payload) {
+      const client = directClient();
+      if (!client || !payload || typeof payload !== 'object') return null;
+      return client.request('/api/chipdock/plugin-result', {
+        method: 'POST',
+        body: {schema: 'chipdock.plugin-result.v1', ...payload},
+        timeout: 8000,
+      });
     },
     async watchToggle(enabled, note) {
       const client = directClient();

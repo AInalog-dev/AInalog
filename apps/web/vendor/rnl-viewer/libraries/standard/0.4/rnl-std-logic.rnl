@@ -1,0 +1,906 @@
+/* rnl-std-logic 0.4, a package of the standard series 0.4 (16.3).
+   Gates, buffer, inverter, delay cell and D flip-flops.
+   In rnl-std-all; a file that wants it alone names it with USE-PACKAGE (16.2).
+   Coordinates are y-up; one unit is one grid step. The pins bind terminals by name (9.2.4, 11.3),
+   listed above each symbol in the standard order (inputs, outputs, vp, vn; see the README). A subcircuit
+   instance drawn with one of these symbols needs ports of these names, or terminals= on its SET-SYMBOL (11.3). */
+@RNL(type="header") {
+  @VERSION("0.4");
+  @PACKAGE(name="rnl-std-logic", version="0.4");
+}
+
+@RNL {
+  /* ---------------------------------------------------------------- gates of two and three inputs (9.2) */
+
+  /* An AND gate of two inputs: a, b, y. */
+  $AND_2INPUT = @DEFINE-SYMBOL(box=[-3, -2.4, 2, 2.4]) {
+    %a = (-3, 1) @PIN(terminal="a", direction="left");
+    %b = (-3, -1) @PIN(terminal="b", direction="left");
+    %y = (2, 0) @PIN(terminal="y", direction="right");
+    @LINE(linewidth=0.24) {(0, 1.5) (-2, 1.5) (-2, -1.5) (0, -1.5)};
+    @ARC(linewidth=0.24) {(0, 1.5) (1.5, 0) (0, -1.5)};
+    @LINE {(-3, 1) (-2, 1)};
+    @LINE {(-3, -1) (-2, -1)};
+    @LINE {(1.5, 0) (2, 0)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(-0.5, 1.85);
+  };
+
+  /* An AND gate of three inputs: a, b, c, y. */
+  $AND_3INPUT = @DEFINE-SYMBOL(box=[-3, -2.4, 2, 2.4]) {
+    %a = (-3, 1) @PIN(terminal="a", direction="left");
+    %b = (-3, 0) @PIN(terminal="b", direction="left");
+    %c = (-3, -1) @PIN(terminal="c", direction="left");
+    %y = (2, 0) @PIN(terminal="y", direction="right");
+    @LINE(linewidth=0.24) {(0, 1.5) (-2, 1.5) (-2, -1.5) (0, -1.5)};
+    @ARC(linewidth=0.24) {(0, 1.5) (1.5, 0) (0, -1.5)};
+    @LINE {(-3, 1) (-2, 1)};
+    @LINE {(-3, 0) (-2, 0)};
+    @LINE {(-3, -1) (-2, -1)};
+    @LINE {(1.5, 0) (2, 0)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(-0.5, 1.85);
+  };
+
+  /* A NAND gate of two inputs: a, b, y. */
+  $NAND_2INPUT = @DEFINE-SYMBOL(box=[-3, -2.4, 3, 2.4]) {
+    %a = (-3, 1) @PIN(terminal="a", direction="left");
+    %b = (-3, -1) @PIN(terminal="b", direction="left");
+    %y = (3, 0) @PIN(terminal="y", direction="right");
+    @LINE(linewidth=0.24) {(0, 1.5) (-2, 1.5) (-2, -1.5) (0, -1.5)};
+    @ARC(linewidth=0.24) {(0, 1.5) (1.5, 0) (0, -1.5)};
+    (2.05, 0) @CIRCLE(radius=0.3375, linewidth=0.24);
+    @LINE {(-3, 1) (-2, 1)};
+    @LINE {(-3, -1) (-2, -1)};
+    @LINE {(2.3875, 0) (3, 0)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(0, 1.85);
+  };
+
+  /* A NAND gate of three inputs: a, b, c, y. */
+  $NAND_3INPUT = @DEFINE-SYMBOL(box=[-3, -2.4, 3, 2.4]) {
+    %a = (-3, 1) @PIN(terminal="a", direction="left");
+    %b = (-3, 0) @PIN(terminal="b", direction="left");
+    %c = (-3, -1) @PIN(terminal="c", direction="left");
+    %y = (3, 0) @PIN(terminal="y", direction="right");
+    @LINE(linewidth=0.24) {(0, 1.5) (-2, 1.5) (-2, -1.5) (0, -1.5)};
+    @ARC(linewidth=0.24) {(0, 1.5) (1.5, 0) (0, -1.5)};
+    (2.05, 0) @CIRCLE(radius=0.3375, linewidth=0.24);
+    @LINE {(-3, 1) (-2, 1)};
+    @LINE {(-3, 0) (-2, 0)};
+    @LINE {(-3, -1) (-2, -1)};
+    @LINE {(2.3875, 0) (3, 0)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(0, 1.85);
+  };
+
+  /* An OR gate of two inputs: a, b, y. */
+  $OR_2INPUT = @DEFINE-SYMBOL(box=[-3, -2.4, 2, 2.4]) {
+    %a = (-3, 1) @PIN(terminal="a", direction="left");
+    %b = (-3, -1) @PIN(terminal="b", direction="left");
+    %y = (2, 0) @PIN(terminal="y", direction="right");
+    @ARC(linewidth=0.24, cap="round") {(-2, 1.78) (-1.25, 0) (-2, -1.78)};
+    @ARC(linewidth=0.24, cap="round") {(-2, 1.78) (0.03, 1.18) (1.58, 0)};
+    @ARC(linewidth=0.24, cap="round") {(-2, -1.78) (0.03, -1.18) (1.58, 0)};
+    @LINE {(-3, 1) (-1.4599, 1)};
+    @LINE {(-3, -1) (-1.4599, -1)};
+    @LINE {(1.58, 0) (2, 0)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(-0.5, 2.15);
+  };
+
+  /* An OR gate of three inputs: a, b, c, y. */
+  $OR_3INPUT = @DEFINE-SYMBOL(box=[-3, -2.4, 2, 2.4]) {
+    %a = (-3, 1) @PIN(terminal="a", direction="left");
+    %b = (-3, 0) @PIN(terminal="b", direction="left");
+    %c = (-3, -1) @PIN(terminal="c", direction="left");
+    %y = (2, 0) @PIN(terminal="y", direction="right");
+    @ARC(linewidth=0.24, cap="round") {(-2, 1.78) (-1.25, 0) (-2, -1.78)};
+    @ARC(linewidth=0.24, cap="round") {(-2, 1.78) (0.03, 1.18) (1.58, 0)};
+    @ARC(linewidth=0.24, cap="round") {(-2, -1.78) (0.03, -1.18) (1.58, 0)};
+    @LINE {(-3, 1) (-1.4599, 1)};
+    @LINE {(-3, 0) (-1.25, 0)};
+    @LINE {(-3, -1) (-1.4599, -1)};
+    @LINE {(1.58, 0) (2, 0)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(-0.5, 2.15);
+  };
+
+  /* A NOR gate of two inputs: a, b, y. */
+  $NOR_2INPUT = @DEFINE-SYMBOL(box=[-3, -2.4, 3, 2.4]) {
+    %a = (-3, 1) @PIN(terminal="a", direction="left");
+    %b = (-3, -1) @PIN(terminal="b", direction="left");
+    %y = (3, 0) @PIN(terminal="y", direction="right");
+    @ARC(linewidth=0.24, cap="round") {(-2, 1.78) (-1.25, 0) (-2, -1.78)};
+    @ARC(linewidth=0.24, cap="round") {(-2, 1.78) (0.03, 1.18) (1.58, 0)};
+    @ARC(linewidth=0.24, cap="round") {(-2, -1.78) (0.03, -1.18) (1.58, 0)};
+    (2, 0) @CIRCLE(radius=0.3375, linewidth=0.24);
+    @LINE {(-3, 1) (-1.4599, 1)};
+    @LINE {(-3, -1) (-1.4599, -1)};
+    @LINE {(2.3375, 0) (3, 0)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(0, 2.15);
+  };
+
+  /* A NOR gate of three inputs: a, b, c, y. */
+  $NOR_3INPUT = @DEFINE-SYMBOL(box=[-3, -2.4, 3, 2.4]) {
+    %a = (-3, 1) @PIN(terminal="a", direction="left");
+    %b = (-3, 0) @PIN(terminal="b", direction="left");
+    %c = (-3, -1) @PIN(terminal="c", direction="left");
+    %y = (3, 0) @PIN(terminal="y", direction="right");
+    @ARC(linewidth=0.24, cap="round") {(-2, 1.78) (-1.25, 0) (-2, -1.78)};
+    @ARC(linewidth=0.24, cap="round") {(-2, 1.78) (0.03, 1.18) (1.58, 0)};
+    @ARC(linewidth=0.24, cap="round") {(-2, -1.78) (0.03, -1.18) (1.58, 0)};
+    (2, 0) @CIRCLE(radius=0.3375, linewidth=0.24);
+    @LINE {(-3, 1) (-1.4599, 1)};
+    @LINE {(-3, 0) (-1.25, 0)};
+    @LINE {(-3, -1) (-1.4599, -1)};
+    @LINE {(2.3375, 0) (3, 0)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(0, 2.15);
+  };
+
+  /* An XOR gate of two inputs: a, b, y. */
+  $XOR_2INPUT = @DEFINE-SYMBOL(box=[-3, -2.4, 3, 2.4]) {
+    %a = (-3, 1) @PIN(terminal="a", direction="left");
+    %b = (-3, -1) @PIN(terminal="b", direction="left");
+    %y = (3, 0) @PIN(terminal="y", direction="right");
+    @ARC(linewidth=0.24, cap="round") {(-1.35, 1.78) (-0.6, 0) (-1.35, -1.78)};
+    @ARC(linewidth=0.24, cap="round") {(-1.35, 1.78) (0.68, 1.18) (2.23, 0)};
+    @ARC(linewidth=0.24, cap="round") {(-1.35, -1.78) (0.68, -1.18) (2.23, 0)};
+    @ARC(linewidth=0.24) {(-2, 1.78) (-1.25, 0) (-2, -1.78)};
+    @LINE {(-3, 1) (-1.4599, 1)};
+    @LINE {(-3, -1) (-1.4599, -1)};
+    @LINE {(2.23, 0) (3, 0)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(0, 2.15);
+  };
+
+  /* An XOR gate of three inputs: a, b, c, y. */
+  $XOR_3INPUT = @DEFINE-SYMBOL(box=[-3, -2.4, 3, 2.4]) {
+    %a = (-3, 1) @PIN(terminal="a", direction="left");
+    %b = (-3, 0) @PIN(terminal="b", direction="left");
+    %c = (-3, -1) @PIN(terminal="c", direction="left");
+    %y = (3, 0) @PIN(terminal="y", direction="right");
+    @ARC(linewidth=0.24, cap="round") {(-1.35, 1.78) (-0.6, 0) (-1.35, -1.78)};
+    @ARC(linewidth=0.24, cap="round") {(-1.35, 1.78) (0.68, 1.18) (2.23, 0)};
+    @ARC(linewidth=0.24, cap="round") {(-1.35, -1.78) (0.68, -1.18) (2.23, 0)};
+    @ARC(linewidth=0.24) {(-2, 1.78) (-1.25, 0) (-2, -1.78)};
+    @LINE {(-3, 1) (-1.4599, 1)};
+    @LINE {(-3, 0) (-1.25, 0)};
+    @LINE {(-3, -1) (-1.4599, -1)};
+    @LINE {(2.23, 0) (3, 0)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(0, 2.15);
+  };
+
+  /* An XNOR gate of two inputs: a, b, y. */
+  $XNOR_2INPUT = @DEFINE-SYMBOL(box=[-3, -2.4, 4, 2.4]) {
+    %a = (-3, 1) @PIN(terminal="a", direction="left");
+    %b = (-3, -1) @PIN(terminal="b", direction="left");
+    %y = (4, 0) @PIN(terminal="y", direction="right");
+    @ARC(linewidth=0.24, cap="round") {(-1.35, 1.78) (-0.6, 0) (-1.35, -1.78)};
+    @ARC(linewidth=0.24, cap="round") {(-1.35, 1.78) (0.68, 1.18) (2.23, 0)};
+    @ARC(linewidth=0.24, cap="round") {(-1.35, -1.78) (0.68, -1.18) (2.23, 0)};
+    @ARC(linewidth=0.24) {(-2, 1.78) (-1.25, 0) (-2, -1.78)};
+    (2.65, 0) @CIRCLE(radius=0.3375, linewidth=0.24);
+    @LINE {(-3, 1) (-1.4599, 1)};
+    @LINE {(-3, -1) (-1.4599, -1)};
+    @LINE {(2.9875, 0) (4, 0)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(0.5, 2.15);
+  };
+
+  /* An XNOR gate of three inputs: a, b, c, y. */
+  $XNOR_3INPUT = @DEFINE-SYMBOL(box=[-3, -2.4, 4, 2.4]) {
+    %a = (-3, 1) @PIN(terminal="a", direction="left");
+    %b = (-3, 0) @PIN(terminal="b", direction="left");
+    %c = (-3, -1) @PIN(terminal="c", direction="left");
+    %y = (4, 0) @PIN(terminal="y", direction="right");
+    @ARC(linewidth=0.24, cap="round") {(-1.35, 1.78) (-0.6, 0) (-1.35, -1.78)};
+    @ARC(linewidth=0.24, cap="round") {(-1.35, 1.78) (0.68, 1.18) (2.23, 0)};
+    @ARC(linewidth=0.24, cap="round") {(-1.35, -1.78) (0.68, -1.18) (2.23, 0)};
+    @ARC(linewidth=0.24) {(-2, 1.78) (-1.25, 0) (-2, -1.78)};
+    (2.65, 0) @CIRCLE(radius=0.3375, linewidth=0.24);
+    @LINE {(-3, 1) (-1.4599, 1)};
+    @LINE {(-3, 0) (-1.25, 0)};
+    @LINE {(-3, -1) (-1.4599, -1)};
+    @LINE {(2.9875, 0) (4, 0)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(0.5, 2.15);
+  };
+
+  /* ---------------------------------------------------------------- gates of four inputs, on integer grid points */
+
+  /* An AND gate of four inputs on integer grid points: a, b, c, d, y. */
+  $AND_4INPUT = @DEFINE-SYMBOL(box=[-3, -2.4, 2, 2.4]) {
+    %a = (-3, 2) @PIN(terminal="a", direction="left");
+    %b = (-3, 1) @PIN(terminal="b", direction="left");
+    %c = (-3, -1) @PIN(terminal="c", direction="left");
+    %d = (-3, -2) @PIN(terminal="d", direction="left");
+    %y = (2, 0) @PIN(terminal="y", direction="right");
+    @LINE(linewidth=0.24) {(0, 1.5) (-2, 1.5) (-2, -1.5) (0, -1.5)};
+    @ARC(linewidth=0.24) {(0, 1.5) (1.5, 0) (0, -1.5)};
+    @LINE {(-3, 2) (-2, 2)};
+    @LINE {(-3, 1) (-2, 1)};
+    @LINE {(-3, -1) (-2, -1)};
+    @LINE {(-3, -2) (-2, -2)};
+    @LINE(linewidth=0.24) {(-2, 2) (-2, 1.5)};
+    @LINE(linewidth=0.24) {(-2, -1.5) (-2, -2)};
+    @LINE {(1.5, 0) (2, 0)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(-0.5, 1.85);
+  };
+
+  /* A NAND gate of four inputs on integer grid points: a, b, c, d, y. */
+  $NAND_4INPUT = @DEFINE-SYMBOL(box=[-3, -2.4, 3, 2.4]) {
+    %a = (-3, 2) @PIN(terminal="a", direction="left");
+    %b = (-3, 1) @PIN(terminal="b", direction="left");
+    %c = (-3, -1) @PIN(terminal="c", direction="left");
+    %d = (-3, -2) @PIN(terminal="d", direction="left");
+    %y = (3, 0) @PIN(terminal="y", direction="right");
+    @LINE(linewidth=0.24) {(0, 1.5) (-2, 1.5) (-2, -1.5) (0, -1.5)};
+    @ARC(linewidth=0.24) {(0, 1.5) (1.5, 0) (0, -1.5)};
+    (2.05, 0) @CIRCLE(radius=0.3375, linewidth=0.24);
+    @LINE {(-3, 2) (-2, 2)};
+    @LINE {(-3, 1) (-2, 1)};
+    @LINE {(-3, -1) (-2, -1)};
+    @LINE {(-3, -2) (-2, -2)};
+    @LINE(linewidth=0.24) {(-2, 2) (-2, 1.5)};
+    @LINE(linewidth=0.24) {(-2, -1.5) (-2, -2)};
+    @LINE {(2.3875, 0) (3, 0)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(0, 1.85);
+  };
+
+  /* An OR gate of four inputs on integer grid points: a, b, c, d, y. */
+  $OR_4INPUT = @DEFINE-SYMBOL(box=[-3, -2.4, 2, 2.4]) {
+    %a = (-3, 2) @PIN(terminal="a", direction="left");
+    %b = (-3, 1) @PIN(terminal="b", direction="left");
+    %c = (-3, -1) @PIN(terminal="c", direction="left");
+    %d = (-3, -2) @PIN(terminal="d", direction="left");
+    %y = (2, 0) @PIN(terminal="y", direction="right");
+    @ARC(linewidth=0.24, cap="round") {(-2, 1.78) (-1.25, 0) (-2, -1.78)};
+    @ARC(linewidth=0.24, cap="round") {(-2, 1.78) (0.03, 1.18) (1.58, 0)};
+    @ARC(linewidth=0.24, cap="round") {(-2, -1.78) (0.03, -1.18) (1.58, 0)};
+    @LINE {(-3, 2) (-2, 2)};
+    @LINE {(-3, 1) (-1.4599, 1)};
+    @LINE {(-3, -1) (-1.4599, -1)};
+    @LINE {(-3, -2) (-2, -2)};
+    @LINE(linewidth=0.24, cap="round") {(-2, 2) (-2, 1.78)};
+    @LINE(linewidth=0.24, cap="round") {(-2, -1.78) (-2, -2)};
+    @LINE {(1.58, 0) (2, 0)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(-0.5, 2.15);
+  };
+
+  /* A NOR gate of four inputs on integer grid points: a, b, c, d, y. */
+  $NOR_4INPUT = @DEFINE-SYMBOL(box=[-3, -2.4, 3, 2.4]) {
+    %a = (-3, 2) @PIN(terminal="a", direction="left");
+    %b = (-3, 1) @PIN(terminal="b", direction="left");
+    %c = (-3, -1) @PIN(terminal="c", direction="left");
+    %d = (-3, -2) @PIN(terminal="d", direction="left");
+    %y = (3, 0) @PIN(terminal="y", direction="right");
+    @ARC(linewidth=0.24, cap="round") {(-2, 1.78) (-1.25, 0) (-2, -1.78)};
+    @ARC(linewidth=0.24, cap="round") {(-2, 1.78) (0.03, 1.18) (1.58, 0)};
+    @ARC(linewidth=0.24, cap="round") {(-2, -1.78) (0.03, -1.18) (1.58, 0)};
+    (2, 0) @CIRCLE(radius=0.3375, linewidth=0.24);
+    @LINE {(-3, 2) (-2, 2)};
+    @LINE {(-3, 1) (-1.4599, 1)};
+    @LINE {(-3, -1) (-1.4599, -1)};
+    @LINE {(-3, -2) (-2, -2)};
+    @LINE(linewidth=0.24, cap="round") {(-2, 2) (-2, 1.78)};
+    @LINE(linewidth=0.24, cap="round") {(-2, -1.78) (-2, -2)};
+    @LINE {(2.3375, 0) (3, 0)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(0, 2.15);
+  };
+
+  /* An XOR gate of four inputs on integer grid points: a, b, c, d, y. */
+  $XOR_4INPUT = @DEFINE-SYMBOL(box=[-3, -2.4, 3, 2.4]) {
+    %a = (-3, 2) @PIN(terminal="a", direction="left");
+    %b = (-3, 1) @PIN(terminal="b", direction="left");
+    %c = (-3, -1) @PIN(terminal="c", direction="left");
+    %d = (-3, -2) @PIN(terminal="d", direction="left");
+    %y = (3, 0) @PIN(terminal="y", direction="right");
+    @ARC(linewidth=0.24, cap="round") {(-1.35, 1.78) (-0.6, 0) (-1.35, -1.78)};
+    @ARC(linewidth=0.24, cap="round") {(-1.35, 1.78) (0.68, 1.18) (2.23, 0)};
+    @ARC(linewidth=0.24, cap="round") {(-1.35, -1.78) (0.68, -1.18) (2.23, 0)};
+    @ARC(linewidth=0.24) {(-2, 1.78) (-1.25, 0) (-2, -1.78)};
+    @LINE {(-3, 2) (-2, 2)};
+    @LINE {(-3, 1) (-1.4599, 1)};
+    @LINE {(-3, -1) (-1.4599, -1)};
+    @LINE {(-3, -2) (-2, -2)};
+    @LINE(linewidth=0.24, cap="round") {(-2, 2) (-2, 1.78)};
+    @LINE(linewidth=0.24, cap="round") {(-2, -1.78) (-2, -2)};
+    @LINE {(2.23, 0) (3, 0)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(0, 2.15);
+  };
+
+  /* An XNOR gate of four inputs on integer grid points: a, b, c, d, y. */
+  $XNOR_4INPUT = @DEFINE-SYMBOL(box=[-3, -2.4, 4, 2.4]) {
+    %a = (-3, 2) @PIN(terminal="a", direction="left");
+    %b = (-3, 1) @PIN(terminal="b", direction="left");
+    %c = (-3, -1) @PIN(terminal="c", direction="left");
+    %d = (-3, -2) @PIN(terminal="d", direction="left");
+    %y = (4, 0) @PIN(terminal="y", direction="right");
+    @ARC(linewidth=0.24, cap="round") {(-1.35, 1.78) (-0.6, 0) (-1.35, -1.78)};
+    @ARC(linewidth=0.24, cap="round") {(-1.35, 1.78) (0.68, 1.18) (2.23, 0)};
+    @ARC(linewidth=0.24, cap="round") {(-1.35, -1.78) (0.68, -1.18) (2.23, 0)};
+    @ARC(linewidth=0.24) {(-2, 1.78) (-1.25, 0) (-2, -1.78)};
+    (2.65, 0) @CIRCLE(radius=0.3375, linewidth=0.24);
+    @LINE {(-3, 2) (-2, 2)};
+    @LINE {(-3, 1) (-1.4599, 1)};
+    @LINE {(-3, -1) (-1.4599, -1)};
+    @LINE {(-3, -2) (-2, -2)};
+    @LINE(linewidth=0.24, cap="round") {(-2, 2) (-2, 1.78)};
+    @LINE(linewidth=0.24, cap="round") {(-2, -1.78) (-2, -2)};
+    @LINE {(2.9875, 0) (4, 0)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(0.5, 2.15);
+  };
+
+  /* ---------------------------------------------------------------- buffer, inverter, delay cell and D flip-flops */
+
+  /* A buffer: a, y. */
+  $BUFFER = @DEFINE-SYMBOL(box=[-3, -2.4, 1, 2.4]) {
+    %a = (-3, 0) @PIN(terminal="a", direction="left");
+    %y = (1, 0) @PIN(terminal="y", direction="right");
+    @LINE {(-3, 0) (-2, 0)};
+    @LINE(linewidth=0.24) {(0.375, 0) (-2, -1.4999) (-2, 1.375) (0.375, 0)};
+    @LINE {(0.375, 0) (1, 0)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(-1, 1.7);
+  };
+
+  /* An inverter (a NOT gate): a, y. */
+  $INVERTER = @DEFINE-SYMBOL(box=[-3, -2.4, 2, 2.4]) {
+    %a = (-3, 0) @PIN(terminal="a", direction="left");
+    %y = (2, 0) @PIN(terminal="y", direction="right");
+    @LINE {(-3, 0) (-2, 0)};
+    @LINE(linewidth=0.24) {(0.3751, 0) (-2, 1.5) (-2, -1.3748) (0.3751, 0)};
+    (0.7522, -0.001) @CIRCLE(radius=0.375, linewidth=0.24);
+    @LINE {(1.1272, 0) (2, 0)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(-0.5, 1.85);
+  };
+
+  /* A delay cell: a, y. */
+  $DELAY_CELL = @DEFINE-SYMBOL(box=[-4, -2.4, 4, 2.4]) {
+    %a = (-4, 0) @PIN(terminal="a", direction="left");
+    %y = (4, 0) @PIN(terminal="y", direction="right");
+    @LINE {(-4, 0) (-2.4, 0)};
+    @LINE(linewidth=0.24) {(-2.4, 1.2) (2.4, 1.2) (2.4, -1.2) (-2.4, -1.2) (-2.4, 1.2)};
+    @LINE {(2.4, 0) (4, 0)};
+    ? @TEXT("\Delta\textit{T}", key="formula", halign="middle", valign="middle", size=1.2, fix_rotate=true) => @PLACE(0, 0);
+    ? @TEXT("${name}", key="name", halign="middle", fix_rotate=true) => @PLACE(0, 1.55);
+  };
+
+  /* A D flip-flop with the output Q and its complement: d, ck, q, qb. */
+  $D_FLIP_FLOP = @DEFINE-SYMBOL(box=[-4, -2.7, 4, 2.7]) {
+    %d = (-4, 1) @PIN(terminal="d", direction="left");
+    %ck = (-4, -1) @PIN(terminal="ck", direction="left");
+    %q = (4, 1) @PIN(terminal="q", direction="right");
+    %qb = (4, -1) @PIN(terminal="qb", direction="right");
+    @LINE {(-4, 1) (-2.5001, 1)};
+    @LINE {(-4, -1) (-2.5001, -1)};
+    @LINE(linewidth=0.24) {(-2.5001, 2.5) (2.5001, 2.5) (2.5001, -2.5) (-2.5001, -2.5) (-2.5001, 2.5)};
+    @LINE {(2.5001, 1) (4, 1)};
+    @LINE {(2.5001, -1) (4, -1)};
+    (-2.1, 1) @TEXT("D", halign="start", valign="middle", size=1.03, bold=true, italic=true);
+    (-2.1, -1) @TEXT("CK", halign="start", valign="middle", size=1.03, bold=true, italic=true);
+    (2.1, 1) @TEXT("Q", halign="end", valign="middle", size=1.03, bold=true, italic=true);
+    (2.1, -1) @TEXT("\overline{Q}", halign="end", valign="middle", size=1.03, bold=true, italic=true);
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(0, 2.85);
+  };
+
+  /* A D flip-flop with the output Q only: d, ck, q. */
+  $D_FLIP_FLOP_Q_ONLY = @DEFINE-SYMBOL(box=[-4, -2.7, 4, 2.7]) {
+    %d = (-4, 1) @PIN(terminal="d", direction="left");
+    %ck = (-4, -1) @PIN(terminal="ck", direction="left");
+    %q = (4, 0) @PIN(terminal="q", direction="right");
+    @LINE {(-4, 1) (-2.5001, 1)};
+    @LINE {(-4, -1) (-2.5001, -1)};
+    @LINE(linewidth=0.24) {(-2.5001, 2.5) (2.5001, 2.5) (2.5001, -2.5) (-2.5001, -2.5) (-2.5001, 2.5)};
+    @LINE {(2.5001, 0) (4, 0)};
+    (-2.1, 1) @TEXT("D", halign="start", valign="middle", size=1.03, bold=true, italic=true);
+    (-2.1, -1) @TEXT("CK", halign="start", valign="middle", size=1.03, bold=true, italic=true);
+    (2.1, 0) @TEXT("Q", halign="end", valign="middle", size=1.03, bold=true, italic=true);
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(0, 2.85);
+  };
+
+  /* A D flip-flop with a reset: d, ck, rst, q, qb. */
+  $D_FLIP_FLOP_WITH_RESET = @DEFINE-SYMBOL(box=[-4, -5, 4, 2.7]) {
+    %d = (-4, 1) @PIN(terminal="d", direction="left");
+    %ck = (-4, -1) @PIN(terminal="ck", direction="left");
+    %rst = (0, -5) @PIN(terminal="rst", direction="down");
+    %q = (4, 1) @PIN(terminal="q", direction="right");
+    %qb = (4, -1) @PIN(terminal="qb", direction="right");
+    @LINE {(-4, 1) (-2.5001, 1)};
+    @LINE {(-4, -1) (-2.5001, -1)};
+    @LINE(linewidth=0.24) {(-2.5001, 2.5) (2.5001, 2.5) (2.5001, -3.5) (-2.5001, -3.5) (-2.5001, 2.5)};
+    @LINE {(2.5001, 1) (4, 1)};
+    @LINE {(2.5001, -1) (4, -1)};
+    @LINE {(0, -3.5) (0, -5)};
+    (-2.1, 1) @TEXT("D", halign="start", valign="middle", size=1.03, bold=true, italic=true);
+    (-2.1, -1) @TEXT("CK", halign="start", valign="middle", size=1.03, bold=true, italic=true);
+    (0, -3.1) @TEXT("RST", halign="middle", valign="bottom", size=1.03, bold=true, italic=true);
+    (2.1, 1) @TEXT("Q", halign="end", valign="middle", size=1.03, bold=true, italic=true);
+    (2.1, -1) @TEXT("\overline{Q}", halign="end", valign="middle", size=1.03, bold=true, italic=true);
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(0, 2.85);
+  };
+
+  /* ---------------------------------------------------------------- *_SUPPLY variants with integer-grid vp and vn */
+
+  /* An AND gate of 2 inputs with supply pins: a, b, y, vp, vn. */
+  $AND_2INPUT_SUPPLY = @DEFINE-SYMBOL(box=[-2, -3, 3, 3]) {
+    %a = (-2, 1) @PIN(terminal="a", direction="left");
+    %b = (-2, -1) @PIN(terminal="b", direction="left");
+    %y = (3, 0) @PIN(terminal="y", direction="right");
+    %vp = (0, 3) @PIN(terminal="vp", direction="up");
+    %vn = (0, -3) @PIN(terminal="vn", direction="down");
+    @LINE(linewidth=0.24) {(1, 1.5) (-1, 1.5) (-1, -1.5) (1, -1.5)};
+    @ARC(linewidth=0.24) {(1, 1.5) (2.5, 0) (1, -1.5)};
+    @LINE {(-2, 1) (-1, 1)};
+    @LINE {(-2, -1) (-1, -1)};
+    @LINE {(2.5, 0) (3, 0)};
+    @LINE {(0, 1.5) (0, 3)};
+    @LINE {(0, -1.5) (0, -3)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(2.1, 2);
+  };
+
+  /* An AND gate of 3 inputs with supply pins: a, b, c, y, vp, vn. */
+  $AND_3INPUT_SUPPLY = @DEFINE-SYMBOL(box=[-2, -3, 3, 3]) {
+    %a = (-2, 1) @PIN(terminal="a", direction="left");
+    %b = (-2, 0) @PIN(terminal="b", direction="left");
+    %c = (-2, -1) @PIN(terminal="c", direction="left");
+    %y = (3, 0) @PIN(terminal="y", direction="right");
+    %vp = (0, 3) @PIN(terminal="vp", direction="up");
+    %vn = (0, -3) @PIN(terminal="vn", direction="down");
+    @LINE(linewidth=0.24) {(1, 1.5) (-1, 1.5) (-1, -1.5) (1, -1.5)};
+    @ARC(linewidth=0.24) {(1, 1.5) (2.5, 0) (1, -1.5)};
+    @LINE {(-2, 1) (-1, 1)};
+    @LINE {(-2, 0) (-1, 0)};
+    @LINE {(-2, -1) (-1, -1)};
+    @LINE {(2.5, 0) (3, 0)};
+    @LINE {(0, 1.5) (0, 3)};
+    @LINE {(0, -1.5) (0, -3)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(2.1, 2);
+  };
+
+  /* An AND gate of 4 inputs with supply pins: a, b, c, d, y, vp, vn. */
+  $AND_4INPUT_SUPPLY = @DEFINE-SYMBOL(box=[-2, -3, 3, 3]) {
+    %a = (-2, 2) @PIN(terminal="a", direction="left");
+    %b = (-2, 1) @PIN(terminal="b", direction="left");
+    %c = (-2, -1) @PIN(terminal="c", direction="left");
+    %d = (-2, -2) @PIN(terminal="d", direction="left");
+    %y = (3, 0) @PIN(terminal="y", direction="right");
+    %vp = (0, 3) @PIN(terminal="vp", direction="up");
+    %vn = (0, -3) @PIN(terminal="vn", direction="down");
+    @LINE(linewidth=0.24) {(1, 1.5) (-1, 1.5) (-1, -1.5) (1, -1.5)};
+    @ARC(linewidth=0.24) {(1, 1.5) (2.5, 0) (1, -1.5)};
+    @LINE {(-2, 2) (-1, 2)};
+    @LINE {(-2, 1) (-1, 1)};
+    @LINE {(-2, -1) (-1, -1)};
+    @LINE {(-2, -2) (-1, -2)};
+    @LINE(linewidth=0.24) {(-1, 2) (-1, 1.5)};
+    @LINE(linewidth=0.24) {(-1, -1.5) (-1, -2)};
+    @LINE {(2.5, 0) (3, 0)};
+    @LINE {(0, 1.5) (0, 3)};
+    @LINE {(0, -1.5) (0, -3)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(2.1, 2);
+  };
+
+  /* A NAND gate of 2 inputs with supply pins: a, b, y, vp, vn. */
+  $NAND_2INPUT_SUPPLY = @DEFINE-SYMBOL(box=[-2, -3, 4, 3]) {
+    %a = (-2, 1) @PIN(terminal="a", direction="left");
+    %b = (-2, -1) @PIN(terminal="b", direction="left");
+    %y = (4, 0) @PIN(terminal="y", direction="right");
+    %vp = (0, 3) @PIN(terminal="vp", direction="up");
+    %vn = (0, -3) @PIN(terminal="vn", direction="down");
+    @LINE(linewidth=0.24) {(1, 1.5) (-1, 1.5) (-1, -1.5) (1, -1.5)};
+    @ARC(linewidth=0.24) {(1, 1.5) (2.5, 0) (1, -1.5)};
+    (3.05, 0) @CIRCLE(radius=0.3375, linewidth=0.24);
+    @LINE {(-2, 1) (-1, 1)};
+    @LINE {(-2, -1) (-1, -1)};
+    @LINE {(3.3875, 0) (4, 0)};
+    @LINE {(0, 1.5) (0, 3)};
+    @LINE {(0, -1.5) (0, -3)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(2.1, 2);
+  };
+
+  /* A NAND gate of 3 inputs with supply pins: a, b, c, y, vp, vn. */
+  $NAND_3INPUT_SUPPLY = @DEFINE-SYMBOL(box=[-2, -3, 4, 3]) {
+    %a = (-2, 1) @PIN(terminal="a", direction="left");
+    %b = (-2, 0) @PIN(terminal="b", direction="left");
+    %c = (-2, -1) @PIN(terminal="c", direction="left");
+    %y = (4, 0) @PIN(terminal="y", direction="right");
+    %vp = (0, 3) @PIN(terminal="vp", direction="up");
+    %vn = (0, -3) @PIN(terminal="vn", direction="down");
+    @LINE(linewidth=0.24) {(1, 1.5) (-1, 1.5) (-1, -1.5) (1, -1.5)};
+    @ARC(linewidth=0.24) {(1, 1.5) (2.5, 0) (1, -1.5)};
+    (3.05, 0) @CIRCLE(radius=0.3375, linewidth=0.24);
+    @LINE {(-2, 1) (-1, 1)};
+    @LINE {(-2, 0) (-1, 0)};
+    @LINE {(-2, -1) (-1, -1)};
+    @LINE {(3.3875, 0) (4, 0)};
+    @LINE {(0, 1.5) (0, 3)};
+    @LINE {(0, -1.5) (0, -3)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(2.1, 2);
+  };
+
+  /* A NAND gate of 4 inputs with supply pins: a, b, c, d, y, vp, vn. */
+  $NAND_4INPUT_SUPPLY = @DEFINE-SYMBOL(box=[-2, -3, 4, 3]) {
+    %a = (-2, 2) @PIN(terminal="a", direction="left");
+    %b = (-2, 1) @PIN(terminal="b", direction="left");
+    %c = (-2, -1) @PIN(terminal="c", direction="left");
+    %d = (-2, -2) @PIN(terminal="d", direction="left");
+    %y = (4, 0) @PIN(terminal="y", direction="right");
+    %vp = (0, 3) @PIN(terminal="vp", direction="up");
+    %vn = (0, -3) @PIN(terminal="vn", direction="down");
+    @LINE(linewidth=0.24) {(1, 1.5) (-1, 1.5) (-1, -1.5) (1, -1.5)};
+    @ARC(linewidth=0.24) {(1, 1.5) (2.5, 0) (1, -1.5)};
+    (3.05, 0) @CIRCLE(radius=0.3375, linewidth=0.24);
+    @LINE {(-2, 2) (-1, 2)};
+    @LINE {(-2, 1) (-1, 1)};
+    @LINE {(-2, -1) (-1, -1)};
+    @LINE {(-2, -2) (-1, -2)};
+    @LINE(linewidth=0.24) {(-1, 2) (-1, 1.5)};
+    @LINE(linewidth=0.24) {(-1, -1.5) (-1, -2)};
+    @LINE {(3.3875, 0) (4, 0)};
+    @LINE {(0, 1.5) (0, 3)};
+    @LINE {(0, -1.5) (0, -3)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(2.1, 2);
+  };
+
+  /* An OR gate of 2 inputs with supply pins: a, b, y, vp, vn. */
+  $OR_2INPUT_SUPPLY = @DEFINE-SYMBOL(box=[-2, -3, 3, 3]) {
+    %a = (-2, 1) @PIN(terminal="a", direction="left");
+    %b = (-2, -1) @PIN(terminal="b", direction="left");
+    %y = (3, 0) @PIN(terminal="y", direction="right");
+    %vp = (0, 3) @PIN(terminal="vp", direction="up");
+    %vn = (0, -3) @PIN(terminal="vn", direction="down");
+    @ARC(linewidth=0.24, cap="round") {(-1, 1.78) (-0.25, 0) (-1, -1.78)};
+    @ARC(linewidth=0.24, cap="round") {(-1, 1.78) (1.03, 1.18) (2.58, 0)};
+    @ARC(linewidth=0.24, cap="round") {(-1, -1.78) (1.03, -1.18) (2.58, 0)};
+    @LINE {(-2, 1) (-0.4599, 1)};
+    @LINE {(-2, -1) (-0.4599, -1)};
+    @LINE {(2.58, 0) (3, 0)};
+    @LINE {(0, 1.589) (0, 3)};
+    @LINE {(0, -1.589) (0, -3)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(2.1, 2);
+  };
+
+  /* An OR gate of 3 inputs with supply pins: a, b, c, y, vp, vn. */
+  $OR_3INPUT_SUPPLY = @DEFINE-SYMBOL(box=[-2, -3, 3, 3]) {
+    %a = (-2, 1) @PIN(terminal="a", direction="left");
+    %b = (-2, 0) @PIN(terminal="b", direction="left");
+    %c = (-2, -1) @PIN(terminal="c", direction="left");
+    %y = (3, 0) @PIN(terminal="y", direction="right");
+    %vp = (0, 3) @PIN(terminal="vp", direction="up");
+    %vn = (0, -3) @PIN(terminal="vn", direction="down");
+    @ARC(linewidth=0.24, cap="round") {(-1, 1.78) (-0.25, 0) (-1, -1.78)};
+    @ARC(linewidth=0.24, cap="round") {(-1, 1.78) (1.03, 1.18) (2.58, 0)};
+    @ARC(linewidth=0.24, cap="round") {(-1, -1.78) (1.03, -1.18) (2.58, 0)};
+    @LINE {(-2, 1) (-0.4599, 1)};
+    @LINE {(-2, 0) (-0.25, 0)};
+    @LINE {(-2, -1) (-0.4599, -1)};
+    @LINE {(2.58, 0) (3, 0)};
+    @LINE {(0, 1.589) (0, 3)};
+    @LINE {(0, -1.589) (0, -3)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(2.1, 2);
+  };
+
+  /* An OR gate of 4 inputs with supply pins: a, b, c, d, y, vp, vn. */
+  $OR_4INPUT_SUPPLY = @DEFINE-SYMBOL(box=[-2, -3, 3, 3]) {
+    %a = (-2, 2) @PIN(terminal="a", direction="left");
+    %b = (-2, 1) @PIN(terminal="b", direction="left");
+    %c = (-2, -1) @PIN(terminal="c", direction="left");
+    %d = (-2, -2) @PIN(terminal="d", direction="left");
+    %y = (3, 0) @PIN(terminal="y", direction="right");
+    %vp = (0, 3) @PIN(terminal="vp", direction="up");
+    %vn = (0, -3) @PIN(terminal="vn", direction="down");
+    @ARC(linewidth=0.24, cap="round") {(-1, 1.78) (-0.25, 0) (-1, -1.78)};
+    @ARC(linewidth=0.24, cap="round") {(-1, 1.78) (1.03, 1.18) (2.58, 0)};
+    @ARC(linewidth=0.24, cap="round") {(-1, -1.78) (1.03, -1.18) (2.58, 0)};
+    @LINE {(-2, 2) (-1, 2)};
+    @LINE {(-2, 1) (-0.4599, 1)};
+    @LINE {(-2, -1) (-0.4599, -1)};
+    @LINE {(-2, -2) (-1, -2)};
+    @LINE(linewidth=0.24, cap="round") {(-1, 2) (-1, 1.78)};
+    @LINE(linewidth=0.24, cap="round") {(-1, -1.78) (-1, -2)};
+    @LINE {(2.58, 0) (3, 0)};
+    @LINE {(0, 1.589) (0, 3)};
+    @LINE {(0, -1.589) (0, -3)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(2.1, 2);
+  };
+
+  /* A NOR gate of 2 inputs with supply pins: a, b, y, vp, vn. */
+  $NOR_2INPUT_SUPPLY = @DEFINE-SYMBOL(box=[-2, -3, 4, 3]) {
+    %a = (-2, 1) @PIN(terminal="a", direction="left");
+    %b = (-2, -1) @PIN(terminal="b", direction="left");
+    %y = (4, 0) @PIN(terminal="y", direction="right");
+    %vp = (0, 3) @PIN(terminal="vp", direction="up");
+    %vn = (0, -3) @PIN(terminal="vn", direction="down");
+    @ARC(linewidth=0.24, cap="round") {(-1, 1.78) (-0.25, 0) (-1, -1.78)};
+    @ARC(linewidth=0.24, cap="round") {(-1, 1.78) (1.03, 1.18) (2.58, 0)};
+    @ARC(linewidth=0.24, cap="round") {(-1, -1.78) (1.03, -1.18) (2.58, 0)};
+    (3, 0) @CIRCLE(radius=0.3375, linewidth=0.24);
+    @LINE {(-2, 1) (-0.4599, 1)};
+    @LINE {(-2, -1) (-0.4599, -1)};
+    @LINE {(3.3375, 0) (4, 0)};
+    @LINE {(0, 1.589) (0, 3)};
+    @LINE {(0, -1.589) (0, -3)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(2.1, 2);
+  };
+
+  /* A NOR gate of 3 inputs with supply pins: a, b, c, y, vp, vn. */
+  $NOR_3INPUT_SUPPLY = @DEFINE-SYMBOL(box=[-2, -3, 4, 3]) {
+    %a = (-2, 1) @PIN(terminal="a", direction="left");
+    %b = (-2, 0) @PIN(terminal="b", direction="left");
+    %c = (-2, -1) @PIN(terminal="c", direction="left");
+    %y = (4, 0) @PIN(terminal="y", direction="right");
+    %vp = (0, 3) @PIN(terminal="vp", direction="up");
+    %vn = (0, -3) @PIN(terminal="vn", direction="down");
+    @ARC(linewidth=0.24, cap="round") {(-1, 1.78) (-0.25, 0) (-1, -1.78)};
+    @ARC(linewidth=0.24, cap="round") {(-1, 1.78) (1.03, 1.18) (2.58, 0)};
+    @ARC(linewidth=0.24, cap="round") {(-1, -1.78) (1.03, -1.18) (2.58, 0)};
+    (3, 0) @CIRCLE(radius=0.3375, linewidth=0.24);
+    @LINE {(-2, 1) (-0.4599, 1)};
+    @LINE {(-2, 0) (-0.25, 0)};
+    @LINE {(-2, -1) (-0.4599, -1)};
+    @LINE {(3.3375, 0) (4, 0)};
+    @LINE {(0, 1.589) (0, 3)};
+    @LINE {(0, -1.589) (0, -3)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(2.1, 2);
+  };
+
+  /* A NOR gate of 4 inputs with supply pins: a, b, c, d, y, vp, vn. */
+  $NOR_4INPUT_SUPPLY = @DEFINE-SYMBOL(box=[-2, -3, 4, 3]) {
+    %a = (-2, 2) @PIN(terminal="a", direction="left");
+    %b = (-2, 1) @PIN(terminal="b", direction="left");
+    %c = (-2, -1) @PIN(terminal="c", direction="left");
+    %d = (-2, -2) @PIN(terminal="d", direction="left");
+    %y = (4, 0) @PIN(terminal="y", direction="right");
+    %vp = (0, 3) @PIN(terminal="vp", direction="up");
+    %vn = (0, -3) @PIN(terminal="vn", direction="down");
+    @ARC(linewidth=0.24, cap="round") {(-1, 1.78) (-0.25, 0) (-1, -1.78)};
+    @ARC(linewidth=0.24, cap="round") {(-1, 1.78) (1.03, 1.18) (2.58, 0)};
+    @ARC(linewidth=0.24, cap="round") {(-1, -1.78) (1.03, -1.18) (2.58, 0)};
+    (3, 0) @CIRCLE(radius=0.3375, linewidth=0.24);
+    @LINE {(-2, 2) (-1, 2)};
+    @LINE {(-2, 1) (-0.4599, 1)};
+    @LINE {(-2, -1) (-0.4599, -1)};
+    @LINE {(-2, -2) (-1, -2)};
+    @LINE(linewidth=0.24, cap="round") {(-1, 2) (-1, 1.78)};
+    @LINE(linewidth=0.24, cap="round") {(-1, -1.78) (-1, -2)};
+    @LINE {(3.3375, 0) (4, 0)};
+    @LINE {(0, 1.589) (0, 3)};
+    @LINE {(0, -1.589) (0, -3)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(2.1, 2);
+  };
+
+  /* An XOR gate of 2 inputs with supply pins: a, b, y, vp, vn. */
+  $XOR_2INPUT_SUPPLY = @DEFINE-SYMBOL(box=[-3, -3, 3, 3]) {
+    %a = (-3, 1) @PIN(terminal="a", direction="left");
+    %b = (-3, -1) @PIN(terminal="b", direction="left");
+    %y = (3, 0) @PIN(terminal="y", direction="right");
+    %vp = (0, 3) @PIN(terminal="vp", direction="up");
+    %vn = (0, -3) @PIN(terminal="vn", direction="down");
+    @ARC(linewidth=0.24, cap="round") {(-1.35, 1.78) (-0.6, 0) (-1.35, -1.78)};
+    @ARC(linewidth=0.24, cap="round") {(-1.35, 1.78) (0.68, 1.18) (2.23, 0)};
+    @ARC(linewidth=0.24, cap="round") {(-1.35, -1.78) (0.68, -1.18) (2.23, 0)};
+    @ARC(linewidth=0.24) {(-2, 1.78) (-1.25, 0) (-2, -1.78)};
+    @LINE {(-3, 1) (-1.4599, 1)};
+    @LINE {(-3, -1) (-1.4599, -1)};
+    @LINE {(2.23, 0) (3, 0)};
+    @LINE {(0, 1.4761) (0, 3)};
+    @LINE {(0, -1.4761) (0, -3)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(1.8, 2);
+  };
+
+  /* An XOR gate of 3 inputs with supply pins: a, b, c, y, vp, vn. */
+  $XOR_3INPUT_SUPPLY = @DEFINE-SYMBOL(box=[-3, -3, 3, 3]) {
+    %a = (-3, 1) @PIN(terminal="a", direction="left");
+    %b = (-3, 0) @PIN(terminal="b", direction="left");
+    %c = (-3, -1) @PIN(terminal="c", direction="left");
+    %y = (3, 0) @PIN(terminal="y", direction="right");
+    %vp = (0, 3) @PIN(terminal="vp", direction="up");
+    %vn = (0, -3) @PIN(terminal="vn", direction="down");
+    @ARC(linewidth=0.24, cap="round") {(-1.35, 1.78) (-0.6, 0) (-1.35, -1.78)};
+    @ARC(linewidth=0.24, cap="round") {(-1.35, 1.78) (0.68, 1.18) (2.23, 0)};
+    @ARC(linewidth=0.24, cap="round") {(-1.35, -1.78) (0.68, -1.18) (2.23, 0)};
+    @ARC(linewidth=0.24) {(-2, 1.78) (-1.25, 0) (-2, -1.78)};
+    @LINE {(-3, 1) (-1.4599, 1)};
+    @LINE {(-3, 0) (-1.25, 0)};
+    @LINE {(-3, -1) (-1.4599, -1)};
+    @LINE {(2.23, 0) (3, 0)};
+    @LINE {(0, 1.4761) (0, 3)};
+    @LINE {(0, -1.4761) (0, -3)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(1.8, 2);
+  };
+
+  /* An XOR gate of 4 inputs with supply pins: a, b, c, d, y, vp, vn. */
+  $XOR_4INPUT_SUPPLY = @DEFINE-SYMBOL(box=[-3, -3, 3, 3]) {
+    %a = (-3, 2) @PIN(terminal="a", direction="left");
+    %b = (-3, 1) @PIN(terminal="b", direction="left");
+    %c = (-3, -1) @PIN(terminal="c", direction="left");
+    %d = (-3, -2) @PIN(terminal="d", direction="left");
+    %y = (3, 0) @PIN(terminal="y", direction="right");
+    %vp = (0, 3) @PIN(terminal="vp", direction="up");
+    %vn = (0, -3) @PIN(terminal="vn", direction="down");
+    @ARC(linewidth=0.24, cap="round") {(-1.35, 1.78) (-0.6, 0) (-1.35, -1.78)};
+    @ARC(linewidth=0.24, cap="round") {(-1.35, 1.78) (0.68, 1.18) (2.23, 0)};
+    @ARC(linewidth=0.24, cap="round") {(-1.35, -1.78) (0.68, -1.18) (2.23, 0)};
+    @ARC(linewidth=0.24) {(-2, 1.78) (-1.25, 0) (-2, -1.78)};
+    @LINE {(-3, 2) (-2, 2)};
+    @LINE {(-3, 1) (-1.4599, 1)};
+    @LINE {(-3, -1) (-1.4599, -1)};
+    @LINE {(-3, -2) (-2, -2)};
+    @LINE(linewidth=0.24, cap="round") {(-2, 2) (-2, 1.78)};
+    @LINE(linewidth=0.24, cap="round") {(-2, -1.78) (-2, -2)};
+    @LINE {(2.23, 0) (3, 0)};
+    @LINE {(0, 1.4761) (0, 3)};
+    @LINE {(0, -1.4761) (0, -3)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(1.8, 2);
+  };
+
+  /* An XNOR gate of 2 inputs with supply pins: a, b, y, vp, vn. */
+  $XNOR_2INPUT_SUPPLY = @DEFINE-SYMBOL(box=[-3, -3, 4, 3]) {
+    %a = (-3, 1) @PIN(terminal="a", direction="left");
+    %b = (-3, -1) @PIN(terminal="b", direction="left");
+    %y = (4, 0) @PIN(terminal="y", direction="right");
+    %vp = (0, 3) @PIN(terminal="vp", direction="up");
+    %vn = (0, -3) @PIN(terminal="vn", direction="down");
+    @ARC(linewidth=0.24, cap="round") {(-1.35, 1.78) (-0.6, 0) (-1.35, -1.78)};
+    @ARC(linewidth=0.24, cap="round") {(-1.35, 1.78) (0.68, 1.18) (2.23, 0)};
+    @ARC(linewidth=0.24, cap="round") {(-1.35, -1.78) (0.68, -1.18) (2.23, 0)};
+    @ARC(linewidth=0.24) {(-2, 1.78) (-1.25, 0) (-2, -1.78)};
+    (2.65, 0) @CIRCLE(radius=0.3375, linewidth=0.24);
+    @LINE {(-3, 1) (-1.4599, 1)};
+    @LINE {(-3, -1) (-1.4599, -1)};
+    @LINE {(2.9875, 0) (4, 0)};
+    @LINE {(0, 1.4761) (0, 3)};
+    @LINE {(0, -1.4761) (0, -3)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(1.8, 2);
+  };
+
+  /* An XNOR gate of 3 inputs with supply pins: a, b, c, y, vp, vn. */
+  $XNOR_3INPUT_SUPPLY = @DEFINE-SYMBOL(box=[-3, -3, 4, 3]) {
+    %a = (-3, 1) @PIN(terminal="a", direction="left");
+    %b = (-3, 0) @PIN(terminal="b", direction="left");
+    %c = (-3, -1) @PIN(terminal="c", direction="left");
+    %y = (4, 0) @PIN(terminal="y", direction="right");
+    %vp = (0, 3) @PIN(terminal="vp", direction="up");
+    %vn = (0, -3) @PIN(terminal="vn", direction="down");
+    @ARC(linewidth=0.24, cap="round") {(-1.35, 1.78) (-0.6, 0) (-1.35, -1.78)};
+    @ARC(linewidth=0.24, cap="round") {(-1.35, 1.78) (0.68, 1.18) (2.23, 0)};
+    @ARC(linewidth=0.24, cap="round") {(-1.35, -1.78) (0.68, -1.18) (2.23, 0)};
+    @ARC(linewidth=0.24) {(-2, 1.78) (-1.25, 0) (-2, -1.78)};
+    (2.65, 0) @CIRCLE(radius=0.3375, linewidth=0.24);
+    @LINE {(-3, 1) (-1.4599, 1)};
+    @LINE {(-3, 0) (-1.25, 0)};
+    @LINE {(-3, -1) (-1.4599, -1)};
+    @LINE {(2.9875, 0) (4, 0)};
+    @LINE {(0, 1.4761) (0, 3)};
+    @LINE {(0, -1.4761) (0, -3)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(1.8, 2);
+  };
+
+  /* An XNOR gate of 4 inputs with supply pins: a, b, c, d, y, vp, vn. */
+  $XNOR_4INPUT_SUPPLY = @DEFINE-SYMBOL(box=[-3, -3, 4, 3]) {
+    %a = (-3, 2) @PIN(terminal="a", direction="left");
+    %b = (-3, 1) @PIN(terminal="b", direction="left");
+    %c = (-3, -1) @PIN(terminal="c", direction="left");
+    %d = (-3, -2) @PIN(terminal="d", direction="left");
+    %y = (4, 0) @PIN(terminal="y", direction="right");
+    %vp = (0, 3) @PIN(terminal="vp", direction="up");
+    %vn = (0, -3) @PIN(terminal="vn", direction="down");
+    @ARC(linewidth=0.24, cap="round") {(-1.35, 1.78) (-0.6, 0) (-1.35, -1.78)};
+    @ARC(linewidth=0.24, cap="round") {(-1.35, 1.78) (0.68, 1.18) (2.23, 0)};
+    @ARC(linewidth=0.24, cap="round") {(-1.35, -1.78) (0.68, -1.18) (2.23, 0)};
+    @ARC(linewidth=0.24) {(-2, 1.78) (-1.25, 0) (-2, -1.78)};
+    (2.65, 0) @CIRCLE(radius=0.3375, linewidth=0.24);
+    @LINE {(-3, 2) (-2, 2)};
+    @LINE {(-3, 1) (-1.4599, 1)};
+    @LINE {(-3, -1) (-1.4599, -1)};
+    @LINE {(-3, -2) (-2, -2)};
+    @LINE(linewidth=0.24, cap="round") {(-2, 2) (-2, 1.78)};
+    @LINE(linewidth=0.24, cap="round") {(-2, -1.78) (-2, -2)};
+    @LINE {(2.9875, 0) (4, 0)};
+    @LINE {(0, 1.4761) (0, 3)};
+    @LINE {(0, -1.4761) (0, -3)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(1.8, 2);
+  };
+
+  /* A buffer with supply pins: a, y, vp, vn. */
+  $BUFFER_SUPPLY = @DEFINE-SYMBOL(box=[-2, -2, 2, 2]) {
+    %a = (-2, 0) @PIN(terminal="a", direction="left");
+    %y = (2, 0) @PIN(terminal="y", direction="right");
+    %vp = (0, 2) @PIN(terminal="vp", direction="up");
+    %vn = (0, -2) @PIN(terminal="vn", direction="down");
+    @LINE {(-2, 0) (-1, 0)};
+    @LINE {(0, 0.7961) (0, 2)};
+    @LINE {(0, -0.8684) (0, -2)};
+    @LINE(linewidth=0.24) {(1.375, 0) (-1, -1.4999) (-1, 1.375) (1.375, 0)};
+    @LINE {(1.375, 0) (2, 0)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(1.4, 1.35);
+  };
+
+  /* An inverter with supply pins: a, y, vp, vn. */
+  $INVERTER_SUPPLY = @DEFINE-SYMBOL(box=[-2, -2, 3, 2]) {
+    %a = (-2, 0) @PIN(terminal="a", direction="left");
+    %y = (3, 0) @PIN(terminal="y", direction="right");
+    %vp = (0, 2) @PIN(terminal="vp", direction="up");
+    %vn = (0, -2) @PIN(terminal="vn", direction="down");
+    @LINE {(-2, 0) (-1, 0)};
+    @LINE {(0, 0.8684) (0, 2)};
+    @LINE {(0, -0.796) (0, -2)};
+    @LINE(linewidth=0.24) {(1.3751, 0) (-1, 1.5) (-1, -1.3748) (1.3751, 0)};
+    (1.7522, -0.001) @CIRCLE(radius=0.375, linewidth=0.24);
+    @LINE {(2.1272, 0) (3, 0)};
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(1.7, 1.45);
+  };
+
+  /* A delay cell with supply pins: a, y, vp, vn. */
+  $DELAY_CELL_SUPPLY = @DEFINE-SYMBOL(box=[-4, -2, 4, 2]) {
+    %a = (-4, 0) @PIN(terminal="a", direction="left");
+    %y = (4, 0) @PIN(terminal="y", direction="right");
+    %vp = (0, 2) @PIN(terminal="vp", direction="up");
+    %vn = (0, -2) @PIN(terminal="vn", direction="down");
+    @LINE {(-4, 0) (-2.4, 0)};
+    @LINE {(0, 1.2) (0, 2)};
+    @LINE {(0, -1.2) (0, -2)};
+    @LINE(linewidth=0.24) {(-2.4, 1.2) (2.4, 1.2) (2.4, -1.2) (-2.4, -1.2) (-2.4, 1.2)};
+    @LINE {(2.4, 0) (4, 0)};
+    ? @TEXT("\Delta\textit{T}", key="formula", halign="middle", valign="middle", size=1.2, fix_rotate=true) => @PLACE(0, 0);
+    ? @TEXT("${name}", key="name", halign="middle", fix_rotate=true) => @PLACE(1.6, 1.55);
+  };
+
+  /* A D flip-flop with supply pins: d, ck, q, qb, vp, vn. */
+  $D_FLIP_FLOP_SUPPLY = @DEFINE-SYMBOL(box=[-4, -4, 4, 4]) {
+    %d = (-4, 1) @PIN(terminal="d", direction="left");
+    %ck = (-4, -1) @PIN(terminal="ck", direction="left");
+    %q = (4, 1) @PIN(terminal="q", direction="right");
+    %qb = (4, -1) @PIN(terminal="qb", direction="right");
+    %vp = (0, 4) @PIN(terminal="vp", direction="up");
+    %vn = (0, -4) @PIN(terminal="vn", direction="down");
+    @LINE {(-4, 1) (-2.5001, 1)};
+    @LINE {(-4, -1) (-2.5001, -1)};
+    @LINE {(0, 2.5) (0, 4)};
+    @LINE {(0, -2.5) (0, -4)};
+    @LINE(linewidth=0.24) {(-2.5001, 2.5) (2.5001, 2.5) (2.5001, -2.5) (-2.5001, -2.5) (-2.5001, 2.5)};
+    @LINE {(2.5001, 1) (4, 1)};
+    @LINE {(2.5001, -1) (4, -1)};
+    (-2.1, 1) @TEXT("D", halign="start", valign="middle", size=1.03, bold=true, italic=true);
+    (-2.1, -1) @TEXT("CK", halign="start", valign="middle", size=1.03, bold=true, italic=true);
+    (2.1, 1) @TEXT("Q", halign="end", valign="middle", size=1.03, bold=true, italic=true);
+    (2.1, -1) @TEXT("\overline{Q}", halign="end", valign="middle", size=1.03, bold=true, italic=true);
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(1.5, 2.85);
+  };
+
+  /* A D flip-flop with Q only and supply pins: d, ck, q, vp, vn. */
+  $D_FLIP_FLOP_Q_ONLY_SUPPLY = @DEFINE-SYMBOL(box=[-4, -4, 4, 4]) {
+    %d = (-4, 1) @PIN(terminal="d", direction="left");
+    %ck = (-4, -1) @PIN(terminal="ck", direction="left");
+    %q = (4, 0) @PIN(terminal="q", direction="right");
+    %vp = (0, 4) @PIN(terminal="vp", direction="up");
+    %vn = (0, -4) @PIN(terminal="vn", direction="down");
+    @LINE {(-4, 1) (-2.5001, 1)};
+    @LINE {(-4, -1) (-2.5001, -1)};
+    @LINE {(0, 2.5) (0, 4)};
+    @LINE {(0, -2.5) (0, -4)};
+    @LINE(linewidth=0.24) {(-2.5001, 2.5) (2.5001, 2.5) (2.5001, -2.5) (-2.5001, -2.5) (-2.5001, 2.5)};
+    @LINE {(2.5001, 0) (4, 0)};
+    (-2.1, 1) @TEXT("D", halign="start", valign="middle", size=1.03, bold=true, italic=true);
+    (-2.1, -1) @TEXT("CK", halign="start", valign="middle", size=1.03, bold=true, italic=true);
+    (2.1, 0) @TEXT("Q", halign="end", valign="middle", size=1.03, bold=true, italic=true);
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(1.5, 2.85);
+  };
+
+  /* A D flip-flop with reset and supply pins (vp and vn aligned at x = 0): d, ck, rst, q, qb, vp, vn. */
+  $D_FLIP_FLOP_WITH_RESET_SUPPLY = @DEFINE-SYMBOL(box=[-5, -5, 3, 4]) {
+    %d = (-5, 1) @PIN(terminal="d", direction="left");
+    %ck = (-5, -1) @PIN(terminal="ck", direction="left");
+    %rst = (-2, -5) @PIN(terminal="rst", direction="down");
+    %q = (3, 1) @PIN(terminal="q", direction="right");
+    %qb = (3, -1) @PIN(terminal="qb", direction="right");
+    %vp = (0, 4) @PIN(terminal="vp", direction="up");
+    %vn = (0, -5) @PIN(terminal="vn", direction="down");
+    @LINE {(-5, 1) (-3.5001, 1)};
+    @LINE {(-5, -1) (-3.5001, -1)};
+    @LINE {(0, 2.5) (0, 4)};
+    @LINE {(-2, -3.5) (-2, -5)};
+    @LINE {(0, -3.5) (0, -5)};
+    @LINE(linewidth=0.24) {(-3.5001, 2.5) (1.5001, 2.5) (1.5001, -3.5) (-3.5001, -3.5) (-3.5001, 2.5)};
+    @LINE {(1.5001, 1) (3, 1)};
+    @LINE {(1.5001, -1) (3, -1)};
+    (-3.1, 1) @TEXT("D", halign="start", valign="middle", size=1.03, bold=true, italic=true);
+    (-3.1, -1) @TEXT("CK", halign="start", valign="middle", size=1.03, bold=true, italic=true);
+    (-2, -3.1) @TEXT("RST", halign="middle", valign="bottom", size=1.03, bold=true, italic=true);
+    (1.1, 1) @TEXT("Q", halign="end", valign="middle", size=1.03, bold=true, italic=true);
+    (1.1, -1) @TEXT("\overline{Q}", halign="end", valign="middle", size=1.03, bold=true, italic=true);
+    ? @TEXT("${name}", key="name", halign="middle") => @PLACE(-1.8, 2.85);
+  };
+}

@@ -334,10 +334,16 @@ function suggestUniqueWireId(wireIds){
 }
 
 function ensureHeader(lines){
-  const hasHeader=lines.some(l=>/^\s*\/\/\s*@RNL\s*\([^)]*type\s*=\s*"header"/i.test(l));
+  const hasHeader=lines.some(l=>/^\s*(?:\/\/|\*)\s*@RNL\s*\([^)]*type\s*=\s*"header"/i.test(l));
   if(hasHeader)return 0;
-  lines.unshift('// @RNL(type="header") { @VERSION("0.3") }');
-  return 1;
+  // RNL 0.4 ignores @RNL on line 1 of a host netlist file (SPICE title card rule, RNL0014).
+  const header='// @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4") }';
+  if(lines.length>0&&/^\s*(?:\/\/|\*)/.test(lines[0])){
+    lines.splice(1,0,header);
+    return 1;
+  }
+  lines.unshift('// ChipDock schematic',header);
+  return 2;
 }
 
 /**
@@ -387,6 +393,18 @@ function appendRnlStatements(lines,parsed,statements){
   const insertAt=parsed.scopeName==='(top)'?lines.length:scopeEnd+1;
   const formatted=cleanStmts.map((stmt,idx)=>`//   ${stmt.replace(/;\s*$/,'')}${idx<cleanStmts.length-1?';':''}`);
   lines.splice(insertAt,0,'// @RNL {',...formatted,'// }');
+}
+
+/**
+ * Public RNL statement appender used by circuit plugins. It never changes connectivity:
+ * statements are written into the active scope's last `@RNL` block, creating the 0.3 header
+ * and block on demand.
+ */
+export function addRnlStatements(text,{scopeName='(top)',statements=[]}={}){
+  const parsed=parseEditableScope(text,scopeName);
+  const lines=[...parsed.lines];
+  appendRnlStatements(lines,parsed,Array.isArray(statements)?statements:[]);
+  return lines.join(parsed.eol);
 }
 
 function formatTerminalRef(instance,terminal,isNumeric){
@@ -442,7 +460,7 @@ export function updateInstanceProperties(text,{scopeName='(top)',instanceName,ne
 }
 
 /**
- * Generate a clean, valid RNL v0.3 rectangular block symbol definition for any subcircuit / Verilog-A module.
+ * Generate a clean, valid RNL v0.4 rectangular block symbol definition for any subcircuit / Verilog-A module.
  */
 export function buildBlockSymbolDef(symId,modelName,ports=[]){
   const list=Array.isArray(ports)&&ports.length?ports:['1','2'];
@@ -460,7 +478,7 @@ export function buildBlockSymbolDef(symId,modelName,ports=[]){
     const py=formatCoord(halfH-2-i*4);
     const portName=list[i];
     stmts.push(`@LINE {(0, ${py}) (2, ${py})}`);
-    stmts.push(`(0, ${py}) @PIN(terminal=${i+1})`);
+    stmts.push(`%_pin_${i+1} = (0, ${py}) @PIN(terminal=${i+1}, direction="left")`);
     stmts.push(`(2.6, ${py}) @TEXT("${portName}", size=0.8, halign="start", valign="middle")`);
   }
   for(let i=0;i<rightCount;i++){
@@ -468,7 +486,7 @@ export function buildBlockSymbolDef(symId,modelName,ports=[]){
     const portIdx=leftCount+i;
     const portName=list[portIdx];
     stmts.push(`@LINE {(${w-2}, ${py}) (${w}, ${py})}`);
-    stmts.push(`(${w}, ${py}) @PIN(terminal=${portIdx+1})`);
+    stmts.push(`%_pin_${portIdx+1} = (${w}, ${py}) @PIN(terminal=${portIdx+1}, direction="right")`);
     stmts.push(`(${w-2.6}, ${py}) @TEXT("${portName}", size=0.8, halign="end", valign="middle")`);
   }
   const inner=stmts.map((s,idx)=>`//     ${s}${idx<stmts.length-1?';':''}`).join('\n');
@@ -493,6 +511,10 @@ export function addInstance(text,{
   symbolId='',
   symbolDef='',
   virtualKind=null,
+  place=true,
+  symbol=true,
+  placePriority='',
+  inheritSymbol=false,
 }={}){
   const parsed=parseEditableScope(text,scopeName);
   const lines=[...parsed.lines];
@@ -513,7 +535,7 @@ export function addInstance(text,{
           `//     @LINE {(-1.8, -1.2) (1.8, -1.2)};\n`+
           `//     @LINE {(-1.1, -2.0) (1.1, -2.0)};\n`+
           `//     @LINE {(-0.5, -2.8) (0.5, -2.8)};\n`+
-          `//     (0, 0) @PIN(terminal=1)\n`+
+          `//     %pin = (0, 0) @PIN(terminal=1, direction="up")\n`+
           `//   }`,
         );
       }
@@ -564,25 +586,30 @@ export function addInstance(text,{
   const nextLines=[...reparsed.lines];
   const symName=symbolId||`%cg_sym_${String(model).replace(/[^A-Za-z0-9_]/g,'_')}`;
   const rnlStmts=[];
-  if(!reparsed.symbols.has(symName)){
-    rnlStmts.push(symbolDef||buildBlockSymbolDef(symName,model,ports));
+  if(symbol&&!inheritSymbol){
+    if(!reparsed.symbols.has(symName)){
+      rnlStmts.push(symbolDef||buildBlockSymbolDef(symName,model,ports));
+    }
+    rnlStmts.push(`#"${instName}" @SET-SYMBOL ${symName}`);
   }
-  rnlStmts.push(`#"${instName}" @SET-SYMBOL ${symName}`);
-  rnlStmts.push(`#"${instName}" @PLACE(${rx}, ${ry}) => @ORIENT("${orient}")`);
+  if(place){
+    const priority=placePriority?`, priority="${String(placePriority).replace(/[^a-z]/gi,'')}"`:'';
+    rnlStmts.push(`#"${instName}" @PLACE(${rx}, ${ry}${priority}) => @ORIENT("${orient}")`);
+  }
   appendRnlStatements(nextLines,reparsed,rnlStmts);
 
   return {
     text:nextLines.join(reparsed.eol),
     instanceName:instName,
     nets:assignedNets,
-    summary:`放置器件 ${instName} (${model}) 到 (${rx}, ${ry})`,
+    summary:place?`放置器件 ${instName} (${model}) 到 (${rx}, ${ry})`:`新增器件 ${instName} (${model})`,
   };
 }
 
 /**
  * Move an instance's RNL `@PLACE(x, y)` (and optional `@ORIENT`) inside `scopeName` (M key / drag).
  */
-export function moveInstance(text,{scopeName='(top)',instanceName,x,y,orient=null}={}){
+export function moveInstance(text,{scopeName='(top)',instanceName,x,y,orient=null,priority=''}={}){
   const parsed=parseEditableScope(text,scopeName);
   const inst=parsed.instances.find(i=>i.name===instanceName);
   if(!inst)throw Error(`未在当前层级找到器件 ${instanceName}。`);
@@ -590,12 +617,14 @@ export function moveInstance(text,{scopeName='(top)',instanceName,x,y,orient=nul
   const rx=formatCoord(x),ry=formatCoord(y);
   const place=parsed.placements.get(instanceName);
   const finalOrient=orient||place?.orient||'R0';
+  const priorityArg=priority?`, priority="${String(priority).replace(/[^a-z]/gi,'')}"`:'';
+  const placement=`#"${instanceName}" @PLACE(${rx}, ${ry}${priorityArg}) => @ORIENT("${finalOrient}")`;
 
   if(place){
     const re=new RegExp(`(#"${escapeRegExp(instanceName)}"\\s*@PLACE\\s*\\()[^)]*(\\)(?:\\s*=>\\s*@ORIENT\\s*\\(\\s*"[^"]*"\\s*\\))?)`);
-    lines[place.lineIdx]=lines[place.lineIdx].replace(re,`#"${instanceName}" @PLACE(${rx}, ${ry}) => @ORIENT("${finalOrient}")`);
+    lines[place.lineIdx]=lines[place.lineIdx].replace(re,placement);
   }else{
-    appendRnlStatements(lines,parsed,[`#"${instanceName}" @PLACE(${rx}, ${ry}) => @ORIENT("${finalOrient}")`]);
+    appendRnlStatements(lines,parsed,[placement]);
   }
   return {
     text:lines.join(parsed.eol),

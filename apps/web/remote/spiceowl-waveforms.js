@@ -200,6 +200,7 @@ export async function openSpiceOwlRunWaveforms(host, adapter, runId, runMeta = n
     configuration: runSummary.configuration,
     source_commit: null,
     source_sha256: runSourceSha256,
+    design_sha256: runInputs?.design_sha256||null,
   });
   const hasSchematicContext = typeof host.context?.getContext === 'function';
   const buildManifest = () => {
@@ -217,6 +218,7 @@ export async function openSpiceOwlRunWaveforms(host, adapter, runId, runMeta = n
       catalog: { signals, datasets: Array.isArray(catalog?.datasets) ? catalog.datasets : [] },
       hostContext: host.context.getContext(),
       intake: null,
+      bindings: runInputs?.bindings,
     });
     return { run_id: runId, ...built };
   };
@@ -317,6 +319,7 @@ export async function openSpiceOwlRunWaveforms(host, adapter, runId, runMeta = n
   const offHostContext = hasSchematicContext && typeof host.context?.subscribe === 'function'
     ? host.context.subscribe(() => {
         if (disposed) return;
+        if (!verifyOnboardingSchematicMatch(scope, host.context.getContext()).ok) host.setSchematicDcAnnotation?.(null);
         const next = currentContext();
         for (const fn of contextListeners) {
           try { fn(structuredClone(next)); } catch {}
@@ -444,7 +447,7 @@ export async function openSpiceOwlRunWaveforms(host, adapter, runId, runMeta = n
     { kind: 'info' },
   );
   void extractSpiceOwlRunDcData(adapter, runId, signals).then(dcData => {
-    if (dcData && activeByHost.get(host) === handle) {
+    if (dcData && hasSchematicContext && activeByHost.get(host) === handle && verifyOnboardingSchematicMatch(scope, host.context.getContext()).ok) {
       mounted.setDcAnnotation?.(dcData);
     }
   }).catch(() => {});

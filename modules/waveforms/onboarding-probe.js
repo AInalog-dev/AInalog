@@ -24,6 +24,10 @@ export function verifyOnboardingSchematicMatch(scope, hostContext) {
   if (!isHash(file.currentTextSha256)) {
     return { ok: false, reason: '当前画布尚未完成源码哈希核验；已禁用原理图点选探针。' };
   }
+  if ((scope.design_sha256 && scope.design_sha256 !== (file.designSha256 || file.currentTextSha256)) ||
+      (!scope.design_sha256 && file.designSha256 && file.designSha256 !== file.currentTextSha256)) {
+    return {ok:false,reason:'子电路依赖版本不一致，历史波形仅支持按信号查看。'};
+  }
   if (file.currentTextSha256 !== scope.source_sha256) {
     return { ok: false, reason: '当前画布电路与远端仿真源版本不一致；已禁用原理图点选探针，仍可从信号列表查看历史曲线。' };
   }
@@ -121,7 +125,7 @@ function matchExactOrUniqueCI(candidates, target) {
  * Build a verified ic.waveform-map.v1 manifest for remote onboarding waveforms
  * when and only when the currently displayed schematic matches scope.source_sha256.
  */
-export function buildOnboardingProbeManifest({ scope, catalog, hostContext, intake } = {}) {
+export function buildOnboardingProbeManifest({ scope, catalog, hostContext, intake, bindings } = {}) {
   const match = verifyOnboardingSchematicMatch(scope, hostContext);
   if (!match.ok) {
     return {
@@ -137,7 +141,7 @@ export function buildOnboardingProbeManifest({ scope, catalog, hostContext, inta
   // Collect candidate (selectorKey -> entries[]) to reject any ambiguous collision.
   const buckets = new Map();
   const addMapping = (selector, signal) => {
-    const key = JSON.stringify([selector.scope, selector.kind, selector.name, selector.terminal_name]);
+    const key = JSON.stringify([selector.path, selector.scope, selector.kind, selector.name, selector.terminal_name]);
     if (!buckets.has(key)) buckets.set(key, []);
     buckets.get(key).push({
       selector: {
@@ -146,7 +150,7 @@ export function buildOnboardingProbeManifest({ scope, catalog, hostContext, inta
         scope: selector.scope,
         viewer_source_path: match.sourcePath,
         native_entry_id: match.entryId,
-        occurrence_path: [],
+        occurrence_path: selector.path || [],
         terminal_name: selector.terminal_name ?? null,
       },
       status: 'available',
@@ -165,6 +169,25 @@ export function buildOnboardingProbeManifest({ scope, catalog, hostContext, inta
   for (const signal of signals) {
     const parsed = parseSignalTarget(signal);
     if (!parsed) continue;
+    // Resolve a qualified PSF name one edge at a time. No suffix or basename search.
+    if (bindings?.['input.scs']) {
+      const token = parsed.net ?? parsed.instance;
+      let unit = bindings['input.scs'];
+      const parts = token.split(/[./]/);
+      const name = parts.pop();
+      if (parts.length && !token.includes('\\')) {
+        for (const part of parts) {
+          if (!Object.hasOwn(unit.children, part)) { unit = null; break; }
+          unit = bindings[unit.children[part]];
+          if (!unit) break;
+        }
+        const known = parsed.kind === 'net' ? unit?.nets : unit?.instances;
+        if (unit?.cell && known?.includes(name)) {
+          addMapping({ path: parts, scope: unit.cell, kind: parsed.kind, name, terminal_name: parsed.terminal }, signal);
+        }
+        continue;
+      }
+    }
     if (parsed.kind === 'net') {
       const token = parsed.net;
       // 1. Direct hierarchical DUT net via explicit testbench instance (e.g. XDUT.OUT -> scope OPEN_CMOS_INVERTER, net OUT).

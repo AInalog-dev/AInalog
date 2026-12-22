@@ -1,0 +1,13 @@
+* Open-bias CMOS amplifier fixture for circuit-plugin tests
+// @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4") }
+
+model nmos_180 nmos (level=1 vto=0.45 kp=120u gamma=0.4 phi=0.7 lambda=0.05)
+model pmos_180 pmos (level=1 vto=-0.45 kp=40u gamma=0.4 phi=0.7 lambda=0.05)
+
+VDD vdd 0 dc=1.8
+VIN in 0 dc=0.9
+M1 (out vbias 0 0) nmos_180 W=2u L=0.18u
+M2 (out vbias vdd vdd) pmos_180 W=4u L=0.18u
+C1 (out 0) capacitor c=1p
+
+.end

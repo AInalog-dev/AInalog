@@ -1,9 +1,10 @@
 // Shared post-import schematic workflow for both Studio and Demo:
 // 1. Automatically lays out & routes plain (coordinate-free) Spectre/SPICE netlists via
-//    the vendored official RNL 0.5.7 WASM solver (in a non-blocking Web Worker).
+//    the vendored official RNL 0.6.7 WASM solver (in a non-blocking Web Worker).
 // 2. Preserves Cadence Virtuoso OpenAccess coordinates verbatim without Agent involvement.
 // 3. Offers one-click Agent layout optimization, local .scs export, browser snapshot
 //    persistence, and permanent saving into the Git-backed ChipDock circuit library.
+import {wireSource} from './reference-source.js';
 import {buildImportedRnlSource} from './project-import.js';
 import {autoLayoutNetlist} from './rnl-autolayout/client.js';
 import {
@@ -49,11 +50,17 @@ export function sanitizeCellId(raw=''){
   return base||'imported_circuit';
 }
 
+function importedInputs(project,text){
+  if(!project.rnlSnapshot||!project.entryPath)return {netlist_text:text,support_files:project.supportFiles||{}};
+  return wireSource({path:project.entryPath,rawSnapshot:{...project.rnlSnapshot,[project.entryPath]:text}});
+}
+
 export function saveImportedSnapshot(project){
   try{
     if(!project||typeof project.text!=='string'||typeof localStorage==='undefined')return false;
     const rawBytes=new TextEncoder().encode(project.text).byteLength;
     if(rawBytes>MAX_PERSISTED_BYTES)return false;
+    const inputs=importedInputs(project,project.text);
     const payload={
       savedAt:new Date().toISOString(),
       origin:project.origin||'local',
@@ -61,8 +68,8 @@ export function saveImportedSnapshot(project){
       libName:project.libName||'',
       cellName:project.cellName||'',
       fileName:project.fileName||'circuit.scs',
-      text:project.text,
-      supportFiles:project.supportFiles||{},
+      text:inputs.netlist_text,
+      supportFiles:inputs.support_files,
       sshTarget:project.sshTarget||null,
       remotePath:project.remotePath||null,
       fromSchematic:Boolean(project.fromSchematic),
@@ -135,7 +142,7 @@ export async function resolveImportedSchematic({
       mode:'virtuoso',
       text,
       rnlSource,
-      rnlSnapshot:rnlSource?.snapshot||null,
+      rnlSnapshot:rnlSource?.rawSnapshot||rnlSource?.snapshot||null,
       supportFiles:payload.supportFiles||{},
       autoLayoutApplied:false,
       autoLayoutStats:null,
@@ -144,12 +151,15 @@ export async function resolveImportedSchematic({
   }
 
   // 2. Authored RNL geometry already present -> keep verbatim!
-  if(hasAuthoredRnlGeometry(text)||!needsAutoLayout(doc,text)){
+  // Agent drafts must round-trip without synthesizing placement in the saved source.
+  const authored=hasAuthoredRnlGeometry(text);
+  const draft=payload?.iterationDraft===true&&!authored;
+  if(draft||authored||!needsAutoLayout(doc,text)){
     return {
-      mode:'authored',
+      mode:draft?'draft':'authored',
       text,
       rnlSource,
-      rnlSnapshot:rnlSource?.snapshot||null,
+      rnlSnapshot:rnlSource?.rawSnapshot||rnlSource?.snapshot||null,
       supportFiles:payload?.supportFiles||{},
       autoLayoutApplied:false,
       autoLayoutStats:null,
@@ -172,7 +182,7 @@ export async function resolveImportedSchematic({
     fileName,
     text,
     supportFiles:payload?.supportFiles||{},
-    rnlSnapshot:rnlSource?.snapshot||payload?.rnlSnapshot||null,
+    rnlSnapshot:rnlSource?.rawSnapshot||rnlSource?.snapshot||payload?.rnlSnapshot||null,
     dialect:detectNetlistDialect(fileName,text),
     layout:'lines',
     seconds:6,
@@ -191,7 +201,7 @@ export async function resolveImportedSchematic({
       mode:'autolayout_failed',
       text,
       rnlSource,
-      rnlSnapshot:rnlSource?.snapshot||null,
+      rnlSnapshot:rnlSource?.rawSnapshot||rnlSource?.snapshot||null,
       supportFiles:payload?.supportFiles||{},
       autoLayoutApplied:false,
       autoLayoutStats:null,
@@ -227,7 +237,7 @@ export async function resolveImportedSchematic({
     mode:'autolayout',
     text:solved.text,
     rnlSource:nextSource,
-    rnlSnapshot:nextSource.snapshot,
+    rnlSnapshot:nextSource.rawSnapshot||nextSource.snapshot,
     supportFiles:nextSupport,
     autoLayoutApplied:true,
     autoLayoutStats:solved.stats,
@@ -289,7 +299,7 @@ export function mountImportedLayoutActions({
     relayoutBtn.type='button';
     relayoutBtn.className='cg-import-act-btn';
     relayoutBtn.textContent='⚡ 自动布局';
-    relayoutBtn.title='使用内置 RNL 0.5.7 WASM 求解器自动摆放器件并正交布线（无需 Agent）';
+    relayoutBtn.title='使用内置 RNL 0.6.7 WASM 求解器自动摆放器件并正交布线（无需 Agent）';
     relayoutBtn.onclick=()=>void triggerRelayout();
 
     agentBtn=document.createElement('button');
@@ -373,8 +383,8 @@ export function mountImportedLayoutActions({
       return;
     }
     if(saveDialog){try{saveDialog.close();saveDialog.remove();}catch{}saveDialog=null;}
-    const rawText=getCurrentText()||imp.text||'';
-    const containsPrivate=hasPrivatePaths(rawText);
+    const {netlist_text:rawText,support_files:dependencies}=importedInputs(imp,getCurrentText()||imp.text||'');
+    const containsPrivate=hasPrivatePaths(rawText)||Object.values(dependencies).some(hasPrivatePaths);
     const libs=(getLibraries()||[]).filter(l=>l&&l.id&&l.origin!=='published');
 
     const dlg=document.createElement('dialog');
@@ -396,7 +406,7 @@ export function mountImportedLayoutActions({
     const lead=document.createElement('p');
     lead.className='cg-import-note';
     lead.textContent=imp.rnlApplied
-      ? '当前源码包含从 Virtuoso 原图提取的完整 OpenAccess 坐标、符号与连线（RNL 0.3），保存后将作为正式单元写入本地 lib/ 并纳入 Git 版本控制。'
+      ? '当前源码包含从 Virtuoso 原图提取的完整 OpenAccess 坐标、符号与连线（RNL 0.4），保存后将作为正式单元写入本地 lib/ 并纳入 Git 版本控制。'
       : imp.autoLayoutApplied
         ? '当前源码包含 RNL Solver 自动生成的坐标与正交连线，保存后将作为正式单元写入本地 lib/ 并纳入 Git 版本控制。'
         : '将当前导入的网表源码写入本地 lib/ 电路库并纳入 Git 版本控制。';
@@ -505,6 +515,8 @@ export function mountImportedLayoutActions({
           description:descInput.value.trim(),
           kind:'circuit',
           content:finalContent,
+          support_files:Object.fromEntries(Object.entries(dependencies).map(([path,body])=>
+            [path,redactCheck?.checked?sanitizeForPublicLibrary(body):body])),
           base_commit:baseCommit,
         };
         const result=await libraryBridge.request('execute',{operation:'create_cell',args,idempotency_key:key});

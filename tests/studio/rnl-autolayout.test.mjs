@@ -33,10 +33,10 @@ let cachedSolver=null;
 async function getCore(){return cachedCore||(cachedCore=await loadCore(WASM_CORE_BYTES));}
 async function getSolver(){return cachedSolver||(cachedSolver=await loadSolver(WASM_SOLVER_BYTES));}
 
-test('vendored RNL 0.5.7 WASM solver matches provenance.json SHA-256 and file inventory',()=>{
+test('vendored RNL 0.6.7 WASM solver matches provenance.json SHA-256 and file inventory',()=>{
   const manifest=JSON.parse(readFileSync(join(SOLVER_DIR,'provenance.json'),'utf8'));
-  assert.equal(manifest.version,'0.5.7');
-  assert.equal(manifest.rnl_spec_version,'0.3');
+  assert.equal(manifest.version,'0.6.7');
+  assert.equal(manifest.rnl_spec_version,'0.4');
   const walk=dir=>readdirSync(dir).flatMap(name=>{
     const p=join(dir,name);
     return statSync(p).isDirectory()?walk(p):[relative(SOLVER_DIR,p).replaceAll('\\','/')];
@@ -114,9 +114,9 @@ test('plain Spectre RC, PDK hierarchical subckt, and SPICE diff pair auto-layout
     assert.equal(solved.stats.unplacedInstances,0,`${item.fileName} should place every instance`);
     assert.equal(solved.stats.emptyLevels,0,`${item.fileName} should have zero empty levels`);
     assert.match(solved.text,/@WIRE\(/,`${item.fileName} should generate routed wires`);
-    assert.match(solved.text,/@VERSION\("0\.3"\)/,`${item.fileName} must emit RNL 0.3 for viewer compatibility`);
+    assert.match(solved.text,/@VERSION\("0\.4"\)/,`${item.fileName} must emit RNL 0.4 for viewer compatibility`);
 
-    // Must compile cleanly with zero errors in ChipDock's vendored RNL viewer core (0.5.3)
+    // Must compile cleanly with zero errors in ChipDock's vendored RNL viewer core (0.6.7)
     const viewerDoc=core.build({entry:'/'+item.fileName,files:{['/'+item.fileName]:solved.text},dialect:solved.dialect});
     assert.equal(viewerDoc.failed,null);
     assert.deepEqual(viewerDoc.diagnostics.filter(d=>d.severity==='error'||d.severity==='fatal'),[]);
@@ -247,8 +247,9 @@ test('library sanitization, Agent layout prompt, and generated-block stripping b
     text:'simulator lang=spectre\nR0 (a b) resistor r=1k\n',
     stats:{levels:1,instances:1,placedInstances:1,unplacedInstances:0,unrouted:0},
   });
-  assert.match(prompt,/RNL 0\.3/);
+  assert.match(prompt,/RNL 0\.4/);
   assert.match(prompt,/amp\.scs/);
+  assert.match(prompt,/instance_path.*read_source.*design_sha256/);
 
   const prep=preparePlainNetlistForSolver('V1 (in 0) vsource dc=1\nR1 (in out) resistor r=1k\n',{fileName:'a.scs'});
   assert.match(prep.text.split('\n')[0],/^\/\//,'Line 1 must stay a comment for Spectre/RNL');

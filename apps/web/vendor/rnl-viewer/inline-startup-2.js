@@ -4,7 +4,7 @@
 window.rnlEarlyKeys = [];
 window.rnlEarlyKeyListener = function (event) {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
-      event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !/^[1-7]$/.test(event.key)) return;
+      event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !/^[1-8]$/.test(event.key)) return;
   if (!(event.target instanceof Element) || event.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), dialog')) return;
   window.rnlEarlyKeys.push(event.key);
   event.preventDefault();

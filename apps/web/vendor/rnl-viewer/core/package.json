@@ -33,11 +33,20 @@
       "types": "./manifest.d.ts",
       "default": "./manifest.js"
     },
-    "./package.json": "./package.json"
+    "./version": {
+      "types": "./version.d.ts",
+      "default": "./version.js"
+    },
+    "./package.json": "./package.json",
+    "./solver": {
+      "types": "./solver.d.ts",
+      "default": "./solver.js"
+    },
+    "./solver.wasm": "./rnl_solver_wasm.wasm"
   },
   "publishConfig": {
     "access": "public",
     "tag": "next"
   },
-  "version": "0.5.3"
+  "version": "0.6.7"
 }

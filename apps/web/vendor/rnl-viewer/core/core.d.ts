@@ -4,10 +4,58 @@
 // next to this file.
 
 import type { Catalog } from "./catalog.js";
-import type { Document, FormatInfo, UnplacedDrawing } from "./document.js";
+import type {
+  BoundTo,
+  Diagnostic,
+  Document,
+  FileCall,
+  FileChild,
+  FileHints,
+  FileInput,
+  FileInputs,
+  FileOutline,
+  FileRest,
+  FileResult,
+  FileSymbols,
+  FormatInfo,
+  Outline,
+  OutlineCall,
+  OutlineFile,
+  OutlineLevel,
+  SubcktSymbol,
+  UnplacedDrawing,
+} from "./document.js";
 import type { Snapshot } from "./snapshot.js";
 
-export type { Catalog, Document, FormatInfo, Snapshot, UnplacedDrawing };
+export type {
+  BoundTo,
+  Catalog,
+  Document,
+  FileCall,
+  FileChild,
+  FileHints,
+  FileInput,
+  FileInputs,
+  FileOutline,
+  FileRest,
+  FileResult,
+  FileSymbols,
+  FormatInfo,
+  Outline,
+  OutlineCall,
+  OutlineFile,
+  OutlineLevel,
+  Snapshot,
+  SubcktSymbol,
+  UnplacedDrawing,
+};
+
+/** Error thrown when a write request is refused: the kind's number, `RNLnnnn`, and its name. */
+export interface EditError extends Error {
+  code: string;
+  diagnosticName: string;
+  diagnostics: Diagnostic[];
+}
 
 /** Inspection SVG export styles, independent of RNL language styles. */
 export interface OverlayStyle {
@@ -31,8 +79,10 @@ export interface Request {
   entry: string;
   /** The texts of the workspace by path, the entry's among them. */
   files?: Record<string, string>;
-  /** The directories, among the paths of `files`, whose packages are found by name (16.2). */
+  /** The directories, among the paths of `files`, whose packages are found by name (16.2), in order, after `pool`: in each, `NAME.rnl` first. */
   package_dirs?: string[];
+  /** The directories, among the paths of `files`, searched in order for a bare include name not beside the file that includes it, after `pool`: `DIR/NAME` in each. A frontend gives its PATH folders as these and as `package_dirs`, their files in `files` but not in `pool`. */
+  search_paths?: string[];
   /** Explicit temporary files, searched before package directories. */
   pool?: string[];
   /** Opt-in indexed lookup of undefined subcircuits. */
@@ -42,7 +92,7 @@ export interface Request {
   /** Applied overrides, by canonical library path. */
   library_edits?: Record<string, string>;
   /** The format of the entry, instead of guessing it from the entry. */
-  dialect?: "spice" | "spectre";
+  dialect?: "spice" | "spectre" | "rnl" | "text";
   /**
    * The format set for files, by path as in `files`: only those the user set, each a name of
    * `FormatInfo.name`. A file not among them is read by its own suffix and first lines. An unknown
@@ -50,12 +100,13 @@ export interface Request {
    * its files with them too.
    */
   formats?: Record<string, string>;
-  /** Use the standard package at the root (16.3); true when not given. */
+  /** Use the standard package at the root (16.3); false also disables include_std. Default true. */
   std?: boolean;
+  /** Explicitly add the standard package to a 0.4 main file without its own reference. Default false. */
+  include_std?: boolean;
   /**
-   * The version of the standard package at the root, whatever the files' language version, such
-   * as "0.2" to read a file of 0.3 with the series 0.2; a version pinned in a header record still
-   * comes first (16.3). By the language version when not given.
+   * The version of the standard package that include_std adds; a version pinned in a header record
+   * still comes first (16.3). By the language version when not given.
    */
   std_version?: string;
   /** Write each level's SVG; true when not given. */
@@ -63,10 +114,53 @@ export interface Request {
   /** Give each level's primitives; false when not given. */
   primitives?: boolean;
   /**
+   * Draw each level's flylines in its SVG and primitives, those of every net, to check what is
+   * not wired: each a group of class "flyline" in the SVG, which a viewer can hide, with a hit of
+   * kind "flyline"; false when not given.
+   */
+  flylines?: boolean;
+  /**
+   * Give each level its geometry hints, `hints`, as `rnl check` prints them: where wires look
+   * joined, run over symbols or texts, and the like; false when not given, and experimental.
+   */
+  hints?: boolean;
+  /**
    * Give each level its solve status, `solve`, what a frontend decides from whether to solve it
    * (decision 0008): "fixed", "unsolved", "solved" or "stale"; false when not given.
    */
   status?: boolean;
+  /**
+   * Give each level its constraints after expansion, `constraints`, what a solver takes in, tied to
+   * the objects of this Document; no solver is needed. Experimental: not promised to stay as it is.
+   */
+  constraints?: boolean;
+  /**
+   * The values to build a subcircuit's parameters with, for showing: `subckt`, its name, and
+   * `params`, values for some of its parameters as text, such as "2u", "1e-06" or "{2*l}". Only
+   * the Document's lists of parameters change (`Level.params`, `Child.effective`); nothing drawn
+   * does, and nothing is remembered. A name that is not a subcircuit, or not one of its
+   * parameters, is a warning.
+   */
+  bind?: { subckt: string; params?: Record<string, string> };
+  /**
+   * The names the instances of the build's own files name, bound to subcircuits of other files,
+   * read for their ports alone: a library read in place, one unit at a time. Instances that name
+   * `name` take the ports of `definition` as the file `entry`, a path among `files`, defines it,
+   * and give `Child.bound`. A binding comes before a definition of the same name in the files
+   * read, and Auto Include does not look for a bound name. `symbol` is not read yet. Empty when
+   * not given.
+   */
+  bindings?: { name: string; entry: string; definition: string; symbol?: string }[];
+  /**
+   * The subcircuit names meant to stay outside a library read in place: an instance of one that
+   * no file defines is drawn as a box, with no hint of a missing include. Empty when not given.
+   */
+  leaves?: string[];
+  /**
+   * Let a record of the solver whose circuit has changed take effect all the same, with no hint;
+   * the language reading is that it takes no effect (17). False when not given.
+   */
+  ignore_circuit?: boolean;
   /**
    * Leave the drawings of the objects without a position, `Level.unplaced[].svg` and `primitives`,
    * out of the Document and keep them to give on request (`DrawingsRequest`), until the next build
@@ -78,6 +172,56 @@ export interface Request {
    * with the Document as its `drawing` unless `drawing` is false.
    */
   parts?: { drawing?: boolean; host?: boolean; model?: boolean };
+  /**
+   * Give the outline of the entry instead of its Document: what reading its files gives before any
+   * RNL is interpreted. The fields that say how to draw are ignored; false when not given.
+   */
+  outline?: boolean;
+  /**
+   * Read only this file of the document, as the document names it (`SourceFile.path`,
+   * `OutlineFile.path`), in the context of the entry, and give its reading instead of the Document.
+   */
+  file?: string;
+  /**
+   * Give the symbols the subcircuits of this file give themselves, as the document names it,
+   * instead of a Document. The fields that say how to draw are ignored.
+   */
+  symbols?: string;
+  /**
+   * Read the outline or the file through the module's reading cache. The host document that the
+   * last such request read is taken when every file it read reads the same, and kept for the next.
+   * The answer is the same as without. A request without it neither takes from the cache nor
+   * changes it; false when not given.
+   */
+  cache?: boolean;
+  /** Drop what the module's reading cache holds before the request is answered; false when not given. */
+  forget?: boolean;
+  /**
+   * Give the geometry hints of this file of the document, as the document names it, from the reading
+   * that the last file request about it with `cache` and without `hints` kept, instead of a Document
+   * (`FileHints`). The fields that say how to read the files are those of that request; the answer
+   * is the error "not kept" when the cache keeps no such reading over the same files.
+   */
+  hints_of?: string;
+  /**
+   * Give the texts of the files in a file request's answer; true when not given. With false, each
+   * `SourceFile.text` is empty but those of the bundled packages, and the frontend puts back the
+   * texts of the files it gave.
+   */
+  texts?: boolean;
+  /**
+   * Give the spans in a file request's answer; true when not given. With false and `cache`, when
+   * the request keeps its reading (without `hints`), `Document.spans` is empty and the spans are
+   * kept with the reading, for `rest_of`; otherwise the answer has them.
+   */
+  spans?: boolean;
+  /**
+   * Give what the answer of this file of the document, as the document names it, was left without
+   * (`FileRest`): the spans that the last file request about it with `cache` and `"spans": false`
+   * kept, and the geometry hints as `hints_of` gives them. It needs what `hints_of` needs, and the
+   * spans kept; the answer is the error "not kept" otherwise.
+   */
+  rest_of?: string;
 }
 
 export type Point = [number, number];
@@ -88,18 +232,52 @@ export type Literal = string | number | boolean;
 export type ParameterValue = Literal | ParameterValue[];
 
 /** A vertex of a wire: a pin, a named point, a role of a usage, or coordinates. */
-export type Vertex = { terminal: string } | { point: string } | { usage: string; role: string } | { at: Point };
+export type Vertex =
+  | { terminal: string }
+  /** RNL 0.4: the owner's zero-based pin index and its exact writable reference. */
+  | { owner: string; pin: number; reference: string }
+  | { point: string }
+  | { usage: string; role: string }
+  | { at: Point };
 
 /** A run of a line of text, as the Document's `Text.lines` holds it (13.6). */
 export type Run =
   | { kind: "text"; text: string; style: RunStyle }
-  | { kind: "frac"; num: Run[]; den: Run[]; style: RunStyle };
+  | { kind: "frac"; num: Run[]; den: Run[]; style: RunStyle }
+  | { kind: "sqrt"; radicand: Run[]; style: RunStyle };
 
 export interface RunStyle {
+  /** Overrides whole-text italic for draft math digits, symbols and roman text. */
+  upright?: boolean;
   level: number;
   bold: boolean;
   italic: boolean;
   overline: boolean;
+}
+
+/** An `add-text` op; `level` and the rest come with the op. */
+export interface AddText {
+  op: "add-text";
+  name?: string;
+  attach?: string;
+  key?: string;
+  markup?: string;
+  lines?: Run[][];
+  at?: Point;
+  offset?: Point;
+  /**
+   * `halign`, `valign` and `rotate` are written as given for a text with a `key`, whose value
+   * left out is the one its symbol gives that key (13.3). For a text without a key, a value
+   * equal to the default (`"start"`, `"baseline"`, 0) is left out.
+   */
+  halign?: string;
+  valign?: string;
+  rotate?: number;
+  /** RNL 0.4: keep the glyph direction while the box side follows the object. */
+  fix_rotate?: boolean;
+  upright?: boolean;
+  size?: number;
+  style?: Record<string, Literal>;
 }
 
 /**
@@ -112,6 +290,13 @@ export type Op = { level?: string } & (
       op: "set";
       object: string;
       symbol?: string;
+      /**
+       * The host terminals the symbol's pins bind, each with the symbol's terminal name it stands
+       * for (9.2.4), `[[1, "d"], [2, "g"]]`, written `@SET-SYMBOL(terminals=[[1, "d"], [2, "g"]]) $NMOS`:
+       * for a call whose ports are not named as the symbol's terminals. A host terminal is a number
+       * from 1 or a name. Needs a `symbol` and `language_version: "0.4"`.
+       */
+      terminals?: [number | string, string][];
       /**
        * Style properties (9.3), such as `{ linecolor: "#2275e2" }`: written as a
        * `$styleN = @DEFINE-STYLE(…) {}` that `@SET-STYLE` gives the object, one definition in each
@@ -138,6 +323,8 @@ export type Op = { level?: string } & (
        */
       params?: Record<string, ParameterValue>;
       symbol?: string;
+      /** The host terminals the symbol's pins bind, as for `set`. */
+      terminals?: [number | string, string][];
       /** Style properties, written as for `set`. */
       style?: Record<string, Literal>;
       at?: Point;
@@ -145,25 +332,29 @@ export type Op = { level?: string } & (
     }
   | { op: "add-point"; name: string; at: Point; junction?: boolean }
   | { op: "add-wire"; name?: string; nets: string[]; via: Vertex[]; mode?: string; style?: Record<string, Literal> }
+  | AddText
   | {
-      op: "add-text";
-      name?: string;
-      attach?: string;
-      key?: string;
-      markup?: string;
-      lines?: Run[][];
-      at?: Point;
-      offset?: Point;
       /**
-       * `halign`, `valign` and `rotate` are written as given for a text with a `key`, whose value
-       * left out is the one its symbol gives that key (13.3). For a text without a key, a value
-       * equal to the default (`"start"`, `"baseline"`, 0) is left out.
+       * RNL 0.4: a rule that draws a text on what a selection selects (10.4), written
+       * `# @SELECT-INSTANCE(name="R*") => @TEXT("", key="name")`. It acts in the level it is written
+       * in only; give the condition `recursive: true` for the levels below too. One action only, an
+       * `add-text` with no `attach`, `at`, `name` or `level`. The same rule twice in a level is
+       * written once. A condition's name is not checked against the selection's, as for the
+       * `params` of `add-usage`: a wrong one is reported when the netlist is read.
        */
-      halign?: string;
-      valign?: string;
-      rotate?: number;
-      size?: number;
-      style?: Record<string, Literal>;
+      op: "add-rule";
+      select: {
+        kind: "instance" | "usage" | "terminal" | "net";
+        /** For a usage, the definition it is of, written after the conditions: `$JUNCTION`. */
+        definition?: string;
+        /** Conditions, in the order given, such as `{ name: "R*" }`. */
+        params?: Record<string, Literal>;
+      };
+      /**
+       * An `add-text` with no `attach`, `at`, `name` or `level`, or a `set` of the symbol the
+       * selected are drawn with, written `@SET-SYMBOL $NAME` (a `definition` goes with a usage).
+       */
+      action: Omit<AddText, "attach" | "at" | "name" | "level"> | { op: "set"; symbol: string };
     }
   | { op: "add-to" | "remove-from"; items: string[]; set: string }
   | { op: "use-package"; name: string; version?: string; path?: string }
@@ -176,6 +367,39 @@ export type Op = { level?: string } & (
       pins: SymbolPin[];
       /** The symbol's graphics, in its own coordinates. */
       prims: Shape[];
+    }
+  | {
+      /**
+       * RNL 0.4: the graphics of a symbol, a definition or a usage as one annotation turned by any
+       * angle (13.5), written `(4, 5) @ANNOTATION(rotate=30, mirror=true) $ARROW => @LAYER("top")`.
+       * Give its place by `at` or `attach`, one of them.
+       */
+      op: "add-annotation";
+      name?: string;
+      /** A symbol or a definition, `$NAME`, or a usage, `%NAME`. */
+      source: string;
+      /** An object or a named point it is on. */
+      attach?: string;
+      at?: Point;
+      /** Degrees; 0 is left out. */
+      rotate?: number;
+      mirror?: boolean;
+      /** The definition's parameters, as for `add-usage`. */
+      params?: Record<string, ParameterValue>;
+      style?: Record<string, Literal>;
+      layer?: "bottom" | "middle" | "top";
+    }
+  | {
+      /**
+       * RNL 0.4: a DEVICE of the header record (6.12), whatever its level: the instances it is for,
+       * by `name` or `model` or both (patterns such as `nch*`), and their terminal names or type or
+       * both, `@DEVICE(model="nch*", terminals=["d", "g", "s", "b"], type="nmos")`.
+       */
+      op: "declare-device";
+      name?: string;
+      model?: string;
+      terminals?: string[];
+      type?: string;
     }
 );
 
@@ -195,11 +419,15 @@ export interface Shape {
 
 /** A pin of a symbol (9.2.4). */
 export interface SymbolPin {
-  /** One terminal, or several for a bus pin, by number or by name. */
+  /** One terminal, or several for a bus pin; empty for an unbound pin in RNL 0.4. */
   terminals: (number | string)[];
+  /** RNL 0.4: all local names of this pin, in binding order. */
+  names?: string[];
+  /** RNL 0.4: preserve a one-terminal bus. Defaults to terminals.length > 1. */
+  bus?: boolean;
   at: Point;
   direction?: "right" | "up" | "left" | "down";
-  /** The pin's name for display. */
+  /** Display text, independent of the pin's local names. */
   label?: { markup: string } | { lines: Run[][] };
 }
 
@@ -207,6 +435,8 @@ export interface SymbolPin {
 export interface WriteRequest {
   overlays?: OverlayOptions;
   write: {
+    /** The output language, which can only be "0.4"; omitted, 0.4 is written too. Another is refused. */
+    language_version?: string;
     dialect: "spice" | "spectre";
     /** The netlist, without RNL records. */
     netlist: string;
@@ -224,10 +454,14 @@ export interface WriteRequest {
   /** Further files, such as packages; the netlist is the entry. */
   files?: Record<string, string>;
   package_dirs?: string[];
+  search_paths?: string[];
   std?: boolean;
+  include_std?: boolean;
   std_version?: string;
   svg?: boolean;
   primitives?: boolean;
+  flylines?: boolean;
+  hints?: boolean;
   status?: boolean;
 }
 
@@ -235,6 +469,182 @@ export interface WriteRequest {
 export interface Written {
   text: string;
   document: Document;
+}
+
+/**
+ * What to replace: the records of one level of a netlist that has records already, in the file that
+ * holds the level. The netlist is read from `entry` among `files`, as a build reads it.
+ */
+export interface ReplaceRecordsRequest {
+  replace_records: {
+    /** The title of the level: a subcircuit name or, for a file level, the name of its file. */
+    level: string;
+    /**
+     * The new records, RNL source without comment markers: one or more `@RNL(...) {...}`, the level's
+     * whole new drawing. Every record of the level in its file goes, authored or `type="generated"`,
+     * but a header record. Empty, it only takes them out.
+     */
+    records: string;
+  };
+  /** The path of the main file of the netlist, as the frontend names it, such as `/w/top.sp`. */
+  entry: string;
+  /** The texts of the workspace by path, the entry's among them. */
+  files?: Record<string, string>;
+  /** Explicit temporary files, searched before package directories. */
+  pool?: string[];
+  package_dirs?: string[];
+  search_paths?: string[];
+  /** The format of the entry, instead of guessing it from the entry. */
+  dialect?: "spice" | "spectre";
+  /** The format set for files, by path as in `files`. */
+  formats?: Record<string, string>;
+  std?: boolean;
+  include_std?: boolean;
+  std_version?: string;
+}
+
+/**
+ * The file a replace-records request replaced the records of a level in. The new records go at the end
+ * of the level's own text, behind the comment marker the file uses for RNL; the header record, the
+ * records of the other levels and every other byte stay, line endings included. No other file changes.
+ */
+export interface Replaced {
+  /** The path of the file that holds the level, as the workspace names it, normalized. */
+  path: string;
+  /** Its new text. */
+  text: string;
+  /** How many records of the level were taken out. */
+  removed: number;
+  /** How many records were put in. */
+  added: number;
+}
+
+export interface CommentFilter {
+  id?: string;
+  source?: string;
+  level?: string;
+  host?: number;
+  layer?: string;
+}
+export interface CommentPicture extends CommentFilter {
+  /** Requires an unambiguous id. */
+  crop?: "context";
+  dark?: boolean;
+}
+export interface CommentCandidate {
+  ref: string;
+  kind: string;
+  distance: number | null;
+  evidence: string;
+}
+export interface CommentSummary {
+  level: string;
+  host: number;
+  comments: Array<{
+    /** Thread number shown on the corresponding drawing. */
+    thread: number;
+    id: string;
+    file: string;
+    file_index: number | null;
+    line: number;
+    scope: string | null;
+    status: "open" | "resolved";
+    by: string | null;
+    time: string | null;
+    modified: string | null;
+    layer: string;
+    text: string;
+    reply: string | null;
+    anchor: string | null;
+    target: string | null;
+    origin: [number, number] | null;
+    bounds: [number, number, number, number] | null;
+    /** Marks, points or parameters were omitted. Do not use the projection to replace the body. */
+    incomplete?: boolean;
+    mark_count: number;
+    point_count: number;
+    length: number;
+    explicit_anchor: CommentCandidate | null;
+    intersects: CommentCandidate[];
+    encloses: CommentCandidate[];
+    nearby: CommentCandidate[];
+    truncated: boolean;
+  }>;
+}
+export interface CommentSvg { level: string; host: number; svg: string }
+
+/**
+ * A change to the comment records (2.10) of a file, at the user's request. A new comment goes at the
+ * end of its level, a reply after the last record of the level that holds the comment it answers; a
+ * changed comment keeps its place, its marks and its `time`, and gets `modified`.
+ */
+export type CommentOp =
+  | {
+      op: "add-comment";
+      /** The level, a subcircuit of the file by its name or the file by its file name; the file level when omitted. */
+      level?: string;
+      /** `scope=`: the subcircuit below the level the comment is about, as a comment file names one of its source. */
+      scope?: string;
+      /** `anchor=`: what the comment is about, a reference such as `#M1`; the level itself when omitted. */
+      anchor?: string;
+      /** The words, with `\n` for a line break, which the record writes `\\`. */
+      text?: string;
+      layer?: string;
+      by?: string;
+      /** The marks of its body, each a statement such as `@RECTANGLE {(-2, -3) (10, 6)}`. */
+      marks?: string[];
+      /**
+       * Where the points of `marks` are: `"anchor"`, the default, offsets from where the anchor is
+       * drawn, as the record holds them; `"scene"`, the coordinates of the level, which the change
+       * makes offsets from where the anchor is drawn as the file reads. Refused, kind RNL8419, when
+       * the anchor is not found or has no position.
+       */
+      marks_at?: "anchor" | "scene";
+    }
+  /** Omit to preserve, use [] to erase marks or "" to clear text or reset the layer. */
+  | { op: "update-comment"; id: string; text?: string; layer?: string; marks?: string[]; marks_at?: "anchor" | "scene" }
+  | { op: "reply"; to: string; text: string; by?: string }
+  | { op: "set-status"; id: string; status: "open" | "resolved" }
+  | { op: "edit-text"; id: string; text: string }
+  /** The comment taken out, with its whole thread: every reply to it, and to those, in the file. */
+  | { op: "delete-comment"; id: string };
+
+/**
+ * What to change: the comments of the file at `entry`, read among `files` as a build reads it. Only
+ * that file changes, and only the comment records named in it.
+ */
+export interface EditCommentsRequest {
+  edit_comments: CommentOp;
+  /** The module has no system time and no randomness: the caller gives both. */
+  stamp: {
+    /** The time of the change, in whole seconds since 1970-01-01 UTC, written to the minute. */
+    seconds: number;
+    /** A whole number a new `id` is drawn from. */
+    seed: number;
+  };
+  /** The path of the file whose comments change, as the frontend names it, such as `/w/review.sp`. */
+  entry: string;
+  files?: Record<string, string>;
+  pool?: string[];
+  package_dirs?: string[];
+  search_paths?: string[];
+  dialect?: "spice" | "spectre";
+  formats?: Record<string, string>;
+  std?: boolean;
+  include_std?: boolean;
+  std_version?: string;
+}
+
+/** The file a comment change changed. */
+export interface Commented {
+  /** The path of the file, as the workspace names it, normalized. */
+  path: string;
+  /** Its new text: every byte but those of the comment records named is as it was, line endings included. */
+  text: string;
+  /** The `id` of the comment written or changed. */
+  id: string;
+  /** The replies taken out with a comment deleted, its whole thread; 0 for every other change. */
+  replies: number;
 }
 
 /**
@@ -255,6 +665,7 @@ export interface CatalogRequest {
   package_dirs?: string[];
   /** Read each package with the standard package of its language version (16.3); true when not given. */
   std?: boolean;
+  include_std?: boolean;
   std_version?: string;
 }
 
@@ -294,8 +705,46 @@ export interface Core {
   build(request: Request | string): Document;
   /** Build the snapshot of a request with `parts`, as build builds the Document. */
   snapshot(request: Request | string): Snapshot;
-  /** Write the ops into the netlist and build it; throws an Error when an op cannot be written. */
+  /**
+   * The outline of a request's entry: its files, levels and the subcircuits each calls, the language
+   * version and packages of each file, and the diagnostics of reading the netlist, with no RNL
+   * interpreted. A request given as text must ask for `outline` itself.
+   */
+  outline(request: Request | string): Outline;
+  /** The reading of the request's `file`, one file of the document, in the context of its entry. */
+  buildFile(request: (Request & { file: string }) | string): FileResult;
+  /** The symbols the subcircuits of the request's `symbols`, a file of the document, give themselves. */
+  symbols(request: (Request & { symbols: string }) | string): FileSymbols;
+  /** Write the ops and build them. A refusal throws EditError with a code and host diagnostics. */
   write(request: WriteRequest | string): Written;
+  /** The entry text ready to save, with the package selected by include_std (16.3). */
+  prepareSave(request: Request): string;
+  /**
+   * Replace the records of a level of a netlist that has records already, in the file that holds the
+   * level, and give that file's new text. Throws an Error when it refuses, with a message that begins
+   * with the kind of the refusal, such as `RNL8405 writeback-replace-region-encrypted: ...`: the level
+   * is not found (RNL8403) or not one (RNL8404), has no place for a record (RNL8405 to RNL8407), the
+   * records would come before the file's header record (RNL8408), the file declares a language
+   * version that is not interpreted (RNL8409), or the records given do not read (RNL8410, RNL8411).
+   */
+  replaceRecords(request: ReplaceRecordsRequest | string): Replaced;
+  /**
+   * Make one change to the comments of a file and give its new text. Throws an Error that begins with
+   * the kind of the refusal and carries `code` and `diagnosticName`: no comment of the file has the
+   * id (RNL8412); the comment (RNL8413) or the level (RNL8414) is in another file, such as the netlist
+   * a comment file includes; the level has no place for a record (RNL8416); the comment does not read
+   * back (RNL8417); a token that is not a string value fits on no line (RNL8418), where a long text is
+   * written in pieces instead; the level is not found (RNL8403); the text is empty (RNL8604); or the
+   * request is not one (RNL8603).
+   */
+  editComments(request: EditCommentsRequest | string): Commented;
+  commentSummary(request: Request, filter?: CommentFilter): CommentSummary[];
+  commentSvg(request: Request, options?: CommentPicture): CommentSvg[];
+  /**
+   * The text of a new comment file for the netlist `source`, a path from the comment file: a title,
+   * the include of the source and the header record. Throws as `editComments` does.
+   */
+  commentFile(source: string, dialect: "spice" | "spectre"): string;
   /** List the symbols, definitions and sets of the packages the core has. */
   catalog(request: CatalogRequest | string): Catalog;
   /** The drawings of the objects a request names, from the last build that kept them; throws when none did. */
@@ -304,18 +753,78 @@ export interface Core {
   library(request: LibraryRequest | string): string[];
   /** The formats a file can be read with, and the format each file of `detect` has when none is set. */
   formats(request: FormatsRequest | string): FormatList;
+  /** The bundled packages a frontend lists among its built-in ones, by path with their texts: all but those of a draft series. */
+  bundled(): Record<string, string>;
+  /**
+   * The files of folders as a browser gives them (each path's first part the folder included, or a file given alone)
+   * that the Library lists, as every viewer lists a folder included; the folders that had more files than are listed.
+   */
+  folders(paths: string[]): FolderListing;
+  /**
+   * What a PATH folder lists, from the paths of what is below it as a host gives them (`/`-separated, relative to
+   * `dir`, a folder's ending in `/`), as every viewer lists one.
+   */
+  pathListing(dir: string, paths: string[], subfolders?: boolean): PathListing;
   /** The core's answer as it gives it; throws only when the core stops. */
   respond(
-    request: Request | WriteRequest | CatalogRequest | DrawingsRequest | LibraryRequest | FormatsRequest | string,
+    request:
+      | Request
+      | (Request & { comment_summary: CommentFilter } | Request & { comment_svg: CommentPicture })
+      | (Request & { prepare_save: true })
+      | WriteRequest
+      | ReplaceRecordsRequest
+      | EditCommentsRequest
+      | { comment_file: { source: string; dialect: "spice" | "spectre" } }
+      | CatalogRequest
+      | DrawingsRequest
+      | LibraryRequest
+      | FormatsRequest
+      | { bundled: true }
+      | { folders: { paths: string[] } }
+      | { path_listing: { dir: string; paths: string[]; subfolders?: boolean } }
+      | string,
   ):
     | { document: Document }
+    | { outline: Outline }
+    | { file: FileResult }
+    | { hints: FileHints }
+    | { rest: FileRest }
+    | { symbols: FileSymbols }
     | { snapshot: Snapshot }
     | { written: Written }
+    | { prepared: string }
+    | { replaced: Replaced }
+    | { comment_summary: CommentSummary[] }
+    | { comment_svg: CommentSvg[] }
+    | { commented: Commented }
+    | { comment_file: string }
     | { catalog: Catalog }
     | { drawings: UnplacedDrawing[] }
     | { library: string[] }
     | { formats: FormatList }
+    | { bundled: Record<string, string> }
+    | { folders: FolderListing }
+    | { path_listing: PathListing }
     | { error: string };
+}
+
+/** The files of folders the Library lists, sorted; the folders listed in part, by name; and a folder's most files. */
+export interface FolderListing {
+  files: string[];
+  /** The folders that had more files than are listed, by name (the first part of their paths). */
+  truncated: string[];
+  /** How many files a folder brings in at most. */
+  limit: number;
+}
+
+/** What a PATH folder lists, as lookup searches it. */
+export interface PathListing {
+  /** The folders lookup searches, in order: the folder, then with its sub-folders each of them, depth first by name. */
+  dirs: string[];
+  /** The packages and netlists in them, and directly in their version folders, sorted. */
+  files: string[];
+  /** Whether it had more sub-folders than are listed. */
+  truncated: boolean;
 }
 
 /** Load the core: the module by URL, as a response, as bytes, or compiled. */
@@ -323,5 +832,14 @@ export function loadCore(wasm: string | URL | Response | BufferSource | WebAssem
 
 /** A request as the JSON text the core reads. */
 export function requestText(
-  request: Request | WriteRequest | CatalogRequest | DrawingsRequest | LibraryRequest | FormatsRequest,
+  request:
+    | (Request & { comment_summary: CommentFilter } | Request & { comment_svg: CommentPicture })
+    | Request
+    | WriteRequest
+    | ReplaceRecordsRequest
+    | EditCommentsRequest
+    | CatalogRequest
+    | DrawingsRequest
+    | LibraryRequest
+    | FormatsRequest,
 ): string;

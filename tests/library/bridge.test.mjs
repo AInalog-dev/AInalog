@@ -37,7 +37,7 @@ test('library bridge binds SpiceOwl transport, routes read/execute calls, and em
   assert.equal(calls[0].path, '/api/library/read');
   assert.deepEqual(calls[0].opts.body, { operation: 'catalog', args: {} });
 
-  for (const [idx, op] of ['create_library', 'create_cell', 'clone_cell', 'create_view'].entries()) {
+  for (const [idx, op] of ['create_library', 'create_cell', 'clone_cell', 'create_view', 'delete_view', 'delete_cell', 'delete_library'].entries()) {
     const key = `key-${op}-${idx}-0001`;
     const res = await bridge.request('execute', {
       operation: op,
@@ -46,10 +46,15 @@ test('library bridge binds SpiceOwl transport, routes read/execute calls, and em
     });
     assert.equal(res.state, 'complete');
   }
-  assert.equal(mutations.length, 4);
-  assert.deepEqual(mutations.map(m => m.operation), ['create_library', 'create_cell', 'clone_cell', 'create_view']);
+  assert.equal(mutations.length, 7);
+  assert.deepEqual(mutations.map(m => m.operation), ['create_library', 'create_cell', 'clone_cell', 'create_view', 'delete_view', 'delete_cell', 'delete_library']);
   assert.equal(mutations[0].args.name, 'Analog Lib');
   assert.equal(mutations[3].args.view_id, 'veriloga');
+
+  const prevRes = await bridge.request('delete_preview', { scope: 'cell', library_id: 'analog', cell_id: 'ota' });
+  assert.equal(prevRes.base_commit, 'a'.repeat(40));
+  assert.equal(calls.at(-1).path, '/api/library/read');
+  assert.deepEqual(calls.at(-1).opts.body, { operation: 'delete_preview', args: { scope: 'cell', library_id: 'analog', cell_id: 'ota' } });
 
   // Duplicate idempotency key is rejected client-side
   await assert.rejects(() => bridge.request('execute', {
@@ -115,4 +120,21 @@ test('mergeLiveAndPublishedLibraries preserves built-in published libraries when
     ['basics', 'working', 'Basics Local'],
     ['pipetisar-real', 'published', '1G 12-bit ADC'],
   ]);
+});
+
+test('paired workspace protocol uses canonical routes for every operation', async()=>{
+  const {readFileSync}=await import('node:fs');
+  const {createHash}=await import('node:crypto');
+  const read=p=>readFileSync(new URL('../../'+p,import.meta.url));
+  const {library_workspace_contract:lock}=JSON.parse(read('contracts/spiceowl-integration.lock.json'));
+  const bytes=read(lock.path).toString().replaceAll('\r\n','\n');
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),lock.sha256);
+  const contract=JSON.parse(bytes);
+  const bridge=createLibraryBridge();
+  bridge.bind({request:async(endpoint,{body})=>({endpoint,operation:body.operation})});
+  for(const mode of ['read','execute'])for(const op of contract[mode].operations){
+    const result=await (mode==='read'?bridge.request(op,{}):
+      bridge.request('execute',{operation:op,args:{},idempotency_key:'test-key-'+op}));
+    assert.deepEqual(result,{endpoint:contract[mode].endpoint,operation:op});
+  }
 });

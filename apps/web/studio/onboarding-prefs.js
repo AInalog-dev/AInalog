@@ -112,6 +112,77 @@ export function subscribeOnboardingPrefs(listener) {
   return () => listeners.delete(listener);
 }
 
+export function isMcpModeFromSearch(search = '') {
+  try {
+    const params = new URLSearchParams(search);
+    const mode = (params.get('mode') || params.get('agent') || '').trim().toLowerCase();
+    return mode === 'mcp';
+  } catch {
+    return false;
+  }
+}
+
+export function resolveEffectiveOnboardingPrefs(storage = null, search = globalThis.location?.search || '') {
+  const saved = readOnboardingPrefs(storage);
+  if (isMcpModeFromSearch(search)) {
+    return {
+      ...saved,
+      completed: true,
+      agentMode: 'mcp',
+      workspaceStart: 'agent-first',
+      fromUrl: true,
+    };
+  }
+  return { ...saved, fromUrl: false };
+}
+
+export function isMcpSingleStageMode(prefs = null, search = globalThis.location?.search || '') {
+  const p = prefs ? normalizeOnboardingPrefs(prefs) : resolveEffectiveOnboardingPrefs(null, search);
+  return p.agentMode === 'mcp' && p.workspaceStart === 'agent-first';
+}
+
+const SINGLE_STAGE_PANELS = new Set(['schematic', 'waveforms', 'simulation', 'versions', 'veriloga', 'ai']);
+
+export function resolveMcpSingleStageTarget(action, presets = {}) {
+  if (!action || typeof action !== 'object') return null;
+  const pickValid = (id) => (typeof id === 'string' && SINGLE_STAGE_PANELS.has(id.trim()) ? id.trim() : null);
+
+  if (action.operation === 'open_waveforms') return 'waveforms';
+  if (action.operation === 'set_dc_annotation') return 'schematic';
+  if (action.operation === 'focus_panel') return pickValid(action.panel);
+
+  if (action.operation === 'manage_panels') {
+    const maxId = pickValid(action.maximize);
+    if (maxId && maxId !== 'ai') return maxId;
+    const focusId = pickValid(action.focus);
+    if (focusId && focusId !== 'ai') return focusId;
+    const presetKey = typeof action.preset === 'string' ? action.preset : '';
+    if (presetKey === 'chat_only') return null;
+    if (presetKey === 'full' || action.reset_layout === true) return 'schematic';
+    const presetFocus = pickValid(presets?.[presetKey]?.focus);
+    if (presetFocus && presetFocus !== 'ai') return presetFocus;
+    const explicitOpen = Array.isArray(action.open) ? action.open.map((p) => pickValid(String(p))).filter(Boolean) : [];
+    const nonAi = explicitOpen.filter((p) => p !== 'ai');
+    if (nonAi.length) return nonAi[nonAi.length - 1];
+    return maxId || focusId || explicitOpen[explicitOpen.length - 1] || null;
+  }
+  return null;
+}
+
+export function resolveDefaultWorkspacePanels(prefs) {
+  const p = normalizeOnboardingPrefs(prefs);
+  if (p.agentMode === 'mcp') {
+    if (p.workspaceStart === 'agent-first') {
+      return { kind: 'mcp-schematic', panels: ['schematic'], active: 'schematic' };
+    }
+    return { kind: 'mcp-workbench', panels: ['schematic', 'simulation', 'waveforms'], active: 'schematic' };
+  }
+  if (p.workspaceStart === 'agent-first') {
+    return { kind: 'agent-first', panels: ['ai'], active: 'ai' };
+  }
+  return { kind: 'full-workbench', panels: ['schematic', 'simulation', 'waveforms', 'ai'], active: 'schematic' };
+}
+
 export function formatOnboardingSummary(prefs) {
   const p = normalizeOnboardingPrefs(prefs);
   const agentLabel = p.agentMode === 'mcp' ? 'MCP 客户端' : 'ACP 网页端';

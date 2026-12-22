@@ -389,7 +389,7 @@ export function preparePlainNetlistForSolver(text,{
         if(count>=2&&routed.length<96)routed.push(net);
       }
       for(const net of routed){
-        stmts.push({text:`${commentPrefix}  &${rnlQuote(net)} @ROUTE`});
+        stmts.push({text:`${commentPrefix}  &${rnlQuote(net)} @ROUTE-NET`});
       }
     }
 
@@ -436,8 +436,27 @@ export function summarizeSolvedDocument(solvedDoc,report=null){
   const instances=objects.filter(o=>o&&o.kind==='instance').length;
   const unplacedInstances=levels.reduce((sum,lv)=>{
     const list=Array.isArray(lv?.unplaced)?lv.unplaced:[];
-    return sum+list.filter(u=>objects[u?.object]?.kind==='instance').length;
+    return sum+list.reduce((n,u)=>{
+      const ids=Array.isArray(u?.objects)?u.objects:[u?.object];
+      return n+ids.filter(id=>objects[id]?.kind==='instance').length;
+    },0);
   },0);
+  // A manually authored drawing has no solver report. Check for multi-pin nets
+  // without a visible wire as well. This cannot certify every branch of a net.
+  let wireSegments=0;
+  let unwiredNets=0;
+  for(const level of levels){
+    const pins=new Map(),wired=new Set();
+    for(const hit of level.hits||[]){
+      if(hit.kind==='wire')wireSegments++;
+      for(const id of hit.objects||[]){
+        if(objects[id]?.kind!=='net')continue;
+        if(hit.kind==='pin')pins.set(id,(pins.get(id)||0)+1);
+        if(hit.kind==='wire')wired.add(id);
+      }
+    }
+    for(const [id,count] of pins)if(count>1&&!wired.has(id))unwiredNets++;
+  }
   const emptyLevels=levels.filter(lv=>lv&&lv.empty).length;
   const unrouted=Array.isArray(report?.levels)
     ? report.levels.reduce((sum,l)=>sum+(Array.isArray(l?.unrouted)?l.unrouted.length:0),0)
@@ -448,7 +467,8 @@ export function summarizeSolvedDocument(solvedDoc,report=null){
     placedInstances:Math.max(0,instances-unplacedInstances),
     unplacedInstances,
     emptyLevels,
-    unrouted,
+    wireSegments,
+    unrouted:Math.max(unrouted,unwiredNets),
   };
 }
 
@@ -461,7 +481,7 @@ export function buildAgentLayoutPrompt({
   fromVirtuosoFallback=false,
 }={}){
   const preview=String(text||'').slice(0,4500);
-  const truncated=String(text||'').length>4500?'\n// ... (已截断，完整网表请读取当前打开的原理图上下文)':'';
+  const truncated=String(text||'').length>4500?'\n// ... (已截断，完整网表请用 chipdock_workbench 的 read_source 分页读取)':'';
   const statusLine=error
     ? `内置 RNL WASM 求解器未能完整完成布局：${error}`
     : stats
@@ -471,16 +491,17 @@ export function buildAgentLayoutPrompt({
     ? '\n（说明：该网表从 Virtuoso 导出时未能提取到远端 OpenAccess 原图坐标，已退化为纯网表。）'
     : '';
   return [
-    `请帮我为当前原理图「${fileName}」生成或优化整洁、易读的模拟电路 RNL 0.3 原理图布局与正交连线。`,
+    `请帮我为当前原理图「${fileName}」生成或优化整洁、易读的模拟电路 RNL 0.4 原理图布局与正交连线。`,
     statusLine+virtNote,
     '',
     '优化要求：',
-    '1. 严格保持所有 Spectre/SPICE 电气器件、节点与参数完全不变（仅编辑 `// @RNL { ... }` 注释块）；',
+    '1. 严格保持所有 Spectre/SPICE 电气器件、节点与参数完全不变（仅编辑本方言的 RNL 注释块）；',
     '2. 按模拟电路习惯排版：电源（VDD）在上、地（VSS/0）在下、信号流从左到右，差分对/电流镜左右对称并合理使用 `@ORIENT("MY")` 镜像；',
     '3. 为自定义 PDK 器件使用正确的 4 端 NMOS/PMOS 或无源符号，确保正交无交叉（尽量少拐角）的 `@WIRE` 与 `$JUNCTION` 节点；',
-    '4. 保持 `@VERSION("0.3")` 语法零报错。',
+    '4. 如缺语法上下文，按需读取一次 rnl-syntax。交付前写回布局和连线，运行 check_delivery 并检查画布可读性。',
     '',
-    '当前网表内容：',
+    '先核对 read_state。受管库查 workspace_status，保留每层直接 include，用 instance_path 定位共享定义。逐文件用活动 read_source 原文的目标、sha256 和 design_sha256 修改，检查 impact。不要把子 Cell 展开写回父级。',
+    '以下仅为当前文件预览，依赖与原文以工具回读为准。',
     '```spectre',
     preview+truncated,
     '```',

@@ -1,6 +1,6 @@
 // Exact, replayable adaptation of the pinned viewer's selected-object status.
 import {createHash} from 'node:crypto';
-export const selectionBaseSha256='039880a083d6d74f8e0aae07a08c6ea0091cbbc686c5bd14201c226a22ef28ae';
+export const selectionBaseSha256='7d64f855d5405f921b3942fe7e79b52c72723c87d4a05300e06eac6f3f61cf70';
 export const selectionPatchId='selected-instance-properties-v1';
 const importLine='import { selectedInstanceProperties, appendInstanceProperties } from "../../../../modules/schematic/instance-properties.js";\n';
 const callLine='  appendInstanceProperties(sel, selectedInstanceProperties(doc, o));\n';

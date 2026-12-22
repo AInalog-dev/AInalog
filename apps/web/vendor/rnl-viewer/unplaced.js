@@ -1,9 +1,7 @@
 import { append, m, setAttr, setText } from "./i18n.js";
 // The "Not drawn" view of the side panel: the objects of the level shown that have no position, so
-// that nothing draws them until a solver places them, and the devices that cannot be drawn at all,
-// since no symbol can be chosen for them, such as a transistor whose model card is not found. Each is
-// listed with its symbol and the nets at its terminals as the core drew them (`Level.unplaced`), and
-// its name; a device that cannot be drawn has its reason, `Unplaced.reason`, in place of the symbol. The list loads a part at a
+// that nothing draws them until a solver places them. Each is listed with its symbol and the nets at
+// its terminals as the core drew them (`Level.unplaced`), and its name. The list loads a part at a
 // time, the next when it is scrolled to its end, and is searched by name; picking an object selects
 // it and shows its statement in the netlist. The lines of those statements are greyed in the
 // netlist (text.js, `markUnplaced`). The drawings are not all in the Document: a netlist with no
@@ -36,13 +34,13 @@ function unplaced() {
 
 /**
  * Show the objects of the level shown, from the first, with an empty search; the count in the tab
- * and the status bar's way to the list follow the level.
+ * and the status bar's way to the list follow the level. The tab counts the rows of the list, as its
+ * header does: the instances, the bundles and the usages, such as a ground, that are not drawn.
  */
 export function renderUnplaced() {
   search.value = "";
   const n = unplaced().length;
-  const components = new Set(unplaced().flatMap(u => u.objects).filter(o => doc?.objects[o]?.kind === "instance")).size;
-  setText($("unplaced-tab-count"), components ? ` (${components})` : "");
+  setText($("unplaced-tab-count"), n ? ` (${n})` : "");
   const status = $("status");
   status.classList.toggle("opens-unplaced", n > 0);
   if (n > 0) setAttr(status, "title", m("Show the objects that are not drawn"));
@@ -107,7 +105,7 @@ function fill() {
  */
 function draw(items) {
   const all = unplaced();
-  const wanted = items.filter((i) => !all[i].svg && !all[i].reason && !drawn.has(all[i]));
+  const wanted = items.filter((i) => !all[i].svg && !drawn.has(all[i]));
   if (wanted.length === 0 || !shell || !shell.unplacedDrawings) return;
   const failed = (e) => ({ error: e instanceof Error ? e.message : String(e) });
   let request;
@@ -130,7 +128,6 @@ function row(i, q) {
   el.dataset.name = u.name;
   const located = u.objects.length > 0 && doc.objects[u.objects[0]].lines !== null;
   el.classList.toggle("located", located);
-  el.classList.toggle("undrawn", Boolean(u.reason));
   setAttr(el, "title", located ? m("Show in the netlist") : m("Defined in an @RNL record rather than a netlist statement"));
   append(el, thumbnail(u));
   const name = span("name", "");
@@ -143,7 +140,7 @@ function row(i, q) {
     setText(name, u.name);
   }
   const info = span("info", "");
-  append(info, name, span("symbol", u.reason ? m`${u.kind} · not drawn: ${u.reason}` : `${u.kind} · ${u.symbol}`));
+  append(info, name, span("symbol", `${u.kind} · ${u.symbol}`));
   append(el, info);
   el.addEventListener("click", () => pick(u));
   el.addEventListener("keydown", (e) => {

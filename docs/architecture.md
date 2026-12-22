@@ -49,6 +49,16 @@ The two official upstream sources are Git submodules. The RNL gitlink equals `ap
 
 The optional `apps/mcp/server.py` adapter uses the official MCP Python SDK and delegates tools/resources/reviews to those same implementations. `tools/dev/build.py mcp` packages it separately under `dist/ic-workbench-mcp` with the existing backend beneath it. SDK dependencies do not enter the legacy plugin runtime. See [Agent connections](agent-connections.md) for the distinction between the current web chat, portable MCP tools, and a future ACP chat adapter.
 
+## Circuit plugins
+
+`apps/web/studio/plugins/` implements the user circuit-plugin host entirely in the static web application. A plugin is a ZIP containing `plugin.json` and one ESM entry. Installation reads and validates the package (limits, paths, manifest, SHA-256) but never executes plugin code; trusted packages are stored in the browser's IndexedDB.
+
+An action runs in a fresh `sandbox="allow-scripts"` iframe with a restrictive CSP (no network, workers, forms or nested frames). It receives a bounded JSON context for the current editable scope and returns a typed result: `proposal` operations, a text/table report, annotations and warnings. The host normalizes every field, applies additive operations through `schematic-editor/rnl-codec.js` (instance add/update/remove/place and RNL statements), builds a candidate, validates it with the pinned RNL core, renders a diff, and only then calls `editor.applyExternalChange()` so the change shares the editor's undo/save path. Plugins never write the netlist, touch the host DOM, or start a local backend.
+
+The contract is versioned separately from the RNL language: v1 is `apiVersion: "1.0"` with RNL **0.3** and Spectre. Future RNL 0.4 support should be isolated in the context/operation adapters. Panels, importers/exporters, simulation hooks and Python/native runtimes are explicit non-goals for v1; native capabilities would belong to the existing SpiceOwl Connector, not a new browser backend. See [Circuit plugins](circuit-plugins.md) and `contracts/plugins.v1.d.ts`.
+
+Installed, enabled and agent-callable actions are also published to the SpiceOwl Connector as a bounded catalog. The existing `chipdock_workbench` tool exposes `list_plugins` and `run_plugin`; `run_plugin` emits a `plugin.run` UI action, and the browser executes it through the same sandbox, host normalization, RNL validation and `applyExternalChange()` path used by the plugin dialog. The result (including `pending` when no browser is connected) is posted back to the Connector by invocation id. This keeps the Agent as a caller, not a second executor: no plugin code, filesystem write or MCP server moves into the static Web app.
+
 ## Entrypoints and compatibility
 
 ```bash

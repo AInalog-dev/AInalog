@@ -1,21 +1,29 @@
 // Canvas-only web viewer. The desktop and the normal web page never start this controller.
 import { setBackground } from "./background.js";
+import { canvasPath, canvasToolbar, paintCanvasPath, stopCanvasGestures } from "./canvas-tools.js";
 import { startCommands } from "./commands.js";
-import { clearDrawing, fit, zoomCenter } from "./drawing.js";
+import { clearDrawing, fit } from "./drawing.js";
 import { resetBuffers } from "./edits.js";
+import { setFlylines } from "./flylines.js";
 import { setGrid } from "./grid.js";
-import { setHoverNames } from "./hover.js";
+import { setHoverNames, setHoverRoles } from "./hover.js";
+import { toggleLayout } from "./layout-frame.js";
+import { setNetLabels } from "./net-labels.js";
 import { adoptSource, beginOpenOperation, showBuilt } from "./open.js";
+import { oldDocument, showOldVersion } from "./old-version.js";
+import { setOrigins } from "./origins.js";
 import { shell } from "./shell.js";
 import { prepareViewer } from "./shells/web.js";
+import { toggleSkeletonSymbols, toggleSkeletonWires } from "./skeleton-lines.js";
 import { startViewerApi } from "./viewer-api.js";
+import { EMBED_DISPLAY_FEATURES } from "./viewer-api-contract.js";
 import { viewerChannel } from "./window-session.js";
-import { current, doc, path, setDoc } from "./state.js";
-import { backTo, enterRow, enterRoot } from "./subcircuits.js";
+import { current, doc, setDoc } from "./state.js";
+import { enterRow, enterRoot } from "./subcircuits.js";
 import { showOverlays } from "./usages.js";
-import { $, span, svgElement } from "./util.js";
+import { $ } from "./util.js";
 import { startLoading, nextPaint } from "./loading.js";
-import { m, setText, setAttr } from "./i18n.js";
+import { m, setText } from "./i18n.js";
 
 const params = new URLSearchParams(location.search);
 let api;
@@ -23,6 +31,8 @@ let opening = false;
 let reportedLevel = null;
 let link;
 let crumbs;
+// the notice of the netlist the open refuses, when it is refused only for being of an earlier version (old-version.js)
+let refusedOld = null;
 
 function send(type, fields = {}) {
   api?.send(type, fields);
@@ -33,6 +43,9 @@ function error(reason) {
   setDoc(null);
   resetBuffers(null);
   clearDrawing(message);
+  // a file of an earlier version: which viewer reads it, in place of the core's error
+  if (refusedOld) showOldVersion($("empty"), refusedOld);
+  refusedOld = null;
   crumbs.hidden = true;
   link.hidden = true;
   reportedLevel = null;
@@ -40,8 +53,8 @@ function error(reason) {
 
 /** A level named by the API; preserve a real hierarchy path when it is reachable from the top. */
 function level(name, signal) {
-  // Native gateway uses @top for the actual file root, independent of its filename.
-  const wanted = name === "@top" && doc?.levels.length ? 0 : doc?.levels.findIndex((item) => item.title === name) ?? -1;
+  if (name === "(top)") return doc?.levels.length ? enterRoot(0, { newWindow: false, signal, here: true, standalone: true }) : undefined;
+  const wanted = doc?.levels.findIndex((item) => item.title === name) ?? -1;
   if (wanted < 0) throw new Error(`Unknown level: ${name}`);
   function find(at, row, visited) {
     if (at === wanted) return row;
@@ -55,27 +68,13 @@ function level(name, signal) {
     return null;
   }
   const row = find(0, "0", new Set());
-  if (row) return enterRow(row, { newWindow: false, signal, here: true });
-  return enterRoot(wanted, { newWindow: false, signal, here: true });
+  if (row) return enterRow(row, { newWindow: false, signal, here: true, standalone: true });
+  return enterRoot(wanted, { newWindow: false, signal, here: true, standalone: true });
 }
 
 function updateLevel() {
-  crumbs.replaceChildren();
-  // Uncalled subcircuits can be roots of their own: still show their level name below the top.
-  crumbs.hidden = !doc || (current === 0 && path.length < 2);
+  paintCanvasPath(crumbs);
   if (!doc) return;
-  path.forEach((step, index) => {
-    if (index) crumbs.append(span("embed-separator", "›"));
-    const name = step.title;
-    const item = document.createElement(index === path.length - 1 ? "span" : "button");
-    item.textContent = name;
-    if (item instanceof HTMLButtonElement) {
-      item.type = "button";
-      setAttr(item, "title", m`Back to ${name}`);
-      item.addEventListener("click", (e) => backTo(index, { newWindow: e.shiftKey }));
-    } else item.setAttribute("aria-current", "location");
-    crumbs.append(item);
-  });
   const name = doc.levels[current]?.title;
   if ((!opening || opening.aborted) && name !== undefined && name !== reportedLevel) {
     reportedLevel = name;
@@ -86,6 +85,7 @@ function updateLevel() {
 /** Each open has an identity. Late reads, builds and errors never replace a newer request. */
 async function open(source, packages, isCurrent, initial, message, signal) {
   opening = signal;
+  refusedOld = null;
   document.body.classList.add("busy");
   const progress = startLoading();
   link.hidden = true;
@@ -98,14 +98,17 @@ async function open(source, packages, isCurrent, initial, message, signal) {
     await progress.stage("displaying");
     if (!isCurrent()) return;
     const errors = built.diagnostics.filter((item) => item.severity === "error");
-    if (built.failed || errors.length) throw new Error(built.failed || errors[0].message);
+    if (built.failed || errors.length) {
+      // the reply to the host stays the error; the canvas says which viewer reads such a file
+      if (!built.failed) refusedOld = oldDocument(built, source);
+      throw new Error(built.failed || errors[0].message);
+    }
     resetBuffers(built);
     adoptSource(source);
     showBuilt(built, false);
-    document.title = `${built.name} - RNL Viewer`;
-    // the address's level first; else the manifest's, where "(top)" is the level it opens on
+    // the address's level first; else the manifest's; "(top)" keeps the entry's top level even when empty
     const wanted = (initial && params.get("level")) || source.external?.level;
-    if (wanted && wanted !== "(top)") await level(wanted, signal);
+    if (wanted) await level(wanted, signal);
     if (!isCurrent()) return;
     // A short embed fits visible ink, so its first view needs the drawing's actual font metrics.
     if (getComputedStyle($("canvas")).getPropertyValue("--fit-content").trim() === "1") {
@@ -119,6 +122,7 @@ async function open(source, packages, isCurrent, initial, message, signal) {
     if (url !== null || manifest !== null) {
       const full = new URL(location.href);
       full.searchParams.delete("embed");
+      full.searchParams.delete("minimal");
       full.searchParams.delete(url !== null ? "manifest" : "url");
       full.searchParams.set(url !== null ? "url" : "manifest", url ?? manifest);
       link.href = full.href;
@@ -132,6 +136,7 @@ async function open(source, packages, isCurrent, initial, message, signal) {
       level: doc.levels[current]?.title ?? "",
       errors: errors.length,
       warnings: built.diagnostics.filter((item) => item.severity === "warning").length,
+      violations: built.diagnostics.filter((item) => item.severity === "violation").length,
     };
     updateLevel();
     return result;
@@ -146,43 +151,42 @@ async function open(source, packages, isCurrent, initial, message, signal) {
 }
 
 function controls() {
-  const toolbar = document.createElement("div");
-  toolbar.className = "embed-toolbar";
-  toolbar.setAttribute("role", "group");
-  setAttr(toolbar, "aria-label", m("Canvas tools"));
-  const buttons = [
-    ["fit", m("Fit to window"), "M6 2H2v4m8-4h4v4M2 10v4h4m8-4v4h-4", fit],
-    ["zoom-in", m("Zoom in"), "M3 8h10M8 3v10", () => zoomCenter(1.25)],
-    ["zoom-out", m("Zoom out"), "M3 8h10", () => zoomCenter(0.8)],
-  ];
-  for (const [id, label, drawing, action] of buttons) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.id = `embed-${id}`;
-    setAttr(button, "title", label);
-    setAttr(button, "aria-label", label);
-    const icon = svgElement("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" });
-    icon.append(svgElement("path", { d: drawing, fill: "none", stroke: "currentColor", "stroke-width": 1.5,
-      "stroke-linecap": "round", "stroke-linejoin": "round" }));
-    button.append(icon);
-    button.addEventListener("click", action);
-    toolbar.append(button);
-  }
-  crumbs = document.createElement("nav");
-  crumbs.id = "embed-path";
-  crumbs.hidden = true;
-  setAttr(crumbs, "aria-label", m("Hierarchy path"));
+  const toolbar = canvasToolbar("embed", { persistBackground: false });
+  crumbs = canvasPath("embed");
   link = document.createElement("a");
   link.id = "embed-open";
   setText(link, m("Open in RNL Viewer ↗"));
   link.target = "_blank";
   link.rel = "noopener noreferrer";
   link.hidden = true;
-  // The canvas owns its pointer gestures. Overlay controls must not begin a pan or a selection.
-  for (const element of [toolbar, crumbs, link]) {
-    for (const type of ["pointerdown", "dblclick", "wheel"]) element.addEventListener(type, (event) => event.stopPropagation());
-  }
+  stopCanvasGestures(link);
   $("canvas").append(toolbar, crumbs, link);
+}
+
+const DISPLAY_SET = new Set(EMBED_DISPLAY_FEATURES);
+
+function applyDisplay(values) {
+  if (!values || typeof values !== "object" || Array.isArray(values)) return;
+  if (values.background === "light" || values.background === "dark") {
+    setBackground(values.background, { persist: false });
+  }
+  if (values.grid === "dots" || values.grid === "lines") {
+    setGrid({ shown: true, style: values.grid }, { persist: false });
+  } else if (values.grid === "off" || values.grid === "none" || values.grid === false) {
+    setGrid({ shown: false }, { persist: false });
+  }
+  if (typeof values.names === "boolean") setHoverNames(values.names, { persist: false });
+  if (typeof values.roles === "boolean") setHoverRoles(values.roles, { persist: false });
+  const overlays = {};
+  if (typeof values.usages === "boolean") overlays.usages = values.usages;
+  if (typeof values.currents === "boolean") overlays.currents = values.currents;
+  if (Object.keys(overlays).length) showOverlays(overlays);
+  if (typeof values.origins === "boolean") setOrigins(values.origins, { persist: false });
+  if (typeof values.flylines === "boolean") setFlylines(values.flylines, { persist: false });
+  if (typeof values["net-labels"] === "boolean") setNetLabels(values["net-labels"], { persist: false });
+  if (typeof values.layout === "boolean") toggleLayout(values.layout, { persist: false });
+  if (typeof values["skeleton-parts"] === "boolean") toggleSkeletonSymbols(values["skeleton-parts"], { persist: false });
+  if (typeof values["skeleton-wires"] === "boolean") toggleSkeletonWires(values["skeleton-wires"], { persist: false });
 }
 
 export async function startEmbed() {
@@ -191,12 +195,23 @@ export async function startEmbed() {
   $("canvas").tabIndex = 0;
   try {
     const [version] = await Promise.all([prepareViewer(), startCommands()]);
-    setBackground(params.get("background") === "dark" ? "dark" : "light");
     const grid = params.get("grid");
-    setGrid({ shown: grid === "dots" || grid === "lines", style: grid === "lines" ? "lines" : "dots" });
-    setHoverNames(params.get("names") !== "0");
-    // an embedded drawing starts without the usage frames and with the current directions, unless the address says otherwise
-    showOverlays({ usages: params.get("usages") === "1", currents: params.get("currents") !== "0" });
+    // Every display aid except Show Names on Hover starts off in an embedded drawing,
+    // unless the address turns it on explicitly.
+    applyDisplay({
+      background: params.get("background") === "dark" ? "dark" : "light",
+      grid: grid === "dots" || grid === "lines" ? grid : "off",
+      names: params.get("names") !== "0",
+      roles: params.get("roles") === "1",
+      usages: params.get("usages") === "1",
+      currents: params.get("currents") === "1",
+      origins: params.get("origins") === "1",
+      flylines: params.get("flylines") === "1",
+      "net-labels": params.get("net-labels") === "1",
+      layout: params.get("layout") === "1",
+      "skeleton-parts": params.get("skeleton-parts") === "1",
+      "skeleton-wires": params.get("skeleton-wires") === "1",
+    });
     window.addEventListener("viewer-level", updateLevel);
     api = startViewerApi({ version, open, onError: message => error(message.replace(/^Could not open the netlist: /, "")), begin(signal) {
       const operation = beginOpenOperation();
@@ -208,16 +223,12 @@ export async function startEmbed() {
             if (typeof message.name === "string") await level(message.name);
             break;
           case "fit": fit(); break;
-          case "background":
-            if (message.value === "light" || message.value === "dark") setBackground(message.value);
+          case "display":
+            applyDisplay(message.values);
             break;
-          case "usages":
-            if (typeof message.value === "boolean") showOverlays({ usages: message.value });
+          default:
+            if (DISPLAY_SET.has(message.type)) applyDisplay({ [message.type]: message.value });
             break;
-          case "currents":
-            if (typeof message.value === "boolean") showOverlays({ currents: message.value });
-            break;
-          default: break;
         }
     } });
     if (params.has("url")) void api.open({ url: params.get("url") }, true);

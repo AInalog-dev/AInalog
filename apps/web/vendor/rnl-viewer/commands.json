@@ -3,107 +3,126 @@
     {
       "label": "&File",
       "items": [
-        { "id": "new-window", "label": "&New Window" },
-        { "id": "open", "label": "&Open File...", "keys": ["Ctrl+O"] },
-        { "id": "include-file", "label": "&Include File..." },
-        { "id": "include-folder", "label": "Include &Folder..." },
-        { "id": "include-library", "label": "Include Public &Package...", "platforms": ["web"] },
-        { "id": "open-url", "label": "Open &URL...", "platforms": ["web"] },
-        { "id": "open-project", "label": "Open Projec&t..." },
-        { "id": "load-manifest", "label": "Load &Manifest...", "platforms": ["web"] },
-        { "id": "load-clipboard", "label": "Load from &Clipboard...", "keys": ["Ctrl+Shift+V"] },
-        { "id": "reload", "label": "&Reload", "keys": ["F5"] },
-        { "id": "reload-library", "label": "Reload &Library" },
-        { "id": "toggle-auto-include", "label": "&Auto Include", "check": true },
-        { "id": "memory-cache", "label": "Memory &Cache...", "platforms": ["desktop"] },
+        { "id": "new-window", "label": "&New Window", "agent": "person" },
+        { "id": "open", "label": "&Open File...", "keys": ["Ctrl+O"], "agent": { "args": { "path": "path" } } },
+        { "id": "include-file", "label": "&Include File...", "agent": { "args": { "path": "path" } } },
+        { "id": "include-folder", "label": "Include &Folder (with Sub-folders)...", "agent": { "args": { "path": "path" } } },
+        { "id": "add-path-subfolders", "label": "Add Folder to &PATH (with Sub-folders)...", "platforms": ["desktop"], "with": "pathPackages", "agent": { "args": { "path": "path" } } },
+        { "id": "include-library", "label": "Include Public Pac&kage...", "platforms": ["web"], "agent": "person" },
+        { "id": "open-url", "label": "Open &URL...", "platforms": ["web"], "agent": "person" },
+        { "id": "open-project", "label": "Open Projec&t...", "agent": "person" },
+        { "id": "load-manifest", "label": "Load &Manifest...", "platforms": ["web"], "agent": "person" },
+        { "id": "open-library", "label": "Open Librar&y Folder...", "with": "pickLibrary", "agent": "person" },
+        { "id": "load-clipboard", "label": "Load from &Clipboard...", "keys": ["Ctrl+Shift+V"], "agent": "person" },
+        { "id": "reload", "label": "&Reload", "keys": ["F5"], "agent": "run" },
+        { "id": "toggle-reload-changed", "label": "Reload Changed Files Auto&matically", "check": true, "platforms": ["desktop"], "agent": "run" },
+        { "id": "reload-library", "label": "Reload Li&brary", "agent": "run" },
+        { "id": "toggle-include-std", "label": "Use Standard Package", "check": true, "agent": "run" },
+        { "id": "toggle-auto-include", "label": "Auto Includ&e", "check": true, "agent": "run" },
+        { "id": "toggle-open-comment-files", "label": "Open Comment Files Directly", "check": true, "agent": "run" },
+        { "id": "memory-cache", "label": "Memory Cac&he...", "with": "reader", "agent": "person" },
         "-",
-        { "id": "save", "label": "&Save", "keys": ["Ctrl+S"], "platforms": ["desktop"] },
-        { "id": "save", "label": "&Download File", "keys": ["Ctrl+S"], "platforms": ["web"] },
-        { "id": "save-project", "label": "Download Pro&ject...", "platforms": ["web"] },
-        { "id": "download-manifest", "label": "Download Ma&nifest...", "platforms": ["web"] },
-        { "id": "save-as", "label": "Save &As...", "platforms": ["desktop"] },
-        { "id": "save-utf8", "label": "Save Changes Using UTF-8", "platforms": ["desktop"] },
-        { "id": "save-as-utf8", "label": "Save As UTF-8...", "platforms": ["desktop"] },
-        { "id": "save-project", "label": "Save Pro&ject...", "platforms": ["desktop"] },
+        { "id": "save", "label": "&Save", "keys": ["Ctrl+S"], "platforms": ["desktop"], "agent": "run" },
+        { "id": "save", "label": "&Download File", "keys": ["Ctrl+S"], "platforms": ["web"], "agent": "run" },
+        { "id": "save-project", "label": "Download Pro&ject...", "platforms": ["web"], "agent": { "args": { "path": "path", "overwrite": "boolean?" } } },
+        { "id": "download-manifest", "label": "Do&wnload Manifest...", "platforms": ["web"], "agent": "person" },
+        { "id": "save-as", "label": "Save &As...", "platforms": ["desktop"], "agent": { "args": { "path": "path", "overwrite": "boolean?" } } },
+        { "id": "save-utf8", "label": "Save Changes Using UTF-8", "platforms": ["desktop"], "agent": "run" },
+        { "id": "save-as-utf8", "label": "Save As UTF-8...", "platforms": ["desktop"], "agent": { "args": { "path": "path", "overwrite": "boolean?" } } },
+        { "id": "save-project", "label": "Save Pro&ject...", "platforms": ["desktop"], "agent": { "args": { "path": "path", "overwrite": "boolean?" } } },
         {
           "label": "Export Ima&ge",
           "items": [
-            { "id": "export-svg", "label": "Export &SVG..." },
-            { "id": "export-png", "label": "Export &PNG..." }
+            { "id": "export-svg", "label": "Export &SVG...", "agent": { "args": { "path": "path", "overwrite": "boolean?", "comments": "boolean?", "thread": "string?", "layer": "string?", "crop": "string?" } } },
+            { "id": "export-png", "label": "Export &PNG...", "agent": { "args": { "path": "path", "overwrite": "boolean?", "comments": "boolean?", "thread": "string?", "layer": "string?", "crop": "string?" } } }
           ]
         },
         "-",
-        { "id": "file-associations", "label": "File &Associations...", "platforms": ["desktop"], "windowsOnly": true },
-        { "id": "exit", "label": "E&xit", "platforms": ["desktop"] }
+        { "id": "file-associations", "label": "Fi&le Associations...", "platforms": ["desktop"], "with": "fileAssociations", "windowsOnly": true, "agent": "person" },
+        { "id": "exit", "label": "E&xit", "platforms": ["desktop"], "with": "quit", "agent": "person" }
       ]
     },
     {
       "label": "&Edit",
       "items": [
-        { "id": "toggle-edit", "label": "&Edit Text", "keys": ["Control+Q"], "shown": "Ctrl+Q", "check": true },
-        { "id": "apply-edits", "label": "&Apply and Exit Editing", "keys": ["Ctrl+Enter"] },
-        { "id": "discard-edits", "label": "&Discard Changes" },
-        { "id": "find-text", "label": "&Find in Netlist...", "keys": ["Ctrl+F"], "page": true },
+        { "id": "toggle-edit", "label": "&Edit Text", "keys": ["Control+Q"], "shown": "Ctrl+Q", "check": true, "agent": "run" },
+        { "id": "apply-edits", "label": "&Apply and Exit Editing", "keys": ["Ctrl+Enter"], "agent": "run" },
+        { "id": "discard-edits", "label": "&Discard Changes", "keys": ["Ctrl+Shift+Backspace"], "page": true, "agent": "run" },
+        { "id": "find-text", "label": "&Find in Netlist...", "keys": ["Ctrl+F"], "page": true, "agent": "person" },
+        { "id": "check-all-files", "label": "&Check All Files", "with": "reader", "agent": "run" },
         "-",
-        { "id": "descend", "label": "Open &Subcircuit", "keys": ["E", "Enter"], "page": true },
-        { "id": "descend-new-window", "label": "Open Subcircuit in New &Window", "keys": ["Shift+E", "Shift+Enter"], "page": true },
-        { "id": "ascend", "label": "&Up to Parent Level", "keys": ["Ctrl+E", "Backspace"], "page": true }
+        { "id": "descend", "label": "Open &Subcircuit", "keys": ["E", "Enter"], "page": true, "agent": "run" },
+        { "id": "descend-new-window", "label": "Open Subcircuit in New &Window", "keys": ["Shift+E", "Shift+Enter"], "page": true, "agent": "person" },
+        { "id": "ascend", "label": "&Up to Parent Level", "keys": ["Ctrl+E", "Backspace"], "page": true, "agent": "run" },
+        { "id": "edit-params", "label": "Subcircuit &Parameters...", "agent": "person" },
+        "-",
+        { "id": "comment-selection", "label": "Co&mment on Selection...", "with": "editComments", "agent": { "args": { "text": "string", "anchor": "any?", "by": "string?", "marks": "any?" } } },
+        { "id": "comment-rectangle", "label": "Comment with a Rec&tangle", "keys": ["R"], "check": true, "page": true, "with": "editComments", "agent": "person" },
+        { "id": "comment-arrow", "label": "Comment with an A&rrow", "keys": ["A"], "check": true, "page": true, "with": "editComments", "agent": "person" },
+        { "id": "comment-point", "label": "Comment with a P&oint", "keys": ["P"], "check": true, "page": true, "with": "editComments", "agent": "person" }
       ]
     },
     {
       "label": "&View",
       "english": "View",
       "items": [
-        { "id": "fit", "label": "&Fit to Window", "keys": ["F", "0"] },
-        { "id": "zoom-in", "label": "Zoom &In", "keys": ["Ctrl+=", "Ctrl++"], "shown": "Ctrl++" },
-        { "id": "zoom-out", "label": "Zoom &Out", "keys": ["Ctrl+-"] },
-        { "id": "netlist-colors", "label": "&Color Scheme..." },
+        { "id": "fit", "label": "&Fit to Window", "keys": ["F", "0"], "agent": "run" },
+        { "id": "toggle-minimal", "label": "Minimal Mod&e", "keys": ["M"], "check": true, "page": true, "unless": "embed", "agent": "run" },
+        { "id": "zoom-in", "label": "Zoom &In", "keys": ["Ctrl+=", "Ctrl++"], "shown": "Ctrl++", "agent": "run" },
+        { "id": "zoom-out", "label": "Zoom &Out", "keys": ["Ctrl+-"], "agent": "run" },
+        { "id": "netlist-colors", "label": "&Color Scheme...", "agent": "person" },
         {
           "label": "&Background",
           "items": [
-            { "id": "background-light", "label": "&Light", "check": true, "radio": true },
-            { "id": "background-dark", "label": "&Dark", "check": true, "radio": true }
+            { "id": "background-light", "label": "&Light", "check": true, "radio": true, "agent": "run" },
+            { "id": "background-dark", "label": "&Dark", "check": true, "radio": true, "agent": "run" }
           ]
         },
         {
           "label": "&Grid",
           "items": [
-            { "id": "toggle-grid", "label": "Show &Grid", "keys": ["G"], "check": true, "page": true },
+            { "id": "toggle-grid", "label": "Show &Grid", "keys": ["G"], "check": true, "page": true, "agent": "run" },
             "-",
-            { "id": "grid-none", "label": "&None", "check": true, "radio": true },
-            { "id": "grid-dots", "label": "&Dots", "check": true, "radio": true },
-            { "id": "grid-lines", "label": "&Lines", "check": true, "radio": true },
+            { "id": "grid-none", "label": "&None", "check": true, "radio": true, "agent": "run" },
+            { "id": "grid-dots", "label": "&Dots", "check": true, "radio": true, "agent": "run" },
+            { "id": "grid-lines", "label": "&Lines", "check": true, "radio": true, "agent": "run" },
             "-",
-            { "id": "grid-axes", "label": "&Axes", "check": true },
+            { "id": "grid-axes", "label": "&Axes", "check": true, "agent": "run" },
             "-",
-            { "id": "grid-settings", "label": "Grid &Settings..." }
+            { "id": "grid-settings", "label": "Grid &Settings...", "agent": "person" }
           ]
         },
-        { "id": "toggle-hover-names", "label": "Show &Names on Hover", "check": true },
-        { "id": "toggle-usages", "label": "Show &Usages", "keys": ["Ctrl+R"], "check": true },
-        { "id": "toggle-currents", "label": "Show Current &Directions", "keys": ["Shift+R"], "check": true, "page": true },
+        { "id": "toggle-hover-names", "label": "Show &Names on Hover", "check": true, "agent": "run" },
+        { "id": "toggle-hover-roles", "label": "Show &Roles on Hover", "check": true, "agent": "run" },
+        { "id": "toggle-usages", "label": "Show &Usages", "keys": ["Ctrl+R"], "check": true, "agent": "run" },
+        { "id": "toggle-currents", "label": "Show Current &Directions", "keys": ["Shift+R"], "check": true, "page": true, "agent": "run" },
+        { "id": "toggle-origins", "label": "Show Registration &Points", "check": true, "page": true, "agent": "run" },
+        { "id": "toggle-flylines", "label": "Show Fl&ylines", "keys": ["L"], "check": true, "page": true, "agent": "run" },
+        { "id": "toggle-net-labels", "label": "Show Net Na&mes", "keys": ["N"], "check": true, "page": true, "agent": "run" },
+        { "id": "toggle-comment-marks", "label": "Show Comment Mar&ks", "check": true, "page": true, "agent": "run" },
         {
           "label": "&Language",
           "english": "Language",
           "icon": "globe",
           "languages": true,
           "items": [
-            { "id": "language-en", "label": "English", "check": true, "radio": true }
+            { "id": "language-en", "label": "English", "check": true, "radio": true, "agent": "run" }
           ]
         },
         "-",
         {
           "label": "Side P&anels",
           "items": [
-            { "id": "panel-files", "label": "&Library", "keys": ["1"], "page": true, "check": true },
-            { "id": "panel-netlist", "label": "&Netlist", "keys": ["2"], "page": true, "check": true },
-            { "id": "panel-hierarchy", "label": "&Hierarchy", "keys": ["3"], "page": true, "check": true },
-            { "id": "panel-symbol", "label": "&Symbol", "keys": ["4"], "page": true, "check": true },
-            { "id": "panel-usages", "label": "&Usage", "keys": ["5"], "page": true, "check": true },
-            { "id": "panel-unplaced", "label": "Not &Drawn", "keys": ["6"], "page": true, "check": true },
-            { "id": "panel-solve", "label": "S&olve", "keys": ["7"], "page": true, "check": true, "platforms": ["desktop"] },
+            { "id": "panel-files", "label": "&Library", "keys": ["1"], "page": true, "check": true, "agent": "run" },
+            { "id": "panel-netlist", "label": "&Netlist", "keys": ["2"], "page": true, "check": true, "agent": "run" },
+            { "id": "panel-hierarchy", "label": "&Hierarchy", "keys": ["3"], "page": true, "check": true, "agent": "run" },
+            { "id": "panel-symbol", "label": "&Symbol", "keys": ["4"], "page": true, "check": true, "agent": "run" },
+            { "id": "panel-usages", "label": "&Usage", "keys": ["5"], "page": true, "check": true, "agent": "run" },
+            { "id": "panel-unplaced", "label": "Not &Drawn", "keys": ["6"], "page": true, "check": true, "agent": "run" },
+            { "id": "panel-solve", "label": "S&olve", "keys": ["7"], "page": true, "check": true, "agent": "run" },
+            { "id": "panel-comments", "label": "&Comments", "keys": ["8"], "page": true, "check": true, "agent": "run" },
             "-",
-            { "id": "panel-hide", "label": "&Hide" }
+            { "id": "panel-hide", "label": "H&ide", "agent": "run" }
           ]
         }
       ]
@@ -111,28 +130,52 @@
     {
       "label": "&Solve",
       "items": [
-        { "id": "solve", "label": "&Solve", "keys": ["F9"], "platforms": ["desktop"] },
-        { "id": "solve-close", "label": "&Close Preview", "platforms": ["desktop"] },
+        { "id": "solve", "label": "&Solve", "keys": ["F9"], "with": "solve", "agent": "run" },
+        { "id": "solve-all", "label": "Solve &All Circuits", "with": "solve", "agent": "run" },
+        { "id": "solve-respace", "label": "&Respace", "with": "solve", "agent": "run" },
+        { "id": "solve-respace-all", "label": "Respace All Circuits", "with": "solve", "agent": "run" },
+        { "id": "solve-close", "label": "&Close Preview", "with": "solve", "agent": "run" },
         "-",
-        { "id": "solve-save", "label": "Save Solved &Copy As...", "keys": ["Ctrl+Shift+S"], "platforms": ["desktop"] },
-        { "id": "solve-save-utf8", "label": "Save Solved Copy As UTF-8...", "platforms": ["desktop"] },
+        { "id": "solve-save", "label": "Save Solved Cop&y As...", "keys": ["Ctrl+Shift+S"], "with": "saveSolved", "agent": { "args": { "path": "path", "overwrite": "boolean?" } } },
+        { "id": "solve-save-utf8", "label": "Save Solved Copy As UTF-8...", "platforms": ["desktop"], "with": "saveSolved", "agent": { "args": { "path": "path", "overwrite": "boolean?" } } },
         "-",
-        { "id": "solve-settings", "label": "S&ettings...", "platforms": ["desktop"] }
+        { "id": "toggle-layout", "label": "Show &Layout Table", "check": true, "page": true, "agent": "run" },
+        { "id": "toggle-skeleton-symbols", "label": "Show Component and &Pin Skeleton Lines", "check": true, "page": true, "agent": "run" },
+        { "id": "toggle-skeleton-wires", "label": "Show &Wire Skeleton Lines", "check": true, "page": true, "agent": "run" },
+        "-",
+        { "id": "toggle-outdated-layouts", "label": "Use &Outdated Layouts", "check": true, "agent": "run" },
+        "-",
+        { "id": "solve-settings", "label": "S&ettings...", "with": "solverTable", "agent": "person" }
       ]
     },
     {
       "label": "&Help",
       "items": [
-        { "id": "shortcuts", "label": "&Keyboard Shortcuts..." },
-        { "id": "desktop-viewer", "label": "&Desktop Viewer...", "platforms": ["web"] },
-        { "id": "check-updates", "label": "Check for &Updates...", "platforms": ["desktop"] },
+        { "id": "shortcuts", "label": "&Keyboard Shortcuts...", "agent": "person" },
+        { "id": "desktop-viewer", "label": "&Desktop Viewer...", "platforms": ["web"], "agent": "person" },
+        { "id": "public-packages", "label": "Public &Packages...", "platforms": ["desktop"], "with": "bundledPackages", "agent": "person" },
+        { "id": "check-updates", "label": "Check for &Updates...", "with": "version", "agent": "person" },
         "-",
-        { "id": "about", "label": "&About RNL Viewer" }
+        { "id": "about", "label": "&About RNL Viewer", "agent": "person" }
       ]
     }
   ],
   "shortcuts": [
-    { "id": "toggle-netlist", "keys": ["Ctrl+B"] },
-    { "id": "toggle-problems", "keys": ["Ctrl+Shift+M"] }
+    { "id": "comment-pen", "label": "Sketch pen", "keys": ["B"], "page": true, "with": "editComments", "check": true, "agent": "person" },
+    { "id": "comment-eraser", "label": "Sketch eraser", "keys": ["X"], "page": true, "with": "editComments", "check": true, "agent": "person" },
+    { "id": "toggle-netlist", "label": "Show Side Panel", "keys": ["Ctrl+B"], "agent": "run" },
+    { "id": "toggle-problems", "label": "Show Problems", "keys": ["Ctrl+Shift+M"], "agent": "run" },
+    { "id": "save-comment-copy", "label": "Save Comment Copy", "with": "editComments", "agent": "person" }
+  ],
+  "agent": [
+    { "id": "list-comments", "label": "List comments", "agent": { "args": { "offset": "any?", "limit": "any?", "layer": "string?", "id": "string?", "source": "string?" } } },
+    { "id": "delete-comment", "label": "Delete Comment", "with": "editComments", "agent": { "args": { "id": "string", "source": "string?" } } },
+    { "id": "clear-comments", "label": "Clear Comments", "with": "editComments", "agent": { "args": { "source": "string?", "layer": "string?", "status": "string?" } } },
+    { "id": "go-level", "label": "Show Circuit", "agent": { "args": { "name": "string" } } },
+    { "id": "select", "label": "Select", "agent": { "args": { "name": "string", "kind": "string?" } } },
+    { "id": "focus", "label": "Focus Object", "agent": { "args": { "name": "string", "kind": "string?", "padding": "number?", "zoom": "number?", "factor": "number?" } } },
+    { "id": "set-view", "label": "Set View", "agent": { "args": { "center": "any?", "bounds": "any?", "padding": "number?", "zoom": "number?", "factor": "number?" } } },
+    { "id": "find", "label": "Find in Netlist", "agent": { "args": { "text": "string" } } },
+    { "id": "set-setting", "label": "Change Setting", "agent": { "args": { "key": "string", "value": "any" } } }
   ]
 }

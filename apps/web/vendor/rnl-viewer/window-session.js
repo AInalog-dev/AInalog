@@ -41,6 +41,7 @@ export async function openWebWindow(serialize) {
   }
   url.searchParams.delete("url");
   url.searchParams.delete("embed");
+  url.searchParams.delete("minimal");
   url.searchParams.delete("origin");
   url.searchParams.delete("api");
   url.searchParams.delete("token");
@@ -70,6 +71,8 @@ export function receiveWebSession() {
   const url = new URL(location.href);
   const token = url.searchParams.get("viewer-session");
   if (!token) return Promise.resolve(null);
+  // A popup inherits sessionStorage. Clear the control id before the handoff removes the query parameter.
+  if (url.searchParams.get("shell") === "local") sessionStorage.removeItem("rnl-control-page");
   if (!window.opener) return Promise.reject(new Error("The original viewer is no longer available. Open the file in this tab."));
   return new Promise((resolve, reject) => {
     const opener = window.opener;

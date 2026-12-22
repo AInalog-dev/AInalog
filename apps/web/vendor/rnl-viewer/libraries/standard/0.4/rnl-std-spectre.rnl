@@ -1,0 +1,52 @@
+/* rnl-std-spectre 0.4, a package of the standard series 0.4 (16.3).
+   The rule package of Spectre: assigns symbols to instances by master, by model type, and by bulk
+   or control-negative net (16.3). */
+@RNL(type="header") {
+  @VERSION("0.4");
+  @PACKAGE(name="rnl-std-spectre", version="0.4");
+  @USE-PACKAGE(name="rnl-std-basic", version="0.4");
+  @USE-PACKAGE(name="rnl-std-semiconductors", version="0.4");
+}
+
+/* ---------------------------------------------------------------- symbol rules for Spectre netlists */
+@RNL {
+  /* Broad rules by Spectre primitive master. */
+  # @SELECT-INSTANCE(model="resistor", recursive=true) => @SET-SYMBOL $RESISTOR;
+  # @SELECT-INSTANCE(model="capacitor", recursive=true) => @SET-SYMBOL $CAPACITOR;
+  # @SELECT-INSTANCE(model="inductor", recursive=true) => @SET-SYMBOL $INDUCTOR;
+  # @SELECT-INSTANCE(model="vsource", recursive=true) => @SET-SYMBOL $VOLTAGE_SOURCE;
+  # @SELECT-INSTANCE(model="isource", recursive=true) => @SET-SYMBOL $CURRENT_SOURCE;
+  # @SELECT-INSTANCE(model="diode", recursive=true) => @SET-SYMBOL $DIODE;
+  # @SELECT-INSTANCE(model="vcvs", recursive=true) => @SET-SYMBOL $VCVS_4TERM;
+  # @SELECT-INSTANCE(model="vccs", recursive=true) => @SET-SYMBOL $VCCS_4TERM;
+  # @SELECT-INSTANCE(model="cccs", recursive=true) => @SET-SYMBOL $CONTROLLED_CURRENT_SOURCE;
+  # @SELECT-INSTANCE(model="ccvs", recursive=true) => @SET-SYMBOL $CONTROLLED_VOLTAGE_SOURCE;
+  # @SELECT-INSTANCE(model="bsource", recursive=true) => @SET-SYMBOL $BEHAVIORAL_SOURCE;
+  # @SELECT-INSTANCE(model="relay", recursive=true) => @SET-SYMBOL $VOLTAGE_CONTROLLED_SWITCH;
+  # @SELECT-INSTANCE(model="switch", recursive=true) => @SET-SYMBOL $SWITCH;
+  # @SELECT-INSTANCE(model="port", recursive=true) => @SET-SYMBOL $RF_PORT;
+  # @SELECT-INSTANCE(model="transformer", recursive=true) => @SET-SYMBOL $TRANSFORMER;
+  # @SELECT-INSTANCE(model="tline", recursive=true) => @SET-SYMBOL $TRANSMISSION_LINE;
+
+  /* Narrower rules by the model type of the model card. */
+  # @SELECT-INSTANCE(type="d", recursive=true) => @SET-SYMBOL $DIODE;
+  # @SELECT-INSTANCE(type="r", recursive=true) => @SET-SYMBOL $RESISTOR;
+  # @SELECT-INSTANCE(type="c", recursive=true) => @SET-SYMBOL $CAPACITOR;
+  # @SELECT-INSTANCE(type="l", recursive=true) => @SET-SYMBOL $INDUCTOR;
+  # @SELECT-INSTANCE(type="sw", recursive=true) => @SET-SYMBOL $VOLTAGE_CONTROLLED_SWITCH;
+  # @SELECT-INSTANCE(type="nmos", recursive=true) => @SET-SYMBOL $NMOS_4TERM;
+  # @SELECT-INSTANCE(type="npn", recursive=true) => @SET-SYMBOL $NPN;
+  # @SELECT-INSTANCE(type="njf", recursive=true) => @SET-SYMBOL $NJFET;
+  # @SELECT-INSTANCE(type="nmf", recursive=true) => @SET-SYMBOL $NJFET;
+  # @SELECT-INSTANCE(type="pmos", recursive=true) => @SET-SYMBOL $PMOS_4TERM;
+  # @SELECT-INSTANCE(type="pnp", recursive=true) => @SET-SYMBOL $PNP;
+  # @SELECT-INSTANCE(type="lpnp", recursive=true) => @SET-SYMBOL $PNP;
+  # @SELECT-INSTANCE(type="pjf", recursive=true) => @SET-SYMBOL $PJFET;
+  # @SELECT-INSTANCE(type="pmf", recursive=true) => @SET-SYMBOL $PJFET;
+
+  /* Three-terminal symbols when MOS bulk is on a ground/supply net or switch cn is on a ground net. */
+  $GROUND_NET_SET @SELECT-TERMINAL(type="nmos", terminal="b", recursive=true) => @SELECT-INSTANCE(recursive=true) => @SET-SYMBOL $NMOS;
+  $SUPPLY_NET_SET @SELECT-TERMINAL(type="pmos", terminal="b", recursive=true) => @SELECT-INSTANCE(recursive=true) => @SET-SYMBOL $PMOS;
+  $GROUND_NET_SET @SELECT-TERMINAL(model="relay", terminal="cn", recursive=true) => @SELECT-INSTANCE(recursive=true) => @SET-SYMBOL $EXTERNALLY_CONTROLLED_SWITCH;
+  $GROUND_NET_SET @SELECT-TERMINAL(type="sw", terminal="cn", recursive=true) => @SELECT-INSTANCE(recursive=true) => @SET-SYMBOL $EXTERNALLY_CONTROLLED_SWITCH;
+}

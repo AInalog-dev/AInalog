@@ -1,5 +1,5 @@
 import { append, m, setText, tr } from "./i18n.js";
-// Help > Check for Updates, on a platform whose shell has `version` and `browse` (the desktop): the
+// Help > Check for Updates, in every shell that has `version` and `browse` (the desktop, the web, the local program): the
 // newest release of the viewer on GitHub against the version that runs, in a dialog that offers to
 // open the release's page. It looks only when the user asks, never by itself. The shell says the
 // version and opens the page in the default browser (shell.js); the list of releases comes from
@@ -23,6 +23,7 @@ let checking = false;
 /** Look for a newer release and say what was found; nothing while a dialog is shown or a look is under way. */
 export async function checkForUpdates() {
   if (!shell.version || !shell.browse || checking || modal()) return;
+  if (shell.updatePageOnly) return openPage(RELEASES);
   checking = true;
   document.body.classList.add("checking");
   let found;
@@ -157,8 +158,8 @@ export function compareVersions(a, b) {
 
 /** Open a page of the repository in the default browser; when that fails, say where it is. */
 function openPage(url) {
-  Promise.resolve().then(() => shell.browse(url)).catch((e) => {
-    inform({ title: TITLE, paragraphs: [m`The page could not be opened: ${e instanceof Error ? e.message : String(e)}.`, url] });
+  return Promise.resolve().then(() => shell.browse(url)).catch((e) => {
+    return inform({ title: TITLE, paragraphs: [m`The page could not be opened: ${e instanceof Error ? e.message : String(e)}.`, url] });
   });
 }
 
