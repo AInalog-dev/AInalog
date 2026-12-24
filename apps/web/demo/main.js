@@ -47,7 +47,7 @@ import {createPluginHost} from '../studio/plugins/index.js';
 import {createSpiceOwlConnectorManager,loadSpiceOwlSession} from '../remote/spiceowl-connector.js';
 import {createSpiceOwlAdapter} from '../remote/spiceowl-adapter.js';
 import {createLibraryBridge} from '../remote/library-bridge.js';
-import {openSpiceOwlRunWaveforms,extractSpiceOwlRunDcData} from '../remote/spiceowl-waveforms.js';
+import {openSpiceOwlRunWaveforms,watchRunDc} from '../remote/spiceowl-waveforms.js';
 import {mountSpiceOwlPanel} from '../../../modules/simulation/spiceowl-panel.js';
 import {mountMultiStripView} from '../../../modules/waveforms/strips.js';
 import {dispatchSchematicProbe} from '../../../modules/waveforms/probe-dispatch.js';
@@ -135,6 +135,7 @@ export async function mountStudio({ui:providedUI}={}) {
       files:new Map([[PATH,()=>new Blob([coreText],{type:'text/plain'})]]),
     };
   };
+  let stopStageDc=null,stageDcEpoch=0;
   let activeLibrary=null,importedProject=null,versionSelection=null,libraryVersions=null,switching=false,waveformMount=null,agentStageMount=null,latestAgentStage=null,lastAppliedStageRev=0,referenceObserver=null,onboardingWaves=false,onboardingWaveEpoch=0;
   let parameters={resistance:1000,capacitance:1e-12,stop:12e-9};
   const listeners=new Set();
@@ -362,15 +363,20 @@ export async function mountStudio({ui:providedUI}={}) {
       const tag=isGallery?`AI 精选波形 (${dataset.views.length} 组)`:`AI 实时排查 · ${stageRecord.title||dataset.views[0]?.label||'Waveforms'}`;
       runEl.replaceChildren(new Option(tag,primaryRunId||'agent-stage'));
     }
+    const epoch=++stageDcEpoch;
+    stopStageDc?.();
+    stopStageDc=null;
+    agentStageMount.setDcData(null);
     if(primaryRunId&&host.spiceowl.isConnected()){
       const mountRef=agentStageMount;
-      const expected=context.file?.designSha256;
-      void host.spiceowl.runInputs(primaryRunId)
-        .then(inputs=>expected&&inputs?.design_sha256===expected&&!context.file?.dirty
-          ?host.spiceowl.waveformCatalog(primaryRunId,{allowRemote:false}):null)
-        .then(cat=>cat&&extractSpiceOwlRunDcData(host.spiceowl,primaryRunId,cat?.signals||[]))
-        .then(dc=>{if(dc&&agentStageMount===mountRef&&expected===context.file?.designSha256)mountRef.setDcData?.(dc);})
-        .catch(()=>{});
+      void host.spiceowl.runInputs(primaryRunId).then(async inputs=>{
+        if(!inputs?.netlist_text||!inputs.design_sha256||epoch!==stageDcEpoch)return;
+        const scope={source_sha256:await sha256(inputs.netlist_text),design_sha256:inputs.design_sha256};
+        const cat=await host.spiceowl.waveformCatalog(primaryRunId,{allowRemote:false});
+        if(epoch!==stageDcEpoch||agentStageMount!==mountRef)return;
+        stopStageDc=watchRunDc(host,host.spiceowl,primaryRunId,scope,cat?.signals||[],inputs.bindings,
+          data=>mountRef.setDcData(data));
+      }).catch(()=>{});
     }
     return agentStageMount;
   };
@@ -480,6 +486,12 @@ export async function mountStudio({ui:providedUI}={}) {
   window.addEventListener('pagehide',()=>{clearTimeout(panelReportTimer);stopTitleGuard?.();offPanelLayout?.();workflowOverlay?.destroy();liveSync?.destroy();schematicOverlay?.destroy();offConnectorState?.();spiceowlPanel?.destroy();host.spiceowl?.destroy();verilogaJump?.destroy();verilogaPanel?.destroy();importedLayoutActions?.destroy();projectImporter?.destroy();workspaceHub?.destroy();aiLoader?.dispose();versionLoader?.dispose();pluginHost?.destroy();},{once:true});
   let waveModule=null,waveMountTask=null;
   schematicOverlay=mountSchematicLiveOverlay(document.getElementById('canvas')||document.getElementById('app'));
+  host.getDcOccurrence=()=>{
+    // A standalone definition entered without an instance has no unique operating point.
+    const steps=path.slice(1).map(step=>step.via);
+    if(!doc||steps.some(name=>!name)||(!steps.length&&current!==0))return null;
+    return {steps,cell:steps.length?doc.levels[current]?.title:null};
+  };
   host.setSchematicDcAnnotation=(data,config)=>schematicOverlay.setDcAnnotation(data,config);
   host.setSchematicDcConfig=config=>schematicOverlay.setDcConfig(config);
   host.getSchematicDcState=()=>schematicOverlay.getDcState();
@@ -1598,6 +1610,7 @@ export async function mountStudio({ui:providedUI}={}) {
   for(const id of ['studio-project','studio-entry']){const label=$(id)?.closest('label');if(label){label.classList.add('demo-library-trigger');label.title='点击打开电路库';label.addEventListener('click',()=>libraryManager.show());}}
   register({id:'project.library',menu:'project',label:'电路库…',run:()=>libraryManager.show()});
   function stopReference(){
+    ++stageDcEpoch;stopStageDc?.();stopStageDc=null;
     onboardingWaves=false;
     setMode('none');referenceObserver?.disconnect();referenceObserver=null;agentStageMount=null;multiStripMount=null;waveformMount?.destroy();waveformMount=null;plotController=null;schematicOverlay.setAnnotations(null);schematicOverlay.setDcAnnotation(null);
     const root=ui.slots.waveforms.element;root.replaceChildren();root.classList.remove('wf-panel','wf-minimal');root.removeAttribute('title');root.setAttribute('aria-label','库视图的数据状态');
