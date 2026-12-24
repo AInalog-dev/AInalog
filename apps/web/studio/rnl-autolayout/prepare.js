@@ -497,7 +497,7 @@ export function buildAgentLayoutPrompt({
     '优化要求：',
     '1. 严格保持所有 Spectre/SPICE 电气器件、节点与参数完全不变（仅编辑本方言的 RNL 注释块）；',
     '2. 按模拟电路习惯排版：电源（VDD）在上、地（VSS/0）在下、信号流从左到右，差分对/电流镜左右对称并合理使用 `@ORIENT("MY")` 镜像；',
-    '3. 为自定义 PDK 器件使用正确的 4 端 NMOS/PMOS 或无源符号，确保正交无交叉（尽量少拐角）的 `@WIRE` 与 `$JUNCTION` 节点；',
+    '3. 受管库首次布局前用 find_symbol 和 inspect_symbol 核实 OA 身份和端序，register_model_symbols 登记，回读后逐网表 sync_pdk_symbols，按实际边框与端子坐标布局。已布线时保留符号，确保正交无交叉（尽量少拐角）的 `@WIRE` 与 `$JUNCTION` 节点；',
     '4. 如缺语法上下文，按需读取一次 rnl-syntax。交付前写回布局和连线，运行 check_delivery 并检查画布可读性。',
     '',
     '先核对 read_state。受管库查 workspace_status，保留每层直接 include，用 instance_path 定位共享定义。逐文件用活动 read_source 原文的目标、sha256 和 design_sha256 修改，检查 impact。不要把子 Cell 展开写回父级。',

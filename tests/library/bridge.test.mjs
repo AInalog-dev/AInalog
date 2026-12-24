@@ -138,3 +138,24 @@ test('paired workspace protocol uses canonical routes for every operation', asyn
     assert.deepEqual(result,{endpoint:contract[mode].endpoint,operation:op});
   }
 });
+
+test('OA discovery and single-file sync use the managed library transport', async () => {
+  const bridge = createLibraryBridge();
+  const calls = [];
+  bridge.bind({async request(path, opts) {
+    calls.push([path, opts.body.operation]);
+    return {state: 'complete'};
+  }}, {supported: true});
+  const args = {host_id: 'eda', cds_lib: '/project/cds.lib', library: 'Devices'};
+  await bridge.request('find_symbol', {...args, query: 'buf'});
+  await bridge.request('inspect_symbol', {...args, cell: 'Buffer'});
+  for (const operation of ['register_model_symbols', 'sync_pdk_symbols']) {
+    await bridge.request('execute', {operation, args, idempotency_key: operation});
+  }
+  assert.deepEqual(calls, [
+    ['/api/library/read', 'find_symbol'],
+    ['/api/library/read', 'inspect_symbol'],
+    ['/api/library/execute', 'register_model_symbols'],
+    ['/api/library/execute', 'sync_pdk_symbols'],
+  ]);
+});

@@ -1495,6 +1495,31 @@ export async function mountStudio({ui:providedUI}={}) {
   });
   schematicEditor=mountSchematicEditor({
     loadCell:(lib,cell,view)=>libraryManager.loadCell(lib,cell,view),
+    listSymbolHosts:()=>remoteLibraryAdapter.listHosts(),
+    onSyncSymbols:async(path,host_id,cds_lib)=>{
+      const target=activeLibrary,disk=target?.bundle?.disk;
+      if(!disk)throw Error('请从工作树打开电路。');
+      await disk.queue;
+      const file=path.replace(/^\//,'');
+      const owner=target.bundle.owners?.[file];
+      if(!owner)throw Error('当前文件没有独立 Cell 归属。');
+      const root=file===disk.manifest.entry;
+      const args=root?disk.ref:{library_id:owner[0],cell_id:owner[1],view_id:'schematic'};
+      const design=await libraryBridge.request('read_design',args);
+      if(activeLibrary!==target||disk.error||disk.saving||schematicEditor.isDirty()||
+        design.manifest.entry!==file||design.workspace_id!==disk.ref.workspace_id||
+        design.workspace_revision!==disk.ref.workspace_revision||
+        design.manifest.files[file]?.sha256!==disk.manifest.files[file]?.sha256){
+        throw Error('画布与工作树不一致，请先保存并刷新。');
+      }
+      const result=await libraryBridge.request('execute',{
+        operation:'sync_pdk_symbols',idempotency_key:crypto.randomUUID(),
+        args:{...disk.ref,...design.root,design_sha256:design.design_sha256,host_id,cds_lib},
+      });
+      if(result.status==='blocked')throw Error(Object.entries(result.errors).map(([k,v])=>k+' · '+v).join('，'));
+      await refreshWorkingTree(result);
+      ui.notify(result.status==='updated'?'已同步 '+result.models.length+' 种 OA 符号到 '+file:'当前文件的 OA 符号已是最新。');
+    },
     openWorkingVersions:async()=>{
       await activeLibrary?.bundle?.disk?.queue;
       ui.slots.versions?.setVisible(true);
