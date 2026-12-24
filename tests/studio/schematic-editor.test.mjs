@@ -418,8 +418,15 @@ test('multi-file library projects resolve relative doc paths and aliases so edit
     nextText:addedSub.text,
   });
   assert.equal(patchedSub.canonicalPath,bsCanonical);
-  assert.equal(patchedSub.nextSource.snapshot[bsResolved],addedSub.text);
-  assert.equal(patchedSub.nextSource.rawSnapshot[bsCanonical],addedSub.text);
+  const subSource=patchedSub.nextSource;
+  const projected=upgradeRnlFiles03To04({[bsCanonical]:addedSub.text})[bsCanonical];
+  assert.notEqual(projected,addedSub.text);
+  for(const path of [bsResolved,bsCanonical]){
+    assert.equal(subSource.rawSnapshot[path],addedSub.text);
+    assert.equal(subSource.snapshot[path],projected);
+    assert.equal(subSource.coreSnapshot[path],projected);
+    assert.equal(await subSource.read(path),projected);
+  }
 
   const doc3=core.build({entry:entryPath,files:patchedSub.nextSource.coreSnapshot,dialect:'spectre'});
   assert.equal(doc3.failed,null);
