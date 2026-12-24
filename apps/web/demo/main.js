@@ -55,7 +55,7 @@ import {applyDesignVariableEdit,createLiveCoDesignSync,normalizeScopeKey,parseDe
 import {buildFiveTOtaSeedState,createLocalCircuitVcsStore} from '../../../modules/workspace/circuit-vcs.js';
 import {mountSchematicLiveOverlay} from '../studio/schematic-editor/live-diff.js';
 import {confirmLeave} from '../vendor/rnl-viewer/editor.js';
-import {enterRoot,opens} from '../vendor/rnl-viewer/subcircuits.js';
+import {enterRoot} from '../vendor/rnl-viewer/subcircuits.js';
 
 const REPO='https://github.com/AInalog-dev/AInalog';
 const RUN='ota-5t-ngspice-v2';
@@ -100,7 +100,7 @@ export async function mountStudio({ui:providedUI}={}) {
       bar:replacementBar,
       runCommand:command,
       isChecked,
-      isEnabled:id=>id==='descend'?opens(selected)!==null:id==='ascend'?path.length>0:isEnabled(id),
+      isEnabled,
       isModalOpen:modal,
     });
     hostMenuBar.show(true);
