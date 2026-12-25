@@ -51,7 +51,7 @@ import {openSpiceOwlRunWaveforms,watchRunDc} from '../remote/spiceowl-waveforms.
 import {mountSpiceOwlPanel} from '../../../modules/simulation/spiceowl-panel.js';
 import {mountMultiStripView} from '../../../modules/waveforms/strips.js';
 import {dispatchSchematicProbe} from '../../../modules/waveforms/probe-dispatch.js';
-import {applyDesignVariableEdit,createLiveCoDesignSync,normalizeScopeKey,parseDesignVariables,resolveTrajectoryScope} from '../../../modules/workspace/live-sync.js';
+import {createLiveCoDesignSync,normalizeScopeKey,parseDesignVariables,resolveTrajectoryScope} from '../../../modules/workspace/live-sync.js';
 import {buildFiveTOtaSeedState,createLocalCircuitVcsStore} from '../../../modules/workspace/circuit-vcs.js';
 import {mountSchematicLiveOverlay} from '../studio/schematic-editor/live-diff.js';
 import {confirmLeave} from '../vendor/rnl-viewer/editor.js';
@@ -224,7 +224,8 @@ export async function mountStudio({ui:providedUI}={}) {
       ].filter(Boolean).join(' · ');
       const entryPath=activeLibrary.view.entry||'circuit.scs';
       const entryName=entryPath.split('/').pop()||'circuit.scs';
-      const wire=wireSource(activeLibrary.bundle.source);
+      const disk=activeLibrary.bundle.disk;
+      const wire=disk ? {workspace_ref:{...disk.ref}} : wireSource(activeLibrary.bundle.source);
       return {
         label:activeLibrary.cell.name,
         badge:libLabel,
@@ -240,7 +241,6 @@ export async function mountStudio({ui:providedUI}={}) {
           entry_path:entryPath,
           file_name:entryName,
           ...wire,
-          ...(activeLibrary.bundle.disk?{workspace_ref:{...activeLibrary.bundle.disk.ref}}:{}),
         },
       };
     }
@@ -515,21 +515,6 @@ export async function mountStudio({ui:providedUI}={}) {
     const action=ev.meta?.chipdock_action;
     if(action&&typeof action==='object'){
       const op=String(action.operation||'');
-      if(op==='new_project'){
-        const p=action.payload||action;
-        const scope=resolveScopeForDescriptor({
-          origin:p.ssh_target?'ssh':'local',
-          libName:p.lib_name||p.library_name||'',
-          projectName:p.project_name||'',
-          cellName:p.cell_name||'',
-          fileName:p.file_name||'',
-          remotePath:p.remote_path||'',
-          clean:true,
-        },curScope);
-        const isNewLib=scope.libKey!==curScope?.libKey;
-        const isSameSchematic=!isNewLib&&scope.schematicKey===curScope?.schematicKey;
-        return {...scope,clear:isNewLib||isSameSchematic};
-      }
       if(op==='switch_project'){
         if(action.import_rnl&&typeof action.import_rnl==='object'){
           const ir=action.import_rnl;
@@ -571,18 +556,6 @@ export async function mountStudio({ui:providedUI}={}) {
           }
         }
         return {...(curScope||INITIAL_REF_SCOPE),recordStep:false};
-      }
-      if(op==='load_rnl'){
-        const p=action.payload||action;
-        return resolveScopeForDescriptor({
-          origin:p.ssh_target?'ssh':'local',
-          libName:p.lib_name||p.library_name||'',
-          projectName:p.project_name||'',
-          cellName:p.cell_name||'',
-          fileName:p.file_name||'',
-          remotePath:p.remote_path||'',
-          clean:Boolean(p.clean),
-        },curScope);
       }
     }
     if(ev.meta?.import_rnl&&typeof ev.meta.import_rnl==='object'){
@@ -671,74 +644,6 @@ export async function mountStudio({ui:providedUI}={}) {
         remote_path:importedProject?.remotePath||null,
         from_schematic:true,
       },{fromAgent:true});
-    }finally{
-      agentSchematicApplying=Math.max(0,agentSchematicApplying-1);
-    }
-  }
-  async function handleEditDesignVarsFromAgent(edits,opts={}){
-    const list=Array.isArray(edits)?edits:[];
-    if(!list.length)return false;
-    let currentText=referenceActive()?source:(importedProject?.text||activeLibrary?.bundle?.text||'');
-    if(!currentText){
-      ui.notify('当前画布暂无可编辑设计变量的网表。',{kind:'warning'});
-      return false;
-    }
-    const applied=[];
-    for(const item of list){
-      const name=String(item?.name||'').trim();
-      const value=String(item?.value||'').trim();
-      if(!name||!value)continue;
-      const vars=parseDesignVariables(currentText);
-      const found=vars.find(v=>v.name.toLowerCase()===name.toLowerCase()||(v.param&&v.param.toLowerCase()===name.toLowerCase()));
-      if(!found)continue;
-      currentText=applyDesignVariableEdit(currentText,found,value);
-      applied.push(`${found.name}=${value}`);
-    }
-    if(!applied.length){
-      ui.notify('未在当前原理图中匹配到指定设计变量。',{kind:'warning'});
-      return false;
-    }
-    agentSchematicApplying+=1;
-    try{
-      if(referenceActive()){
-        source=currentText;
-        hash=await sha256(source);
-        await openSource(referenceSource(source),false,undefined,false,null,null,true);
-        schematicEditor?.resetBaselines();
-        context={...context,file:{...context.file,currentTextSha256:hash,dirty:false}};emit();
-      }else if(importedProject){
-        const nextSrc=buildImportedRnlSource({
-          entryPath:importedProject.entryPath?.replace(/^\//,'')||importedProject.fileName,
-          fileName:importedProject.fileName,
-          text:currentText,
-          supportFiles:importedProject.supportFiles||{},
-          rnlSnapshot:importedProject.rnlSnapshot||null,
-        });
-        await openSource(nextSrc,false,undefined,false,null,null,true);
-        importedProject={...importedProject,text:currentText,rnlSnapshot:nextSrc.rawSnapshot||nextSrc.snapshot};
-        saveImportedSnapshot(importedProject);
-        schematicEditor?.resetBaselines();
-        const textHash=await sha256(currentText);
-        context={...context,file:{...context.file,currentTextSha256:textHash,dirty:false}};emit();
-        fit();
-        requestAnimationFrame(()=>{try{fit();}catch{}});
-      }else if(activeLibrary?.bundle?.source){
-        const snap={...(activeLibrary.bundle.source.rawSnapshot||activeLibrary.bundle.source.snapshot||{})};
-        snap[activeLibrary.bundle.source.path]=currentText;
-        const nextSrc=projectSource({...activeLibrary.bundle.source,rawSnapshot:snap});
-        await openSource(nextSrc,false,undefined,false,null,null,true);
-        activeLibrary={...activeLibrary,bundle:{...activeLibrary.bundle,text:currentText,source:nextSrc}};
-        schematicEditor?.resetBaselines();
-        const textHash=await sha256(currentText);
-        context={...context,file:{...context.file,currentTextSha256:textHash,dirty:false}};emit();
-        fit();
-        requestAnimationFrame(()=>{try{fit();}catch{}});
-      }
-      schematicSidebar?.refresh();
-      syncActiveCircuitToSpiceOwl();
-      ui.notify(`AI 已更新设计变量：${applied.join(', ')}（已保留原理图布局坐标并同步至仿真器）。`);
-      void reportSchematicStatus({actionRevision:Number(opts?.actionRevision)||0});
-      return true;
     }finally{
       agentSchematicApplying=Math.max(0,agentSchematicApplying-1);
     }
@@ -875,34 +780,9 @@ export async function mountStudio({ui:providedUI}={}) {
       });
       return Boolean(result.applied);
     }
-    if(op==='rollback_version'){
-      const ok=await applyVersionTextToCanvas(action.payload||action,{
-        fromAgent:true,
-        actionRevision,
-        notifyText:`AI 已将电路回档至 ${action.target_version||action.target_rev_id||'历史版本'} 并刷新原理图。`,
-      });
-      void libraryVersions?.refresh?.({silent:true});
-      return ok;
-    }
     if(op==='vcs_updated'){
       void libraryVersions?.refresh?.({silent:true});
       return true;
-    }
-    if(op==='new_project'){
-      agentSchematicApplying+=1;
-      try{
-        return await handleSpiceOwlImportRnl({...(action.payload||action),clean:true},{fromAgent:true,clean:true,actionRevision});
-      }finally{
-        agentSchematicApplying=Math.max(0,agentSchematicApplying-1);
-      }
-    }
-    if(op==='load_rnl'){
-      agentSchematicApplying+=1;
-      try{
-        return await handleSpiceOwlImportRnl(action.payload||action,{fromAgent:true,actionRevision});
-      }finally{
-        agentSchematicApplying=Math.max(0,agentSchematicApplying-1);
-      }
     }
     if(op==='switch_project'){
       if(action.import_rnl?.text){
@@ -938,9 +818,6 @@ export async function mountStudio({ui:providedUI}={}) {
       }
       ui.notify(`未在内置库中找到「${rawProj||rawCell}」；若是远端 Virtuoso/SSH 电路，请使用 spiceowl_library_open 打开。`,{kind:'warning'});
       return false;
-    }
-    if(op==='edit_design_vars'){
-      return handleEditDesignVarsFromAgent(action.edits,{actionRevision});
     }
     if(op==='sync_to_sim'){
       await waitForWorktree();
@@ -1120,6 +997,7 @@ export async function mountStudio({ui:providedUI}={}) {
       const soClient=host.spiceowlConnector.getClient();
       if(soClient){
         void soClient.request('/api/library/circuitgit-entry',{timeout:10000}).then(res=>{
+          if(res?.entry?.workspace_ref)return refreshWorkingTree(res.entry.workspace_ref);
           if(res?.active&&res.entry?.netlist_text){
             void handleSpiceOwlImportRnl({
               text:res.entry.netlist_text,
@@ -1670,10 +1548,12 @@ export async function mountStudio({ui:providedUI}={}) {
     stats.design_variable_count=variables.length;
     const designVariables=variables.slice(0,32).map(v=>({name:v.name,value:v.value}));
     const entry=activeCircuit?.entryPayload;
-    const boundText=entry?.netlist_text||curText;
+    const disk=entry?.workspace_ref&&activeLibrary?.bundle?.disk;
+    if(disk&&(disk.saving||disk.error))return null;
+    const boundText=disk?activeLibrary.bundle.source.rawSnapshot?.['/'+entry.entry_path]??activeLibrary.bundle.text:entry?.netlist_text||curText;
     const boundFile=context.file;
     const sha=boundText?await sha256(boundText).catch(()=>null):sourceSha256;
-    const design=boundText?await designHash(boundText,entry?.support_files):null;
+    const design=disk?entry.workspace_ref.design_sha256:boundText?await designHash(boundText,entry?.support_files):null;
     if(boundFile!==context.file)return null;
     if(design&&boundFile){
       context={...context,file:{...boundFile,currentTextSha256:sha,designSha256:design}};emit();
@@ -1736,8 +1616,8 @@ export async function mountStudio({ui:providedUI}={}) {
       const previous=lastSent;
       lastSent=payload;
       syncQueue=syncQueue.then(async()=>{
-        if(editing&&!baseDesign&&previous)baseDesign=await designHash(previous.netlist_text,previous.support_files);
-        if(baseDesign)payload.base_design_sha256=baseDesign;
+        if(editing&&!baseDesign&&previous)baseDesign=previous.workspace_ref?.design_sha256||await designHash(previous.netlist_text,previous.support_files);
+        if(baseDesign&&!payload.workspace_ref)payload.base_design_sha256=baseDesign;
         return host.spiceowl.syncCircuit(payload);
       }).catch(err=>{
         ui.notify('电路同步失败，已保留本地修改。'+err.message,{kind:'error'});

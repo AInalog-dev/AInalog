@@ -319,7 +319,7 @@ test('AI protocol maps rollback_version & vcs_updated patches and suppresses noi
     library_id:'analog', cell_id:'tb', view_id:'schematic', branch:'draft',
     base_commit:'base', workspace_revision:'rev', design_sha256:'digest', unrelated:'private',
   }}});
-  for (const term of ['analog', 'tb', 'draft', 'rev', 'digest', 'workspace_status', 'read_design', 'impact']) {
+  for (const term of ['analog', 'tb', 'draft', 'rev', 'digest', 'workspace_info', 'read_design', 'impact', 'check_library', 'source_mode=index']) {
     assert.ok(managed.includes(term), term);
   }
   assert.doesNotMatch(managed, /private/);
