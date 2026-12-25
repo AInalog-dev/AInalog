@@ -1437,8 +1437,7 @@ export function mountMultiStripView(container, {
       emitDcAnnotation();
     },
     setDcData(nextDc) {
-      if (!nextDc) return;
-      dcData = nextDc;
+      dcData = nextDc || null;
       render();
       emitDcAnnotation();
     },

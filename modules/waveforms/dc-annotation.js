@@ -210,6 +210,7 @@ export function enrichDeviceOp(raw) {
 
   return {
     id,
+    ...(raw.qualified ? { qualified: raw.qualified } : {}),
     displayName,
     type: String(raw.type || raw.model_type || '').toUpperCase(),
     wl: String(raw.wl || ''),
@@ -631,7 +632,7 @@ export function createDcAnnotateControl(doc, {
     mainBtn.textContent = active ? 'DC 标注: 开' : 'DC 标注';
     mainBtn.title = available
       ? (active ? '点击隐藏原理图上的 DC 电压与工作点标注' : '点击将 DC 仿真数据标注到原理图上（Virtuoso 风格）')
-      : '当前仿真未包含 DC / dcOp 工作点数据';
+      : '当前层级暂无可匹配的 DC / dcOp 工作点数据';
     renderPopover();
   }
 
@@ -663,7 +664,7 @@ export function createDcAnnotateControl(doc, {
       b.className = 'cd-dc-preset' + (state.preset === key ? ' is-active' : '');
       b.dataset.preset = key;
       b.textContent = def.label;
-      b.onclick = () => emit(applyDcPreset(key));
+      b.onclick = () => emit({ ...applyDcPreset(key), showAll: state.showAll });
       presets.append(b);
     }
     popover.append(presets);
@@ -688,6 +689,16 @@ export function createDcAnnotateControl(doc, {
       row.append(input, text);
       list.append(row);
     }
+    const density = doc.createElement('label');
+    density.className = 'cd-dc-field';
+    const all = doc.createElement('input');
+    all.type = 'checkbox';
+    all.checked = Boolean(state.showAll);
+    all.onchange = () => emit({ ...state, showAll: all.checked });
+    const caption = doc.createElement('span');
+    caption.textContent = '显示全部标注（允许重叠）';
+    density.append(all, caption);
+    list.append(density);
     popover.append(list);
   }
 

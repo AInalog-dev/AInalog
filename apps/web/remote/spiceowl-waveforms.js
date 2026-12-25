@@ -58,7 +58,28 @@ function toNumericSample(raw, { toDb = false } = {}) {
   return toDb ? 20 * Math.log10(Math.max(Math.abs(n), 1e-18)) : n;
 }
 
-export async function extractSpiceOwlRunDcData(adapter, runId, signals) {
+// Resolve only direct members of this occurrence. Never match a hierarchical suffix.
+export function dcOccurrenceMatcher(bindings, occurrence) {
+  if (!occurrence) return null;
+  const { steps, cell } = occurrence;
+  let unit = bindings?.['input.scs'];
+  for (const step of steps) {
+    if (!step || /[./\\]/.test(step) || !Object.hasOwn(unit?.children || {}, step)) return null;
+    unit = bindings[unit.children[step]];
+  }
+  if (steps.length && (!unit || unit.cell !== cell)) return null;
+  const nets = new Set(unit?.nets), devices = new Set(unit?.instances);
+  return (qualified, device) => {
+    const parts = qualified.split(/[./]/);
+    const local = parts.pop();
+    if (!local || qualified.includes('\\') || parts.length !== steps.length ||
+        parts.some((name, i) => name !== steps[i])) return null;
+    if (unit && !(device ? devices : nets).has(local)) return null;
+    return local;
+  };
+}
+
+export async function extractSpiceOwlRunDcData(adapter, runId, signals, match = name => name, current = () => true) {
   if (!adapter || !runId || !Array.isArray(signals) || !signals.length) return null;
   const dcSignals = signals.filter(s => {
     const analysis = String(s?.analysis || '').toLowerCase();
@@ -75,10 +96,13 @@ export async function extractSpiceOwlRunDcData(adapter, runId, signals) {
     const isOpParam = DC_OP_PARAM_RE.test(cleanName);
     const isNodeVoltage = !cleanName.includes(':') && !/^i\(/i.test(cleanName);
     if (!isOpParam && !isNodeVoltage) continue;
+    const qualified = isOpParam ? cleanName.match(DC_OP_PARAM_RE)[1] : cleanName.replace(/^v\((.+)\)$/i, '$1').trim();
+    const localName = match(qualified, isOpParam);
+    if (!localName) continue;
     const ds = String(sig.dataset || '');
     if (!byDataset.has(ds)) byDataset.set(ds, []);
     const arr = byDataset.get(ds);
-    if (arr.length < 160) arr.push(sig);
+    arr.push({ ...sig, localName, qualified });
   }
 
   const nodes = [];
@@ -87,6 +111,7 @@ export async function extractSpiceOwlRunDcData(adapter, runId, signals) {
 
   for (const [dataset, group] of byDataset.entries()) {
     for (let offset = 0; offset < group.length; offset += 16) {
+      if (!current()) return null;
       const chunk = group.slice(offset, offset + 16);
       try {
         const res = await adapter.waveformWindow({
@@ -105,9 +130,9 @@ export async function extractSpiceOwlRunDcData(adapter, runId, signals) {
           const cleanName = String(sig.psf_name || sig.label || sig.id || '').trim();
           const opMatch = cleanName.match(DC_OP_PARAM_RE);
           if (opMatch) {
-            const instId = opMatch[1].replace(/^[^.]+\./, '');
+            const instId = sig.localName;
             const param = opMatch[2].toLowerCase();
-            if (!devMap.has(instId)) devMap.set(instId, { id: instId, name: instId });
+            if (!devMap.has(instId)) devMap.set(instId, { id: instId, name: instId, qualified: sig.qualified });
             const rec = devMap.get(instId);
             if (param === 'id' || param === 'ids') rec.id_A = rawVal;
             else if (param === 'gm') rec.gm_S = rawVal;
@@ -126,11 +151,11 @@ export async function extractSpiceOwlRunDcData(adapter, runId, signals) {
             || String(sig.unit || '').toUpperCase() === 'V'
             || (!cleanName.includes(':') && !/^i\(/i.test(cleanName));
           if (isVoltage) {
-            const netName = cleanName.replace(/^v\((.+)\)$/i, '$1').trim();
-            if (netName && !seenNets.has(netName.toLowerCase())) {
-              seenNets.add(netName.toLowerCase());
+            const netName = sig.localName;
+            if (netName && !seenNets.has(netName)) {
+              seenNets.add(netName);
               nodes.push({
-                name: netName,
+                name: netName, qualified: sig.qualified,
                 voltage: rawVal,
                 formatted: fmtVoltageCompact(rawVal),
               });
@@ -149,6 +174,36 @@ export async function extractSpiceOwlRunDcData(adapter, runId, signals) {
     label: `SpiceOwl DC · ${runId}`,
     nodes,
     devices,
+  };
+}
+
+export function watchRunDc(host, adapter, runId, scope, signals, bindings, setData) {
+  let stopped = false;
+  let lastKey, generation = 0;
+  const verified = () => !stopped && host.context?.getContext &&
+    verifyOnboardingSchematicMatch(scope, host.context.getContext()).ok;
+  const refreshDc = () => {
+    if (stopped) return;
+    const occurrence = verified() ? (host.getDcOccurrence ? host.getDcOccurrence() : {steps: []}) : null;
+    const key = JSON.stringify(occurrence);
+    if (key === lastKey) return;
+    lastKey = key;
+    const request = ++generation;
+    setData(null);
+    const match = dcOccurrenceMatcher(bindings, occurrence);
+    if (!match) return;
+    const current = () => request === generation && verified();
+    void extractSpiceOwlRunDcData(adapter, runId, signals, match, current).then(data => {
+      if (data && current()) setData(data);
+    }).catch(() => { if (current()) lastKey = undefined; });
+  };
+  globalThis.window?.addEventListener('viewer-level', refreshDc);
+  refreshDc();
+  const unsubscribe = host.context?.subscribe?.(refreshDc);
+  return () => {
+    stopped = true;
+    unsubscribe?.();
+    globalThis.window?.removeEventListener('viewer-level', refreshDc);
   };
 }
 
@@ -316,10 +371,10 @@ export async function openSpiceOwlRunWaveforms(host, adapter, runId, runMeta = n
     ? normalizeOnboardingProbeContext(scope, host.context.getContext())
     : structuredClone(fallbackContext));
   const contextListeners = new Set();
+  let stopDc;
   const offHostContext = hasSchematicContext && typeof host.context?.subscribe === 'function'
     ? host.context.subscribe(() => {
         if (disposed) return;
-        if (!verifyOnboardingSchematicMatch(scope, host.context.getContext()).ok) host.setSchematicDcAnnotation?.(null);
         const next = currentContext();
         for (const fn of contextListeners) {
           try { fn(structuredClone(next)); } catch {}
@@ -398,6 +453,7 @@ export async function openSpiceOwlRunWaveforms(host, adapter, runId, runMeta = n
     destroy() {
       disposed = true;
       offHostContext?.();
+      stopDc?.();
       contextListeners.clear();
       mounted.destroy();
       host.setSchematicDcAnnotation?.(null);
@@ -446,10 +502,7 @@ export async function openSpiceOwlRunWaveforms(host, adapter, runId, runMeta = n
       : `已打开 SpiceOwl 任务「${runId}」的波形（${signals.length} 个可用信号）。`,
     { kind: 'info' },
   );
-  void extractSpiceOwlRunDcData(adapter, runId, signals).then(dcData => {
-    if (dcData && hasSchematicContext && activeByHost.get(host) === handle && verifyOnboardingSchematicMatch(scope, host.context.getContext()).ok) {
-      mounted.setDcAnnotation?.(dcData);
-    }
-  }).catch(() => {});
+  stopDc = watchRunDc(host, adapter, runId, scope, signals, runInputs?.bindings,
+    data => mounted.setDcAnnotation?.(data));
   return handle;
 }
