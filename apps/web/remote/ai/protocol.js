@@ -372,7 +372,7 @@ export function buildChipDockContextPrefix(active, wbCtx = null) {
   if (ref) {
     const {library_id,cell_id,view_id,branch,base_commit,workspace_revision,design_sha256} = ref;
     lines.push('受管工作树快照 ' + JSON.stringify({library_id,cell_id,view_id,branch,base_commit,workspace_revision,design_sha256}));
-    lines.push('通过 workspace_status 与 read_design 核对工作树及目标路径，优先用原生文件工具修改源文件。无直接权限时用 apply_changes 和规范文件哈希。查 impact，仿真只提交 workspace_ref。');
+    lines.push('通过 workspace_info 与 read_design 核对工作树及目标路径，优先用原生文件工具修改源文件。无直接权限时用 apply_changes 和规范文件哈希。改动后查 check_library 和 impact。使用原生 Git，授权提交前用 check_library 检查 source_mode=index。review 只做本地评审，restore_design 默认预览。受管仿真只提交 workspace_ref。');
   }
   const vars = Array.isArray(wbCtx?.designVariables) ? wbCtx.designVariables : [];
   if (vars.length) {
