@@ -148,6 +148,7 @@ export async function autoLayoutNetlist({
     files:solverFiles,
     dialect:effDialect,
     std:true,
+    include_std:true,
     solver_config:solverConfig,
     timeall:Math.max(2,Math.min(30,Number(timeall)||10)),
   };
