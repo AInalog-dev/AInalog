@@ -27,6 +27,7 @@ const ROOT=resolve(dirname(fileURLToPath(import.meta.url)),'../..');
 const SOLVER_DIR=join(ROOT,'apps/web/vendor/rnl-solver');
 const WASM_CORE_BYTES=readFileSync(join(ROOT,'apps/web/vendor/rnl-viewer/core/rnl_runtime_wasm.wasm'));
 const WASM_SOLVER_BYTES=readFileSync(join(SOLVER_DIR,'rnl_solver_wasm.wasm'));
+const BUNDLED_PACKAGES=JSON.parse(readFileSync(join(ROOT,'apps/web/vendor/rnl-viewer/libraries/bundled.json'),'utf8'));
 
 let cachedCore=null;
 let cachedSolver=null;
@@ -121,6 +122,27 @@ test('plain Spectre RC, PDK hierarchical subckt, and SPICE diff pair auto-layout
     assert.equal(viewerDoc.failed,null);
     assert.deepEqual(viewerDoc.diagnostics.filter(d=>d.severity==='error'||d.severity==='fatal'),[]);
     assert.ok(viewerDoc.levels.every(lv=>!lv.empty&&lv.svg.length>500));
+
+    // The workbench viewer builds with include_std (standard symbol package). Solved wires must stay
+    // aligned with those symbol pins instead of turning into diagonal segments.
+    const stdViewerDoc=core.build({
+      entry:'/'+item.fileName,
+      files:{...BUNDLED_PACKAGES,['/'+item.fileName]:solved.text},
+      dialect:solved.dialect,
+      include_std:true,
+      auto_include:true,
+      svg:true,
+    });
+    assert.equal(stdViewerDoc.failed,null);
+    assert.deepEqual(stdViewerDoc.diagnostics.filter(d=>d.severity==='error'||d.severity==='fatal'),[]);
+    const stdWires=stdViewerDoc.levels.flatMap(lv=>(lv.hits||[]).filter(hit=>hit.kind==='wire'));
+    assert.ok(stdWires.length>0,`${item.fileName} should render wires with standard symbols`);
+    for(const wire of stdWires){
+      for(let i=1;i<wire.points.length;i++){
+        const [x1,y1]=wire.points[i-1],[x2,y2]=wire.points[i];
+        assert.ok(x1===x2||y1===y2,`${item.fileName} wire must be orthogonal: ${JSON.stringify(wire.points)}`);
+      }
+    }
 
     // PDK transistors inside subckt inv must render as real NMOS/PMOS symbols (not dashed fallback boxes)
     if(item.fileName==='pdk_inv.scs'){
