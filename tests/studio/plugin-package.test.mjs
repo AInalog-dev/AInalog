@@ -76,7 +76,7 @@ function manifest(overrides = {}) {
     name: '镜像偏置',
     version: '1.0.0',
     apiVersion: '1.0',
-    rnl: '0.3',
+    rnl: '0.4',
     entry: 'main.js',
     permissions: ['read:circuit', 'propose:edit'],
     contributes: {
