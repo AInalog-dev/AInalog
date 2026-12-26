@@ -39,6 +39,9 @@ const server=createServer((req,res)=>{
       if(mode==='real'&&realAllowed.has(file)){res.end(readFileSync(resolve(libraryRoot,file)));return;}
       res.writeHead(404);res.end('Fixture not found');return;
     }
+    if (['studio/rnl-solver','vendor/rnl-viewer/solver.json'].includes(destination)) {
+      res.writeHead(404);res.end('Optional desktop solver unavailable');return;
+    }
     if(destination==='demo/release.json'){res.setHeader('Content-Type','application/json');res.end('{"commits":[]}');return;}
     let file=resolve(built||app,destination);if(!built)for(const item of assets.shared)if(destination.startsWith(item.mount+'/'))file=resolve(root,item.source,destination.slice(item.mount.length+1));
     if(built?!file.startsWith(built+sep):publicPath(file)!==destination)throw Error('source path');res.setHeader('Content-Type',types[extname(file)]||'application/octet-stream');res.end(sourceBytes(file,destination));
@@ -65,7 +68,18 @@ try{
   await page.screenshot({path:output+'/manager.png',fullPage:true});
   await manager.getByRole('button',{name:'打开原理图',exact:true}).click();await page.waitForFunction(()=>window.CircuitGitDemo.getContext().loadState==='ready'&&!window.CircuitGitDemo.reference,null,{timeout:45000});
   const state=await page.evaluate(()=>({context:window.CircuitGitDemo.getContext(),selection:window.CircuitGitDemo.getLibrarySelection(),path:window.viewer.doc.path,objects:window.viewer.doc.objects.map(o=>o.name),errors:window.viewer.doc.diagnostics.filter(d=>d.severity==='error')}));
-  assert.equal(state.path,'/'+entry);assert.ok(state.objects.includes('R_SYN'));assert.ok(state.objects.includes('R_DEP'),'named subcircuit dependency must be parsed from the nested companion');assert.equal(state.context.run,null);assert.equal(state.context.selection,null);assert.match(state.context.project.id,/^public-library:/);assert.deepEqual(state.selection.files,[entry,companion]);assert.deepEqual(state.errors,[]);
+  assert.equal(state.path,'/'+entry);assert.ok(state.objects.includes('R_SYN'));assert.equal(state.context.run,null);assert.equal(state.context.selection,null);assert.match(state.context.project.id,/^public-library:/);assert.deepEqual(state.selection.files,[entry,companion]);assert.deepEqual(state.errors,[]);
+  // A referenced subcircuit has its own document. Inspect it through the actual instance.
+  await page.evaluate(async prefix => {
+    const {canOpen,descend} = await import(prefix+'vendor/rnl-viewer/subcircuits.js');
+    const instance = window.viewer.doc.objects.findIndex(o=>o.name==='R_SYN');
+    if (!canOpen(instance)) throw Error('Cannot descend R_SYN');
+    await descend(instance);
+  }, prefix);
+  await page.waitForFunction(()=>window.viewer.doc.objects.some(o=>o.name==='R_DEP'));
+  // The Viewer retains the root document path across hierarchy navigation.
+  await page.evaluate(async prefix=>(await import(prefix+'vendor/rnl-viewer/subcircuits.js')).ascend(),prefix);
+  await page.waitForFunction(entry=>window.viewer.doc.path==='/'+entry && window.viewer.doc.objects.some(o=>o.name==='R_SYN'),entry);
   assert.ok(requested.includes(entry)&&requested.includes(companion));assert.equal(await page.locator('.wf-trace').count(),0);assert.equal(await page.locator('#demo-r').count(),0);assert.match(await page.locator('#studio-run').innerText(),/未关联/);assert.match(await page.locator('#studio-waveforms-content').innerText(),/尚未关联/);
   await page.evaluate(()=>window.viewer.command('plot.current'));assert.equal(await page.locator('.wf-trace').count(),0);
   await page.screenshot({path:output+'/synthetic-open.png',fullPage:true});

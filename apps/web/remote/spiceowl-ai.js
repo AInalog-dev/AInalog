@@ -19,7 +19,7 @@
 import { observePanelDensity } from '../../../modules/workspace/panel-density.js';
 import { buildSchematicGroupedTimeline } from '../../../modules/workspace/live-sync.js';
 
-import { EFFORT_LABELS, PERMISSION_META, shortBackendName, normalizeEffortValue, stripContextPrefix, deriveThreadTitle, formatClock, formatClockWithSeconds, formatDurationMs, formatAccountLabel, makeRequestKey, makeUiIcon, THREAD_STORE_PREFIX, readStoredThreads, writeStoredThreads, buildResumeRecapPrefix, renderMarkdownMessage } from './ai/helpers.js';
+import { EFFORT_LABELS, PERMISSION_META, shortBackendName, normalizeEffortValue, stripContextPrefix, deriveThreadTitle, formatClock, formatClockWithSeconds, formatDurationMs, formatAccountLabel, makeRequestKey, makeUiIcon, THREAD_STORE_PREFIX, readStoredThreads, writeStoredThreads, renderMarkdownMessage } from './ai/helpers.js';
 import { agentFailureMessage, agentStateLabel, completedAgentState, mapSpiceOwlEventToCoDesign, mapSpiceOwlUiPatchToCoDesign, buildChipDockContextPrefix, buildAssistanceDraft, composeAgentMessage } from './ai/protocol.js';
 import { renderCoDesignHistoryContent } from './ai/history.js';
 import { readOnboardingPrefs, subscribeOnboardingPrefs } from '../studio/onboarding-prefs.js';
@@ -945,13 +945,17 @@ export function mountSpiceOwlAiPanel(container, {
       const res = await c.request('/api/codex/thread-select', {
         method: 'POST',
         body: { thread_id: threadId },
-        timeout: 15000,
+        timeout: 45000,
       });
       if (destroyed) return false;
-      const resolvedId = res?.thread_id || threadId;
-      status = { ...status, thread_id: resolvedId, state: res?.state || 'ready' };
+      if (res?.thread_id !== threadId) throw Error('返回的会话 ID 不匹配');
+      status = { ...status, thread_id: threadId, state: res?.state || 'ready' };
       return true;
-    } catch {
+    } catch (err) {
+      if (destroyed) return false;
+      await refreshStatus();
+      if (status?.connected && status.thread_id === threadId) return true;
+      setNote('无法恢复原会话，已保留记录。' + (err?.message || '请重试或新建会话。'), true);
       return false;
     }
   }
@@ -2531,21 +2535,9 @@ export function mountSpiceOwlAiPanel(container, {
       const switched = await trySelectBackendThread(targetThread.id);
       if (switched) {
         if (!stream) openStream();
-        return { threadId: status.thread_id, recapPrefix: '' };
+        return status.thread_id;
       }
-      // Graceful fallback when resuming across connector restarts / older connector builds:
-      // bind this local conversation to a fresh live thread and attach a concise recap of prior turns.
-      const recapPrefix = buildResumeRecapPrefix(targetThread);
-      const created = await c.request('/api/codex/thread', { method: 'POST', body: {}, timeout: 20000 });
-      const liveTid = created?.thread_id || created?.thread?.id || status?.thread_id || '';
-      if (liveTid) {
-        targetThread.id = liveTid;
-        viewingThreadId = liveTid;
-        status = { ...status, thread_id: liveTid, connected: true, state: 'ready' };
-        saveThreads();
-      }
-      if (!stream) openStream();
-      return { threadId: status.thread_id, recapPrefix };
+      throw Error('原会话未恢复，消息未发送。请重试或手动新建会话。');
     }
 
     if (!status?.thread_id) {
@@ -2561,7 +2553,7 @@ export function mountSpiceOwlAiPanel(container, {
       }
     }
     if (!stream) openStream();
-    return { threadId: status.thread_id, recapPrefix: '' };
+    return status.thread_id;
   }
 
   async function connectAgent() {
@@ -2839,7 +2831,7 @@ export function mountSpiceOwlAiPanel(container, {
     renderHeaderAndComposer();
     try {
       const target = activeThread();
-      const { threadId, recapPrefix } = await ensureAgentReady(target);
+      const threadId = await ensureAgentReady(target);
       if (!threadId) throw Error('未能创建本机 Agent 会话，请检查所选 CLI 是否已安装并登录。');
       viewingThreadId = threadId;
       const active = getActiveCircuit?.();
@@ -2854,7 +2846,7 @@ export function mountSpiceOwlAiPanel(container, {
       flushSaveThreads();
       const body = {
         thread_id: threadId,
-        text: composeAgentMessage(raw, ctxPrefix, recapPrefix),
+        text: composeAgentMessage(raw, ctxPrefix),
         request_key: requestKey,
       };
       if (selectedModel) body.model = selectedModel;
