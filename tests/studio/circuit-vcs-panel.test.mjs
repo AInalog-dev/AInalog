@@ -180,6 +180,31 @@ test('createLocalCircuitVcsStore seeds 5T-OTA, isolates libraries, and executes 
   assert.equal(other.pull_requests.length, 0);
 });
 
+test('failed Connector history read requires explicit local mode and keeps rollback local', async () => {
+  const previous = globalThis.document, prevOption = globalThis.Option;
+  globalThis.Option = function Option(text, value) { return {text, value}; };
+  const {doc, makeNode} = createMinimalDom();
+  globalThis.document = doc;
+  let remoteWrites = 0, localApplied = 0;
+  const container = makeNode('div');
+  const handle = mountLibraryVersions({
+    element:container, getActiveCircuit:()=>({entryPayload:{cell_name:'five_t_ota',netlist_text:OTA_SCS}}),
+    localVcsStore:createLocalCircuitVcsStore({storage:createMemoryStorage(), seedProvider:()=>buildFiveTOtaSeedState(OTA_SCS, OTA_JSON)}),
+    spiceowlAdapter:{isConnected:()=>true,isDirectConnector:()=>true,
+      vcsState:async()=>{throw Error('offline');},vcsRollback:async()=>{remoteWrites++;}},
+    applyRolledBackText:async()=>{localApplied++;},
+  });
+  try {
+    await handle.refresh();
+    assert.equal(handle.getState(), null);
+    await findButton(container,'使用浏览器本地版本').onclick();
+    await findButton(container,'历史').onclick();
+    await findButton(container,'回档到此版本').onclick();
+    assert.equal(localApplied,1);
+    assert.equal(remoteWrites,0);
+  } finally { handle.destroy(); globalThis.document = previous; globalThis.Option = prevOption; }
+});
+
 test('mountLibraryVersions works with bridge:null across all 4 tabs without errors, supports rollback, PR & TB CI', async () => {
   const prevDoc = globalThis.document;
   const prevOpt = globalThis.Option;
