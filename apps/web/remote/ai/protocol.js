@@ -440,8 +440,7 @@ export function buildAssistanceDraft(request) {
   return fields.length && draft.length <= 24000 ? draft : prompt;
 }
 
-export function composeAgentMessage(raw, context, recap) {
-  if (context.length + recap.length + raw.length <= 24000) return context + recap + raw;
+export function composeAgentMessage(raw, context) {
   return context.length + raw.length <= 24000 ? context + raw : raw;
 }
 

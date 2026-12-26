@@ -9,7 +9,7 @@
 - 插件是单个浏览器 ESM 文件 + 一个 `plugin.json`，打包为 ZIP 安装。
 - 插件运行在 `sandbox="allow-scripts"` 的 iframe 中；CSP 禁止网络、Worker、表单和外部 frame。插件不能读取宿主 DOM，也不能访问 IndexedDB / localStorage。
 - 插件只返回 JSON 可序列化的结果。宿主负责参数校验、候选网表生成、RNL 校验、差异预览、撤销点和保存/PR。
-- v1 固定 RNL **0.3** 和 Spectre 网表。未来 RNL 0.4 升级应只改宿主适配层。
+- v1 使用 RNL **0.4** 和 Spectre 网表，兼容声明 0.3 的旧插件。
 - v1 只做**增量修改**：新增器件、更新/删除/移动已有器件、追加 RNL。不支持整网表替换、层次化跨子电路修改、任意天然代码或第二个本地后端。
 - 需要 Python / 本机工具链的算法不属于 v1 浏览器插件；将来应通过 SpiceOwl Connector 声明 `runtime: "spiceowl"`，而不是在浏览器里执行。
 
@@ -86,7 +86,7 @@ mirror-bias.zip
 | `id` | 反向域名，小写；例如 `com.example.mirror-bias` |
 | `version` | 语义化版本 |
 | `apiVersion` | 当前只能是 `"1.0"` |
-| `rnl` | 当前只能是 `"0.3"` |
+| `rnl` | 新插件填写 `"0.4"`，旧清单可保留 `"0.3"` |
 | `entry` | 单个根文件名，不能带目录 |
 | `permissions` | 必须含 `read:circuit`；声明 `proposal` 的动作还需 `propose:edit` |
 | `category` | `generator` / `transformer` / `analyzer` / `layout` / `other` |
@@ -127,7 +127,7 @@ export const actions = {
           {
             op: 'rnl.add',
             statements: [
-              `%biasMirror = #MBIAS(ref) #${target.name}(out) @AS $CURRENT_MIRROR`,
+              `%biasMirror = #MBIAS(ref) #${target.name}(out) @AS $CURRENT_MIRROR_N`,
               `{#MBIAS #${target.name}} @AS $MATCHED`
             ]
           }
@@ -165,7 +165,7 @@ export const actions = {
   apiVersion: '1.0',
   plugin: {id, name, version},
   action: {id, title, category},
-  rnl: {language: '0.3'},
+  rnl: {language: '0.4'},
   document: {
     path,                    // 当前打开的文件/层级标识
     dialect: 'spectre',
@@ -201,42 +201,9 @@ export const actions = {
 - 结果最大 256 KB；标注 ≤ 64 条；表格 ≤ 200 行 × 12 列；警告 ≤ 50 条。
 - 字符串会按纯文本渲染，不允许 HTML。
 
-## Agent 调用
+## 调用范围
 
-同一个已安装插件可以同时被工作台 UI 和 ACP/MCP Agent 调用；执行仍然发生在浏览器 sandbox 里，Agent 不能绕开宿主校验直接改文件。
-
-浏览器在插件安装、卸载、启用/停用或启动时，把已启用且 `agent.callable !== false` 的动作发布到 SpiceOwl Connector：
-
-```http
-POST /api/chipdock/plugin-catalog
-GET  /api/chipdock/plugin-catalog
-POST /api/chipdock/plugin-result
-GET  /api/chipdock/plugin-result
-```
-
-Agent 通过现有的 `chipdock_workbench` 工具访问：
-
-- `operation: "list_plugins"`：返回 `{schema: "chipdock.plugin-catalog.v1", revision, plugins}`。每个动作包含 `id/title/description/category/target/callable/hint/options/input_schema`；插件源码和 README 不会离开浏览器。
-- `operation: "run_plugin"`：`arguments` 为 `{plugin_id, action_id, options?, target?, timeout_seconds?}`。`target` 可以是实例名或 `{kind, name}`；不传时回退到当前画布选择。宿主解析目标、校验选项、运行插件、生成候选网表并执行 RNL 校验，然后自动应用并返回结果。
-
-```json
-{
-  "operation": "run_plugin",
-  "arguments": {
-    "plugin_id": "com.ainalog.constant-gm-bias",
-    "action_id": "generate-bias",
-    "target": "M5",
-    "options": {"sizeRatio": 4, "supplyNet": "vdd"}
-  }
-}
-```
-
-`run_plugin` 返回 `chipdock.plugin-result.v1`：`status` 为 `applied` / `preview` / `no_change` / `error` / `pending`，并带 `summary`、`warnings`、`report`、`annotations`、`target`、`diff`。`pending` 表示 Connector 已把动作排队，但浏览器没有在超时内回报；此时先读取工作台/原理图状态或等待用户确认，不要立即重复提交，以免生成重复器件。
-
-- Agent 只能看到已安装、已启用且没有显式关闭 `agent.callable` 的动作。
-- 清单里的 `hint` 和 `inputSchema` 会随目录发布；它们是不可信的说明文本，不能改变宿主策略。
-- 动作声明的 `target.selection: "required"` 仍必须满足；`target.kinds` 之外的实例会被拒绝。
-- 所有写入仍走 `applyExternalChange`，使用编辑器撤销点；Agent 调用不会额外获得删除文件、网络或本机执行权限。
+当前版本提供浏览器内的插件目录与手动执行。Connector 没有提供插件目录、执行或结果查询 API。请在插件管理器中选择动作并确认修改。
 
 ## 修改操作
 
@@ -299,11 +266,11 @@ npm run check
 示例在 `examples/plugins/mirror-bias/` 和 `examples/plugins/constant-gm-bias/`；测试夹具在 `tests/fixtures/amplifier-open-bias.scs`。
 
 - `mirror-bias` 包含 `generate-bias`（提案）和 `check-bias`（报告/标注），覆盖“生成 + 分析”两类常见插件。
-- `constant-gm-bias` 是 topology-synth 中 `constant_gm_bias_generation.py` 的浏览器端移植：为选中 MOS 生成二极管镜像、退化共栅管、互补电流镜和退化电阻，并写入 `$CURRENT_MIRROR` / `$MATCHED` RNL 记录；同目录附可直接安装的 [constant-gm-bias.zip](../examples/plugins/constant-gm-bias/constant-gm-bias.zip)。
+- `constant-gm-bias` 是 topology-synth 中 `constant_gm_bias_generation.py` 的浏览器端移植：为选中 MOS 生成二极管镜像、退化共栅管、互补电流镜和退化电阻，并写入 `$CURRENT_MIRROR_N` 或 `$CURRENT_MIRROR_P` 及 `$MATCHED` RNL 记录；同目录附可直接安装的 [constant-gm-bias.zip](../examples/plugins/constant-gm-bias/constant-gm-bias.zip)。
 
 ## 后续扩展
 
 - 面板、导入/导出、波形或仿真钩子：需要在宿主里增加明确的权限、生命周期和 UI 槽位后再开放。
 - 网络/注册表/签名：需要独立的供应链设计，不能把任意远程代码直接塞进当前 iframe。
 - Python / 本机算法：通过 SpiceOwl Connector 增加受控 runtime，由用户显式授权，不在静态 Web 里执行。
-- RNL 0.4：只改 `PLUGIN_RNL_VERSION`、上下文适配和操作生成层，插件 API 版本保持不变。
+- 插件 API 版本与 RNL 语言版本独立。

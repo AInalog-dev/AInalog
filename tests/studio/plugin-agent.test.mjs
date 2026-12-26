@@ -153,7 +153,7 @@ test('manifest accepts an agent schema and rejects invalid agent metadata', () =
     name: 'Agent',
     version: '1.0.0',
     apiVersion: '1.0',
-    rnl: '0.3',
+    rnl: '0.4',
     entry: 'main.js',
     permissions: ['read:circuit', 'propose:edit'],
     contributes: {
@@ -175,7 +175,7 @@ test('manifest accepts an agent schema and rejects invalid agent metadata', () =
     name: 'Agent',
     version: '1.0.0',
     apiVersion: '1.0',
-    rnl: '0.3',
+    rnl: '0.4',
     entry: 'main.js',
     permissions: ['read:circuit'],
     contributes: {

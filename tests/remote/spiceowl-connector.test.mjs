@@ -404,6 +404,7 @@ test('mountSpiceOwlAiPanel offers ACP/MCP mode toggle without standalone MCP ins
   const container = doc.createElement('div');
   const calls = [];
   let configured = false;
+  let failResume = false;
   let threadCounter = 1;
   let activeThreadId = 'th-1';
   let permissionMode = 'safe';
@@ -460,6 +461,7 @@ test('mountSpiceOwlAiPanel offers ACP/MCP mode toggle without standalone MCP ins
           return { thread_id: activeThreadId };
         }
         if (path === '/api/codex/thread-select') {
+          if (failResume) throw Error('session/load timeout');
           activeThreadId = opts.body?.thread_id || activeThreadId;
           return { thread_id: activeThreadId, state: 'ready', resumed: true };
         }
@@ -559,6 +561,17 @@ test('mountSpiceOwlAiPanel offers ACP/MCP mode toggle without standalone MCP ins
   // Clicking historical thread th-1 in sidebar switches AND resumes it natively (NEVER read-only!)
   const oldThreadBtn = aside.queryAll(n => n.dataset?.action === 'select-thread' && n.dataset.threadId === 'th-1')[0];
   assert.ok(oldThreadBtn);
+  failResume = true;
+  const beforeResume = calls.length;
+  oldThreadBtn.click();
+  await flush();
+  textarea.value = '未发送的消息';
+  await form.onsubmit({ preventDefault() {} });
+  assert.equal(textarea.value, '未发送的消息');
+  assert.equal(panel.getSelection().threadId, 'th-1');
+  assert.equal(activeThreadId, 'th-2');
+  assert.ok(!calls.slice(beforeResume).some(c => ['/api/codex/thread', '/api/codex/message'].includes(c.path)));
+  failResume = false;
   oldThreadBtn.click();
   await flush();
   assert.equal(panel.getSelection().threadId, 'th-1');
@@ -641,7 +654,7 @@ test('mapSpiceOwlUiPatchToCoDesign extracts full library_open RNL payload, chipd
       ssh_target: 'thu-qing',
       mode: 'schematic',
       payload: {
-        text: '// @RNL(type="header") { @VERSION("0.3") }\nsimulator lang=spectre\nR1 (a b) resistor r=1k\n',
+        text: '// Exported from Cadence Virtuoso schematic\n// @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4") }\nsimulator lang=spectre\nR1 (a b) resistor r=1k\n',
         file_name: 'tb_const_gain_amplifier.scs',
         lib_name: '2026_PIPETISAR_RESEARCH4',
         cell_name: 'tb_const_gain_amplifier',
@@ -660,7 +673,7 @@ test('mapSpiceOwlUiPatchToCoDesign extracts full library_open RNL payload, chipd
   assert.equal(libPatch?.meta?.import_rnl?.lib_name, '2026_PIPETISAR_RESEARCH4');
   assert.equal(libPatch?.meta?.import_rnl?.rnl_applied, true);
   assert.equal(libPatch?.meta?.import_rnl?.ssh_target, 'thu-qing');
-  assert.ok(libPatch?.meta?.import_rnl?.text.includes('@RNL'));
+  assert.equal(libPatch.meta.import_rnl.text.split('\n')[1], '// @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4") }');
 
   // tool/result for spiceowl_library_open must NOT trigger stale reload_circuitgit_entry
   const toolEv = mapSpiceOwlEventToCoDesign({
@@ -1113,7 +1126,7 @@ test('mountSpiceOwlAiPanel morphs circular send/stop icon button during active t
   panel.destroy();
 });
 
-test('manage_panels protocol mapping, live panel context prefix, and legacy status fallback', async () => {
+test('manage_panels protocol mapping, live panel context prefix, and no lossy status retry', async () => {
   const { mapSpiceOwlUiPatchToCoDesign, buildChipDockContextPrefix } = await import('../../apps/web/remote/ai/protocol.js');
   const { createSpiceOwlAdapter } = await import('../../apps/web/remote/spiceowl-adapter.js');
 
@@ -1163,7 +1176,6 @@ test('manage_panels protocol mapping, live panel context prefix, and legacy stat
   assert.match(prefixFull, /全部核心窗口已打开/);
   assert.match(prefixFull, /最大化=schematic/);
 
-  // Legacy SpiceOwl connector without `panels` support triggers clean fallback retry
   const bodies = [];
   const fakeConnector = {
     getState: () => ({ connected: true, baseUrl: 'http://127.0.0.1:8765' }),
@@ -1177,15 +1189,25 @@ test('manage_panels protocol mapping, live panel context prefix, and legacy stat
     }),
   };
   const adapter = createSpiceOwlAdapter({ spiceowlConnector: fakeConnector });
-  const res = await adapter.reportSchematicStatus({
-    status: 'ready',
-    revision: 14,
-    panels: { open: ['ai', 'schematic'], closed: ['simulation', 'waveforms'] },
-  });
-  assert.deepEqual(res, { ok: true });
-  assert.equal(bodies.length, 2);
+  await assert.rejects(adapter.reportSchematicStatus({
+    status: 'ready', revision: 14, panels: { open: ['ai'] },
+  }), /400/);
+  assert.equal(bodies.length, 1);
   assert.ok('panels' in bodies[0].body);
-  assert.ok(!('panels' in bodies[1].body));
+});
+
+test('summary separates unavailable data from empty lists', async () => {
+  let partial = false;
+  const client = {baseUrl:'http://localhost:8765', async request(path) {
+    if (partial && path === '/api/hosts') return {hosts:[]};
+    throw Error('unavailable');
+  }};
+  const adapter = createSpiceOwlAdapter({spiceowlConnector:{getClient:()=>client}});
+  await assert.rejects(adapter.summary(), /全部失败/);
+  partial = true;
+  const summary = await adapter.summary();
+  assert.equal(summary.unavailable.length, 5);
+  assert.ok(!summary.unavailable.includes('主机'));
 });
 
 test('normalizeSpiceOwlWaveformCatalog reads sweep bounds, complex AC dB, and dcOpInfo params cleanly', () => {
@@ -1232,8 +1254,7 @@ test('embedded requests preserve user text and simulation identity before option
   const draft = buildAssistanceDraft({ prompt, context });
   assert.ok(draft.startsWith(prompt));
   assert.match(draft, /run_id="run-7".*host_id="eda-01".*mode="deep"/);
-  assert.equal(composeAgentMessage(draft, 'ctx', 'history'), 'ctxhistory' + draft);
-  assert.equal(composeAgentMessage(draft, 'ctx', 'x'.repeat(24000)), 'ctx' + draft);
-  assert.equal(composeAgentMessage(draft, 'x'.repeat(24000), ''), draft);
+  assert.equal(composeAgentMessage(draft, 'ctx'), 'ctx' + draft);
+  assert.equal(composeAgentMessage(draft, 'x'.repeat(24000)), draft);
   assert.equal(buildAssistanceDraft({ prompt: 'a'.repeat(24000), context }), 'a'.repeat(24000));
 });

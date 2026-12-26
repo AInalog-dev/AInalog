@@ -844,35 +844,9 @@ export async function mountStudio({ui:providedUI}={}) {
         }
       }catch(error){
         const message=String(error?.message||error||'插件运行失败。');
-        result={
-          status:'error',
-          applied:false,
-          invocationId:invocationId||null,
-          pluginId,
-          actionId,
-          summary:'',
-          warnings:[],
-          error:{code:String(error?.code||'plugin_failed'),message},
-          elapsedMs:0,
-        };
         ui.notify(`AI 运行插件失败：${message}`,{kind:'warning'});
+        return false;
       }
-      await reportPluginResult({
-        invocation_id:result.invocationId||invocationId||'',
-        plugin_id:pluginId,
-        action_id:actionId,
-        status:result.status,
-        applied:Boolean(result.applied),
-        summary:result.summary||'',
-        warnings:result.warnings||[],
-        ...(result.report?{report:result.report}:{}),
-        ...(result.annotations?{annotations:result.annotations}:{}),
-        ...(result.target?{target:result.target}:{}),
-        ...(result.diff?{diff:result.diff}:{}),
-        ...(result.error?{error:result.error}:{}),
-        elapsed_ms:Number(result.elapsedMs)||0,
-        revision:actionRevision,
-      });
       return Boolean(result.applied);
     }
     if(op==='rollback_version'){
@@ -1573,15 +1547,14 @@ export async function mountStudio({ui:providedUI}={}) {
     notify:ui.notify,
   });
   let latestPluginCatalog=null;
-  let pluginCatalogPublish=Promise.resolve();
   pluginHost=createPluginHost({
     editor:schematicEditor,
     getViewer:()=>({doc,current:{path:path.length?`/${path.join('/')}`:'/'},selected}),
     getProjectContext:()=>({activeLibrary,importedProject,isReference:referenceActive()}),
     notify:ui.notify,
-    onCatalogChange:catalog=>publishPluginCatalog(catalog),
+    onCatalogChange:catalog=>refreshPluginCatalog(catalog),
   });
-  void publishPluginCatalog();
+  void refreshPluginCatalog();
   register({id:'plugins.manage',menu:'plugins',label:'插件管理…',run:()=>pluginHost?.open()});
   register({id:'edit.undo',menu:'edit',label:'撤销',enabled:()=>Boolean(schematicEditor?.canUndo?.()),run:()=>schematicEditor?.undo()});
   register({id:'edit.redo',menu:'edit',label:'重做',enabled:()=>Boolean(schematicEditor?.canRedo?.()),run:()=>schematicEditor?.redo()});
@@ -1703,29 +1676,15 @@ export async function mountStudio({ui:providedUI}={}) {
     }
     return report;
   }
-  async function publishPluginCatalog(catalog=null){
+  async function refreshPluginCatalog(catalog=null){
     if(!pluginHost)return null;
     try{
       const next=catalog||await pluginHost.getAgentCatalog();
       latestPluginCatalog=next;
-      if(host.spiceowl?.isConnected?.()){
-        const send=()=>host.spiceowl.reportPluginCatalog?.(next);
-        pluginCatalogPublish=pluginCatalogPublish.then(send,send).catch(()=>{});
-        await pluginCatalogPublish;
-      }
       return next;
     }catch{
       return null;
     }
-  }
-  async function reportPluginResult(payload={}){
-    const result={schema:'chipdock.plugin-result.v1',...payload};
-    if(host.spiceowl?.isConnected?.()){
-      try{
-        await host.spiceowl.reportPluginResult?.(result);
-      }catch{}
-    }
-    return result;
   }
   let syncQueue=Promise.resolve(),lastSent=null;
   function syncActiveCircuitToSpiceOwl(baseDesign=null,editing=false){
@@ -2056,7 +2015,6 @@ export async function mountStudio({ui:providedUI}={}) {
       simulation:Boolean(so.connected),
       library:false,
       connecting:Boolean(so.connecting),
-      hasLegacyNode:false,
       detail,
     };
   };
@@ -2069,7 +2027,7 @@ export async function mountStudio({ui:providedUI}={}) {
       void host.spiceowl.syncCircuit(activeCircuit.entryPayload).catch(()=>{});
     }
     void reportSchematicStatus();
-    void publishPluginCatalog();
+    void refreshPluginCatalog();
     void aiLoader.ensure().catch(()=>{});
     workspaceHub?.update();
   };

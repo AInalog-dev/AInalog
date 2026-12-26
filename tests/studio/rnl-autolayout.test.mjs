@@ -172,16 +172,46 @@ test('resolveImportedSchematic NEVER overwrites Virtuoso OA coordinates and pres
   // 1. Virtuoso OA export with rnlApplied=true must bypass solver completely (zero Agent, zero re-layout)
   const virtuosoText=[
     '// Exported from Virtuoso schematic mylib/inv_tb (schematic)',
-    '// @RNL(type="header") { @VERSION("0.3") }',
+    '// @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4") }',
     'simulator lang=spectre',
-    'R0 (in out) resistor r=1k',
+    'include "cells/Stage.scs"',
+    'I0 (in out) Stage',
     '// @RNL(author="spiceowl-virtuoso") {',
-    '//   #"R0" @PLACE(12, 8) => @ORIENT("R0")',
+    '//   #"I0" @PLACE(12, 8) => @ORIENT("R0")',
     '// }',
     '',
   ].join('\n');
   assert.equal(hasAuthoredRnlGeometry(virtuosoText),true);
-  const vDoc=core.build({entry:'/inv_tb.scs',files:{'/inv_tb.scs':virtuosoText},dialect:'spectre'});
+  const stage=`// Stage
+// @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4") }
+simulator lang=spectre
+subckt Stage IN OUT
+R0 (IN OUT) resistor r=1k
+// @RNL(author="spiceowl-virtuoso") {
+//   %symbol_0 = @DEFINE-SYMBOL(box=[-8,-1,8,1]) {
+//     @LINE {(-8,0) (8,0)};
+//     %_pin_1 = (-8,0) @PIN(terminal=1, direction="left");
+//     %_pin_2 = (8,0) @PIN(terminal=2, direction="right")
+//   };
+//   #"R0" @SET-SYMBOL %symbol_0;
+//   #"R0" @PLACE(0,0) => @ORIENT("R0");
+//   %port_0 = $IO_PORT @ATTACH &"IN" => @PLACE(-16,0);
+//   %port_1 = $IO_PORT @ATTACH &"OUT" => @PLACE(16,0);
+//   &"IN" @WIRE {%port_0::pin #"R0":1};
+//   &"OUT" @WIRE {#"R0":2 %port_1::pin}
+// }
+ends Stage
+`;
+  const supportFiles={'cells/Stage.scs':stage};
+  const source=buildImportedRnlSource({fileName:'inv_tb.scs',text:virtuosoText,supportFiles});
+  assert.equal(source.snapshot['/inv_tb.scs'],virtuosoText);
+  assert.equal(source.snapshot['/cells/Stage.scs'],stage);
+  const vDoc=core.build({entry:source.path,files:source.snapshot,dialect:'spectre'});
+  assert.ok(!vDoc.failed,vDoc.failed);
+  assert.deepEqual(vDoc.diagnostics.filter(d=>d.severity==='error'),[]);
+  const stageLevel=vDoc.levels.find(level=>level.title==='Stage');
+  assert.deepEqual(stageLevel.usages.filter(u=>u.definition==='$IO_PORT'&&u.has_drawing).map(u=>u.id),
+    ['%port_0','%port_1']);
   assert.equal(needsAutoLayout(vDoc,virtuosoText),false);
 
   let solverCalled=false;
@@ -191,15 +221,18 @@ test('resolveImportedSchematic NEVER overwrites Virtuoso OA coordinates and pres
       text:virtuosoText,
       fromSchematic:true,
       rnlApplied:true,
-      rnlStats:{applied:true,cells:1,placed:1,wires:0},
+      supportFiles,
+      rnlStats:{applied:true,cells:2,placed:2,wires:2},
     },
     doc:vDoc,
-    rnlSource:buildImportedRnlSource({fileName:'inv_tb.scs',text:virtuosoText}),
+    rnlSource:source,
     solverOverride:{solve(){solverCalled=true;throw Error('Solver must never run on Virtuoso OA coordinates');}},
   });
   assert.equal(solverCalled,false);
   assert.equal(vRes.mode,'virtuoso');
   assert.equal(vRes.text,virtuosoText);
+  assert.equal(vRes.rnlSnapshot['/cells/Stage.scs'],stage);
+  assert.equal(vRes.supportFiles['cells/Stage.scs'],stage);
   assert.equal(vRes.autoLayoutApplied,false);
 
   // 2. Virtuoso export when remote OA dump failed (rnlApplied=false) warns and falls back to RNL Solver

@@ -1,4 +1,5 @@
 // Build the read-only, JSON-safe circuit context handed to a plugin action.
+import {PLUGIN_RNL_VERSION} from './manifest.js';
 import {parseEditableScope} from '../schematic-editor/rnl-codec.js';
 
 function selectionObject(doc, selected) {
@@ -56,7 +57,7 @@ export function buildPluginContext({
       title: action?.title || '',
       category: action?.category || 'other',
     },
-    rnl: {language: '0.4'},
+    rnl: {language: PLUGIN_RNL_VERSION},
     document: {
       path: current?.path || '',
       dialect: 'spectre',
