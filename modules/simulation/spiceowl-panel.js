@@ -30,7 +30,6 @@ export function mountSpiceOwlPanel(container, {
   openExternalUrl = null,
   notify = () => {},
   localBackendRoot = null,
-  legacyRoot = null,
   pollIntervalMs = 4000,
 } = {}) {
   const doc = container.ownerDocument;
@@ -281,7 +280,7 @@ export function mountSpiceOwlPanel(container, {
       const data = await adapter.summary();
       if (disposed || ticket !== refreshSeq) return null;
       state.summary = data || null;
-      state.error = '';
+      state.error = data?.unavailable?.length ? '以下数据读取失败，显示值不可用：' + data.unavailable.join('、') : '';
       const rawEmbedBase = data?.standalone_url || data?.origin || data?.url || '';
       if (rawEmbedBase) {
         try {
@@ -296,6 +295,7 @@ export function mountSpiceOwlPanel(container, {
       return data;
     } catch (error) {
       if (disposed || ticket !== refreshSeq) return null;
+      state.summary = null;
       state.error = error?.message || String(error);
       if (!silent) notify('SpiceOwl 状态读取失败：' + state.error, { kind: 'warning' });
       return null;
@@ -748,6 +748,8 @@ export function mountSpiceOwlPanel(container, {
       headLeft.append(el('span', 'cg-so-pill', '未连接'));
     } else if (state.loading && !s) {
       headLeft.append(el('span', 'cg-so-pill is-active', '连接中…'));
+    } else if (s?.unavailable?.length) {
+      headLeft.append(el('span', 'cg-so-pill is-err', '部分数据不可用'));
     } else if (s?.running) {
       const pillLabel = (s.active_runs_count || 0) > 0
         ? `运行中 · ${s.active_runs_count}`
@@ -760,7 +762,7 @@ export function mountSpiceOwlPanel(container, {
     }
 
     const headRight = el('div', 'cg-so-head-actions');
-    if (state.connected && s?.running) {
+    if (state.connected && s?.running && !s.unavailable?.includes('值守配置')) {
       const watchEnabled = Boolean(s.watch?.enabled);
       const watchBtn = el('button', `cg-so-watch-chip ${watchEnabled ? 'is-on' : 'is-off'}`);
       watchBtn.type = 'button';
@@ -802,8 +804,8 @@ export function mountSpiceOwlPanel(container, {
     const miniTabs = el('nav', 'cg-so-mini-tabs');
     miniTabs.setAttribute('aria-label', 'SpiceOwl 导航');
     const tabCounts = {
-      hosts: s?.running ? (s.hosts_count || 0) : null,
-      overview: s?.running ? (s.total_runs_count || 0) : null,
+      hosts: s?.running && !s.unavailable?.includes('主机') ? (s.hosts_count || 0) : null,
+      overview: s?.running && !s.unavailable?.includes('仿真记录') ? (s.total_runs_count || 0) : null,
     };
     for (const page of SPICEOWL_PAGES) {
       const active = activePage === page.id;
@@ -844,6 +846,8 @@ export function mountSpiceOwlPanel(container, {
       connBtn.onclick = () => { onRequireConnector?.('SpiceOwl 远端 SSH 仿真工作台'); };
       card.append(connBtn);
       body.append(card);
+    } else if (!s || s.unavailable?.includes(activePage === 'hosts' ? '主机' : '仿真记录')) {
+      // The error above explains the unavailable data. Do not present an empty inventory.
     } else if (activePage === 'hosts') {
       // Unified Tab 1: 连接与服务器 — connected pool + live stats + 1-click connect/disconnect SSH aliases
       const hosts = Array.isArray(s?.hosts) ? s.hosts : [];
@@ -1007,7 +1011,7 @@ export function mountSpiceOwlPanel(container, {
         poolCard.append(unWrap);
       }
 
-      if (!hosts.length && !unconnectedAliases.length) {
+      if (!hosts.length && !unconnectedAliases.length && !s.unavailable?.includes('SSH 配置')) {
         poolCard.append(el('p', 'cg-so-note', '未检测到已连接服务器或本机 SSH 别名，点击右上角「+ 添加 SSH ↗」直接配置。'));
       }
 
@@ -1166,11 +1170,6 @@ export function mountSpiceOwlPanel(container, {
       root.append(fold);
     }
 
-    if (legacyRoot) {
-      const fold = el('details', 'cg-so-fold');
-      fold.append(el('summary', '', '经典分步向导'), legacyRoot);
-      root.append(fold);
-    }
   }
 
   const densityTarget = container.closest?.('.studio-panel-simulation') || container;

@@ -23,49 +23,10 @@ export function circuitFileKind(path){
   return '网表';
 }
 
-export function isDiffLimitError(error){
-  if(!error)return false;
-  if(error.status===413||error.data?.code==='diff_limit')return true;
-  return /diff_limit|exceeds\s+(?:the\s+)?review\s+(?:bounds|limit)/i.test(String(error.message||error));
-}
-
 export function shortFileName(path){
   if(typeof path!=='string')return '';
   const clean=path.replace(/^[ab][\\/]/,'');
   return clean.split(/[\\/]/).pop()||clean;
-}
-
-/**
- * Filter commit history to commits that touch actual schematic/netlist/RNL/Verilog-A sources.
- * Commits touching only README.md, provenance.json, source-bindings.json, ci.json, etc. are hidden by default.
- */
-export function filterCircuitCommits(commits,{includeNonCircuit=false}={}){
-  const list=Array.isArray(commits)?commits:[];
-  const visible=[];
-  let hiddenCount=0;
-  for(const commit of list){
-    if(!commit)continue;
-    if(!Array.isArray(commit.files)){
-      visible.push({...commit,circuitFiles:[]});
-      continue;
-    }
-    const paths=commit.files.map(item=>typeof item==='string'?item:item?.path).filter(Boolean);
-    const circuitFiles=paths.filter(isCircuitSourcePath);
-    if(circuitFiles.length>0){
-      // Prefer schematic/RNL files ahead of simulation copies
-      const sorted=[...circuitFiles].sort((a,b)=>{
-        const sa=/\/schematic\//i.test(a)||RNL_EXT_RE.test(a)?0:1;
-        const sb=/\/schematic\//i.test(b)||RNL_EXT_RE.test(b)?0:1;
-        return sa-sb||a.localeCompare(b);
-      });
-      visible.push({...commit,circuitFiles:sorted});
-    }else if(includeNonCircuit){
-      visible.push({...commit,circuitFiles:[],nonCircuitOnly:true});
-    }else{
-      hiddenCount++;
-    }
-  }
-  return {visible,hiddenCount};
 }
 
 function cleanDiffPath(headerLine){

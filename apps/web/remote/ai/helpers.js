@@ -344,17 +344,6 @@ export function writeStoredThreads(storage, key, threads, viewingThreadId) {
   }
 }
 
-export function buildResumeRecapPrefix(thread) {
-  const history = (thread?.items || []).filter(it => (it.role === 'user' || it.role === 'assistant') && String(it.text || '').trim());
-  if (!history.length) return '';
-  const recent = history.slice(-6).map(it => {
-    const who = it.role === 'user' ? '用户' : '助手';
-    const body = stripContextPrefix(it.text).replace(/\s+/g, ' ').slice(0, 420);
-    return `- ${who}: ${body}`;
-  });
-  return `[续接历史对话「${thread.title}」的最近上下文，请在此基础上继续回答]\n${recent.join('\n')}\n\n`;
-}
-
 const REPORT_EXT_RE = /\.(?:html?|md|markdown|svg|txt)(?:$|[?#])/i;
 
 export function classifyReportLink(rawHref) {

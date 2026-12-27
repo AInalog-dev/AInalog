@@ -9,39 +9,10 @@ import {
 import { readOnboardingPrefs } from './onboarding-prefs.js';
 
 const REPO_URL = 'https://github.com/AInalog-dev/AInalog';
-const PAGES_BASE = 'https://ainalog-dev.github.io/AInalog';
 const SPICEOWL_CLI_SH = 'curl -fsSL https://raw.githubusercontent.com/spiceowl-dev/spiceowl/main/scripts/install-cli.sh | sh';
 const SPICEOWL_CLI_PS1 = 'irm https://raw.githubusercontent.com/spiceowl-dev/spiceowl/main/scripts/install-cli.ps1 | iex';
 const SPICEOWL_SERVER_CMD = `curl -fLO ${SPICEOWL_SERVER_TARBALL_URL} && tar -xzf spiceowl-server-lite.tar.gz && cd spiceowl-server-lite && ./start-server.sh start`;
 const REMOTE_URL_STORAGE_KEY = 'ainalog.remote-server-url.v1';
-
-const UNSAFE_PATH_CHARS = /[\r\n\0`$|;&<>'"]/;
-
-export function sanitizeInstallDir(value, isWindows = false) {
-  const fallback = isWindows ? '%USERPROFILE%\\AInalog' : '~/AInalog';
-  if (typeof value !== 'string') return fallback;
-  const trimmed = value.trim();
-  if (!trimmed || trimmed.length > 260 || UNSAFE_PATH_CHARS.test(trimmed)) return fallback;
-  return trimmed;
-}
-
-export function buildInstallCommand({ isWindows = false, dir = '', autostart = true } = {}) {
-  const cleanDir = sanitizeInstallDir(dir, isWindows);
-  const defaultDir = isWindows ? '%USERPROFILE%\\AInalog' : '~/AInalog';
-  const customDir = cleanDir !== defaultDir;
-  if (isWindows) {
-    const parts = [];
-    if (customDir) parts.push(`$env:CHIPDOCK_DIR='${cleanDir}'`);
-    if (autostart) parts.push(`$env:CHIPDOCK_AUTOSTART='1'`);
-    parts.push(`irm ${PAGES_BASE}/install.ps1 | iex`);
-    return parts.join('; ');
-  }
-  const envs = [];
-  if (customDir) envs.push(`CHIPDOCK_DIR="${cleanDir}"`);
-  if (autostart) envs.push('CHIPDOCK_AUTOSTART=1');
-  const envPrefix = envs.length ? envs.join(' ') + ' ' : '';
-  return `curl -fsSL ${PAGES_BASE}/install.sh | ${envPrefix}bash`;
-}
 
 /** Unified top-bar connection hub reusing SpiceOwl Connector for SSH simulation, Virtuoso import, and ACP AI / MCP. */
 export function mountWorkspaceHub({
@@ -74,7 +45,6 @@ export function mountWorkspaceHub({
   let remoteBusy = false;
   let remoteError = '';
   let detectedEndpoint = '';
-  let detectedKind = 'spiceowl'; // 'spiceowl' | 'legacy'
   let requiredFeature = '';
   let copiedTimer = null;
 
@@ -96,7 +66,6 @@ export function mountWorkspaceHub({
     if (destroyed) return false;
     if (so?.ready) {
       connectorState = 'ready';
-      detectedKind = 'spiceowl';
       detectedEndpoint = so.baseUrl || 'http://127.0.0.1:8765';
       if (dialog?.open) renderDialog();
       return true;
@@ -117,7 +86,6 @@ export function mountWorkspaceHub({
     if (destroyed) return;
     if (res.status === 'ready') {
       connectorState = 'ready';
-      detectedKind = 'spiceowl';
       detectedEndpoint = res.info?.baseUrl || 'http://127.0.0.1:8765';
     } else {
       connectorState = 'missing';
@@ -288,9 +256,7 @@ export function mountWorkspaceHub({
       } else if (connectorState === 'waking') {
         dialog.append(el('p', 'cg-hub-wake-status', '正在通过 spiceowl://start 唤起本机 SpiceOwl Connector… 若浏览器弹出确认框，请点击「允许」。'));
       } else if (connectorState === 'ready') {
-        const label = detectedKind === 'spiceowl'
-          ? `✓ 已检测到本机 SpiceOwl Connector（${detectedEndpoint || 'http://127.0.0.1:8765'}），直接点击下方按钮授权复用。`
-          : `✓ 已检测到本机连接服务（${detectedEndpoint}），点击下方按钮立即完成授权。`;
+        const label = `✓ 已检测到本机 SpiceOwl Connector（${detectedEndpoint || 'http://127.0.0.1:8765'}），直接点击下方按钮授权复用。`;
         dialog.append(el('p', 'cg-hub-wake-status is-ready', label));
       } else if (connectorState === 'missing') {
         const guide = el('div', 'cg-hub-install-guide');
@@ -358,7 +324,7 @@ export function mountWorkspaceHub({
         directAuth.onclick = () => {
           requiredFeature = '';
           dialog.close();
-          void onConnect({ preferredKind: detectedKind, baseUrl: detectedEndpoint });
+          void onConnect({ baseUrl: detectedEndpoint });
         };
         if (connectorState === 'ready') {
           actions.append(directAuth);
@@ -374,15 +340,6 @@ export function mountWorkspaceHub({
           wakeBtn.onclick = () => { void attemptWakeup(); };
           actions.append(wakeBtn, directAuth);
         }
-      }
-      if (anyConnected && typeof onOpenConnections === 'function' && s.hasLegacyNode) {
-        const mcp = el('button', 'cg-hub-primary', '配置 AI / MCP 连接…');
-        mcp.type = 'button';
-        mcp.onclick = () => {
-          dialog.close();
-          void onOpenConnections();
-        };
-        actions.append(mcp);
       }
       if (anyConnected && typeof onDisconnect === 'function') {
         const disc = el('button', 'cg-hub-danger', '断开连接');

@@ -89,15 +89,7 @@ python3 -B tools/workbench/launch.py
 
 AInalog 已通过统一跨平台兼容层（`platform_compat.py`）原生支持 **macOS、Windows 10/11 与 Linux**，并由 `tools/dev/check_structure.py` 静态门禁和 [跨平台自动测试工作流](.github/workflows/cross-platform-ci.yml) 持续保障后续功能不引入平台回归。
 
-macOS / Linux 下用一个命令准备项目 Python 环境、构建网页与插件及 Pages，并执行离线健康检查：
-
-```bash
-python3 -B tools/dev/setup_env.py
-```
-
-脚本初始化并同步官方 `submodules/rnl` 和 `submodules/spiceowl`，按 `contracts/spiceowl-integration.lock.json` 安装固定 commit 的 SpiceOwl `[mcp,adctools]` 与 **ADCToolbox 0.9.3**。优先从已核验的本地 SpiceOwl 子模块导出源码包供 pip 安装，避免重复下载 Git 仓库；重复执行复用匹配的项目环境。浏览器继续使用已编译的 RNL JavaScript/Wasm，普通使用及 Pages 构建不需要 Rust。它不修改全局 Python、不重启已有服务，也不安装 Node、浏览器、Cadence 或 PDK。可先加 `--plan` 查看步骤。解释器选择、失败恢复和可选外链审计见[开发环境说明](docs/dev-environment.md)。
-
-在 macOS、Windows 或 Linux 上运行与 CI 一致的**全功能一键测试工作流**（覆盖跨平台门禁、打包、本机助手、本地开源 `ngspice`/PDK 仿真、电路库 CRUD/分支/PR、AI/MCP 以及前端测试）：
+静态网页直接使用仓库中的 Viewer 资源。本地仿真和 Agent 工具由 SpiceOwl Connector 提供。详见[开发环境说明](docs/dev-environment.md)。
 
 ```bash
 # 全量测试（Windows 下使用 python）
