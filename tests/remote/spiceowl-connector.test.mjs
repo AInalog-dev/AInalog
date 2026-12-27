@@ -661,6 +661,7 @@ test('mapSpiceOwlUiPatchToCoDesign extracts full library_open RNL payload, chipd
         view_name: 'schematic',
         remote_path: '/eda/2026_PIPELINE_28/tb_const_gain_amplifier/schematic',
         support_files: { 'amp.scs': 'subckt amp in out\nends amp\n' },
+        model_bindings: { nch: { kind: 'pdk', port_count: 4, symbol: { library: 'Demo', cell: 'Fet' } } },
         rnl_applied: true,
         rnl_stats: { cells: 1, placed: 12, wires: 18 },
         maestro_applied: true,
@@ -672,6 +673,7 @@ test('mapSpiceOwlUiPatchToCoDesign extracts full library_open RNL payload, chipd
   assert.equal(libPatch?.meta?.import_rnl?.cell_name, 'tb_const_gain_amplifier');
   assert.equal(libPatch?.meta?.import_rnl?.lib_name, '2026_PIPETISAR_RESEARCH4');
   assert.equal(libPatch?.meta?.import_rnl?.rnl_applied, true);
+  assert.equal(libPatch.meta.import_rnl.model_bindings.nch.symbol.cell, 'Fet');
   assert.equal(libPatch?.meta?.import_rnl?.ssh_target, 'thu-qing');
   assert.equal(libPatch.meta.import_rnl.text.split('\n')[1], '// @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4") }');
 

@@ -146,6 +146,7 @@ export function mapSpiceOwlUiPatchToCoDesign(patch) {
             lib_name: libName,
             cell_name: cellName,
             view_name: String(inner.view_name || 'schematic'),
+            model_bindings: inner.model_bindings,
             support_files: inner.support_files && typeof inner.support_files === 'object' ? inner.support_files : {},
             ssh_target: sshTarget || null,
             remote_path: String(inner.remote_path || ''),

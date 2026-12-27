@@ -70,6 +70,7 @@ export function saveImportedSnapshot(project){
       fileName:project.fileName||'circuit.scs',
       text:inputs.netlist_text,
       supportFiles:inputs.support_files,
+      modelBindings:project.modelBindings,
       sshTarget:project.sshTarget||null,
       remotePath:project.remotePath||null,
       fromSchematic:Boolean(project.fromSchematic),
@@ -411,6 +412,11 @@ export function mountImportedLayoutActions({
         ? '当前源码包含 RNL Solver 自动生成的坐标与正交连线，保存后将作为正式单元写入本地 lib/ 并纳入 Git 版本控制。'
         : '将当前导入的网表源码写入本地 lib/ 电路库并纳入 Git 版本控制。';
 
+    const bindingCount=Object.keys(imp.modelBindings||{}).length;
+    if(bindingCount){
+      lead.textContent+=` 将在目标库的 library.json 中合并当前设计使用的模型声明（导入时共 ${bindingCount} 项），保留原有绑定，冲突时停止写入。保存不会自动提交 Git 或验证仿真模型。`;
+    }
+
     const libLabel=document.createElement('label');
     libLabel.className='cg-import-field';
     let libField;
@@ -515,6 +521,7 @@ export function mountImportedLayoutActions({
           description:descInput.value.trim(),
           kind:'circuit',
           content:finalContent,
+          ...(imp.modelBindings?{model_bindings:imp.modelBindings}:{}),
           support_files:Object.fromEntries(Object.entries(dependencies).map(([path,body])=>
             [path,redactCheck?.checked?sanitizeForPublicLibrary(body):body])),
           base_commit:baseCommit,

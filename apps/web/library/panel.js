@@ -774,6 +774,7 @@ export function mountLibraryManager({
         fileName,
         text:res.text,
         supportFiles:res.support_files||{},
+        modelBindings:res.model_bindings||{},
         maestroApplied:Boolean(res.maestro_applied),
         maestroConfig:res.maestro_config||null,
         detectedMaestro:res.detected_maestro||[],

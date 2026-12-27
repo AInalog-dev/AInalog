@@ -17,6 +17,8 @@ import {
 import {autoLayoutNetlist} from '../../apps/web/studio/rnl-autolayout/client.js';
 import {
   hasPrivatePaths,
+  saveImportedSnapshot,
+  loadImportedSnapshot,
   resolveImportedSchematic,
   sanitizeCellId,
   sanitizeForPublicLibrary,
@@ -185,6 +187,28 @@ test('multi-file plain netlist auto-layouts both top-level and included subcircu
   const viewerDoc=core.build({entry:'/top.scs',files:solved.rnlSnapshot,dialect:'spectre'});
   assert.deepEqual(viewerDoc.diagnostics.filter(d=>d.severity==='error'||d.severity==='fatal'),[]);
   assert.ok(viewerDoc.levels.every(lv=>!lv.empty));
+});
+
+test('temporary OA snapshot retains model declarations alongside reachable child files',t=>{
+  const storage=new Map();
+  const previous=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
+  t.after(()=>{
+    if(previous)Object.defineProperty(globalThis,'localStorage',previous);
+    else delete globalThis.localStorage;
+  });
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
+    setItem:(k,v)=>storage.set(k,v),getItem:k=>storage.get(k),
+  }});
+  const text='// SI\nsimulator lang=spectre\ninclude "cells/Stage.scs"\nX0 (a b) Stage\n';
+  const supportFiles={'cells/Stage.scs':'subckt Stage a b\nI0 (a b) nfet_mac\nends Stage\n'};
+  const modelBindings={nfet_mac:{kind:'pdk',port_count:2,symbol:{library:'OA',cell:'Fet',view:'symbol'}}};
+  const source=buildImportedRnlSource({fileName:'tb.scs',text,supportFiles});
+  assert.ok(saveImportedSnapshot({text,entryPath:source.path,rnlSnapshot:source.rawSnapshot,
+    fileName:'tb.scs',fromSchematic:true,modelBindings}));
+  const restored=loadImportedSnapshot();
+  assert.deepEqual(restored.modelBindings,modelBindings);
+  assert.deepEqual(restored.supportFiles,supportFiles);
+  assert.equal(restored.text,text);
 });
 
 test('resolveImportedSchematic NEVER overwrites Virtuoso OA coordinates and preserves authored RNL verbatim',async()=>{
