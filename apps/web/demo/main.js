@@ -1,6 +1,6 @@
 import {createLayout} from '../studio/layout.js';
 import {mountWorkspaceHub} from '../studio/workspace-hub.js';
-import {buildImportedRnlSource,createProjectImporter} from '../studio/project-import.js';
+import {buildImportedRnlSource,createProjectImporter,prepareImportedNetlist} from '../studio/project-import.js';
 import {snapshotActiveSource} from '../studio/source-snapshot.js';
 import {attachSchematicProbeControls} from '../studio/plot-probes.js';
 import {
@@ -1614,6 +1614,7 @@ export async function mountStudio({ui:providedUI}={}) {
     const actionRevision=Number.isInteger(Number(opts?.actionRevision))&&Number(opts.actionRevision)>0?Number(opts.actionRevision):0;
     if(switching)return false;
     if(!skipConfirm&&!await confirmLeave('导入你的电路项目'))return false;
+    payload=prepareImportedNetlist(payload);
     const rnlSource=buildImportedRnlSource(payload);
     ++onboardingWaveEpoch;switching=true;activeLibrary=null;
     stopReference();

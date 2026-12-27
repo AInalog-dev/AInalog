@@ -198,7 +198,52 @@ function buildExternalPdkStubs(text){
 
 /** Build an RNL virtual source object compatible with openSource() and snapshotOnboardingSource(). */
 import {projectSource} from './reference-source.js';
-export function buildImportedRnlSource({entryPath,fileName,text,supportFiles={},rnlSnapshot=null}){
+import {splitMultiCellNetlist} from './netlist-split.js';
+
+/**
+ * Normalize an imported circuit payload before anything reads it.
+ * A SpiceOwl/Virtuoso export can hold many subcircuits in one file; split them
+ * into one file per cell so managed-schematic source and the RNL core accept it.
+ */
+export function prepareImportedNetlist(payload={}){
+  const source=payload&&typeof payload==='object'?payload:{};
+  const fileName=source.fileName||String(source.entryPath||'').split(/[\\/]/).pop()||'imported.scs';
+  const cleanEntry=normalizeRelativePath(source.entryPath||fileName)||normalizeRelativePath(fileName)||'imported.scs';
+  const baseDir=cleanEntry.includes('/')?cleanEntry.slice(0,cleanEntry.lastIndexOf('/')+1):'';
+  const supportFiles={...(source.supportFiles&&typeof source.supportFiles==='object'?source.supportFiles:{})};
+  const snapshot=Object.create(null);
+  if(source.rnlSnapshot&&typeof source.rnlSnapshot==='object'){
+    for(const [k,v] of Object.entries(source.rnlSnapshot)){
+      const norm=String(k).startsWith('/')?String(k):'/'+String(k).replace(/\\/g,'/');
+      snapshot[norm]=v;
+    }
+  }
+  const reserved=[...Object.keys(snapshot)];
+  for(const rel of Object.keys(supportFiles)){
+    const cleanRel=normalizeRelativePath(rel);
+    if(!cleanRel)continue;
+    reserved.push('/'+baseDir+cleanRel,'/'+cleanRel);
+  }
+  const split=splitMultiCellNetlist({
+    text:typeof source.text==='string'?source.text:'',
+    fileName,
+    cellName:source.cellName||'',
+    entryPath:cleanEntry,
+    reservedPaths:reserved,
+  });
+  if(!split.split)return {...source,entryPath:cleanEntry,fileName};
+  snapshot['/'+cleanEntry]=split.entryText;
+  const nextSupportFiles={...supportFiles};
+  for(const file of split.files){
+    snapshot['/'+file.relativePath]=file.text;
+    nextSupportFiles[file.fileName]=file.text;
+  }
+  return {...source,entryPath:cleanEntry,fileName,text:split.entryText,supportFiles:nextSupportFiles,rnlSnapshot:snapshot};
+}
+
+export function buildImportedRnlSource(payload={}){
+  const prepared=prepareImportedNetlist(payload);
+  const {entryPath,fileName,text='',supportFiles={},rnlSnapshot=null}=prepared;
   const cleanEntry=normalizeRelativePath(entryPath||fileName||'imported.scs')||'imported.scs';
   const path='/'+cleanEntry;
   const snapshot=Object.create(null);

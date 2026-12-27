@@ -6,7 +6,7 @@ import {select} from '../vendor/rnl-viewer/selection.js';
 import {uncalledRoots} from '../vendor/rnl-viewer/roots.js';
 import {navigate} from '../vendor/rnl-viewer/navigation.js';
 import {currentSource} from '../vendor/rnl-viewer/open.js';
-import {pathRow} from '../vendor/rnl-viewer/subcircuits.js';
+import {enterHost,pathRow} from '../vendor/rnl-viewer/subcircuits.js';
 import {setPane,setProblems,setSidebarWidth,upright} from '../vendor/rnl-viewer/panels.js';
 import {load,save} from '../vendor/rnl-viewer/util.js';
 import {indexLibraryVerilogAFiles,indexSnapshotVerilogAFiles} from '../library/veriloga.js';
@@ -265,6 +265,12 @@ export function mountSchematicSidebar({
       openVerilogANode(node);
       return;
     }
+    if(node.kind==='defined-elsewhere'&&Number.isInteger(node.host)){
+      void enterHost(node.host,options);
+      onOpenSchematic?.();
+      requestAnimationFrame(()=>renderExplorer());
+      return;
+    }
     if(node.level===null||node.level===undefined||!doc)return;
     const entry=currentSource();
     const steps=(node.steps?.length?node.steps:[{level:node.level,via:null}]).map(step=>({
@@ -406,7 +412,7 @@ export function mountSchematicSidebar({
 
       const labelBtn=el('button',undefined,'cg-exp-node-btn');
       labelBtn.type='button';
-      const isInstanceNode=node.kind==='instance'||node.kind==='undefined'||node.kind==='veriloga';
+      const isInstanceNode=node.kind==='instance'||node.kind==='defined-elsewhere'||node.kind==='undefined'||node.kind==='veriloga';
       if(node.kind==='top'){
         labelBtn.append(el('span',node.title,'cg-exp-inst'),el('span','顶层','cg-exp-tag is-top'));
         labelBtn.title=`顶层原理图：${node.title}`;
@@ -421,6 +427,9 @@ export function mountSchematicSidebar({
         if(node.kind==='veriloga'){
           labelBtn.append(el('span','VA','cg-exp-tag is-va'));
           labelBtn.title=`单击居中并选中 ${node.instance} (${node.veriloga?.moduleName||node.master})；双击查看 Verilog-A 模型`;
+        }else if(node.kind==='defined-elsewhere'){
+          labelBtn.append(el('span','子电路','cg-exp-tag is-top'));
+          labelBtn.title=`单击居中并选中 ${node.instance}${node.master?` (${node.master})`:''}；双击打开子电路`;
         }else if(node.kind==='undefined'){
           labelBtn.append(el('span','外部','cg-exp-tag is-muted'));
           labelBtn.title=`单击居中并选中 ${node.instance}${node.master?` (${node.master})`:''}`;
@@ -436,10 +445,10 @@ export function mountSchematicSidebar({
       }
       if(isInstanceNode){
         labelBtn.addEventListener('click',event=>{
-          if((node.kind==='instance'||node.kind==='veriloga')&&event.detail>1)return;
+          if((node.kind==='instance'||node.kind==='defined-elsewhere'||node.kind==='veriloga')&&event.detail>1)return;
           focusInstanceNode(node);
         });
-        if(node.kind==='instance'){
+        if(node.kind==='instance'||node.kind==='defined-elsewhere'){
           labelBtn.addEventListener('dblclick',event=>{
             event.preventDefault();
             navigateToNode(node,{newWindow:event.shiftKey});

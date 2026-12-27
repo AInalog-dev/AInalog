@@ -682,6 +682,57 @@ test('classifyCanvasDoubleClick routes edit/probe, subcircuit, Verilog-A, non-de
   assert.deepEqual(run({x:25,y:75}),{action:'swallow',reason:'blank'});
 });
 
+test('classifyCanvasDoubleClick descends into subcircuits defined in another file via FileChild.host',()=>{
+  const doc={
+    files:[
+      {path:'/top.scs',text:'I0 (a b) SUB\nM0 (a b 0 0) nch\nXVA (a b) VA_MOD\nIEXT (a b) missing\n'},
+      {path:'/sub.scs',text:'subckt SUB a b\nends SUB\n'},
+    ],
+    levels:[
+      {
+        host:0,
+        kind:'file',
+        title:'top',
+        hits:[],
+        children:[
+          {instance:'I0',master:'SUB',level:null,host:1},
+          {instance:'M0',master:'nch',level:null},
+          {instance:'XVA',master:'VA_MOD',level:null,host:5},
+          {instance:'IEXT',master:'missing',level:null},
+        ],
+      },
+      {host:1,kind:'subckt',title:'SUB',hits:[],children:[]},
+    ],
+    objects:[
+      {kind:'instance',name:'I0',level:0,opens:null,lines:[0,1,1]},
+      {kind:'instance',name:'M0',level:0,opens:null,lines:[0,2,2]},
+      {kind:'instance',name:'XVA',level:0,opens:null,lines:[0,3,3]},
+      {kind:'instance',name:'IEXT',level:0,opens:null,lines:[0,4,4]},
+    ],
+    spans:[],
+  };
+  const view={x:0,y:0,k:1};
+  const run=(objectIndex,via='box')=>classifyCanvasDoubleClick({
+    doc,
+    levelIndex:0,
+    view,
+    point:{x:0,y:0},
+    boxAt:via==='box'?()=>({objects:[objectIndex]}):null,
+    hitsAt:via==='label'?()=>({hits:[{kind:'label',objects:[objectIndex]}]}):null,
+    isVerilogAInstance:k=>k===2,
+  });
+
+  // A subcircuit defined in an included file has opens:null but a FileChild.host target.
+  assert.deepEqual(run(0),{action:'descend',objectIndex:0,via:'box'});
+  assert.deepEqual(run(0,'label'),{action:'descend',objectIndex:0,via:'label'});
+  // Primitive/symbol-only instance without a local or external definition still opens source.
+  assert.equal(run(1).action,'source');
+  // Verilog-A behavior still yields to the Verilog-A viewer even when its module is in another file.
+  assert.deepEqual(run(2),{action:'veriloga',objectIndex:2,via:'box'});
+  // An unresolved master (no host) must not be mistaken for a cross-file subcircuit.
+  assert.equal(run(3).action,'source');
+});
+
 test('computeSourceSelection, computeTextareaScrollTop, and formatSourceLocationBadge handle CRLF, multiline, and fallback matching',()=>{
   const crlfText='simulator lang=spectre\r\n// comment\r\nM1 (d g s b) nch \\\r\n  w=1u l=100n\r\nR0 (a b) resistor r=1k\r\n';
   const norm=crlfText.replace(/\r\n?/g,'\n');

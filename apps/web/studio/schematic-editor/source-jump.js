@@ -10,6 +10,27 @@ function defaultOpens(doc, objIndex) {
 }
 
 /**
+ * In a single-file view of a multi-file document, a subcircuit defined in another file has
+ * `opens === null` and its child entry carries the outline `host` index instead.
+ * Treat those instances as descendable, matching RNL's own `definedElsewhere`/`canOpen` logic.
+ */
+function hasExternalDefinition(doc, obj, levelIndex = 0) {
+  if (!doc || !obj || obj.kind !== 'instance') return false;
+  if (obj.opens !== null && obj.opens !== undefined) return false;
+  const levels = Array.isArray(doc.levels) ? doc.levels : [];
+  const level = levels.find((entry) => entry && entry.host === obj.level) || levels[levelIndex];
+  const child = Array.isArray(level?.children)
+    ? level.children.find((entry) => entry && entry.instance === obj.name)
+    : null;
+  return Boolean(
+    child
+    && (child.level === null || child.level === undefined)
+    && child.host !== null
+    && child.host !== undefined,
+  );
+}
+
+/**
  * Resolve the declaring file index and 1-based line range for an RNL instance object.
  * Handles cross-file top-level `include` where `obj.lines[0]` differs from the active level's file.
  */
@@ -152,7 +173,8 @@ export function formatSourceLocationBadge(location) {
 /**
  * Classify a schematic `#canvas` double-click according to AInalog's interaction priorities:
  * 1. Active edit tool (`W/I/M/L`) or probe mode (or post-tool cooldown) -> swallow (no fit, no dialog).
- * 2. Descendable subcircuit (`opens(k) !== null`) -> descend (box passes through; label/near-edge descends directly).
+ * 2. Descendable subcircuit (`opens(k) !== null`, or defined in another file via `Child.host`) -> descend
+ *    (box passes through; label/near-edge descends directly).
  * 3. Verilog-A behavioral instance -> yield to Verilog-A code jump.
  * 4. Any other non-descendable instance -> select instance and open source editor at its declaration line.
  * 5. Blank canvas or non-instance hits (wires, pins, net labels, virtual usages) -> swallow (disable upstream fit()).
@@ -177,6 +199,8 @@ export function classifyCanvasDoubleClick({
   if (!doc || !level || !view || !point) return { action: 'swallow', reason: 'empty' };
 
   const getOpens = (k) => (typeof opens === 'function' ? opens(k) : defaultOpens(doc, k));
+  const isVerilogA = (k) => typeof isVerilogAInstance === 'function' && isVerilogAInstance(k);
+  const isCrossFile = (k) => hasExternalDefinition(doc, doc.objects?.[k], levelIndex);
 
   const classifyObjects = (objectIds, via) => {
     if (!Array.isArray(objectIds) || !objectIds.length) return null;
@@ -184,11 +208,15 @@ export function classifyCanvasDoubleClick({
       if (getOpens(k) !== null) return { action: 'descend', objectIndex: k, via };
     }
     for (const k of objectIds) {
+      if (isCrossFile(k) && !isVerilogA(k)) return { action: 'descend', objectIndex: k, via };
+    }
+    for (const k of objectIds) {
       const obj = doc.objects?.[k];
       if (!obj || obj.kind !== 'instance') continue;
-      if (typeof isVerilogAInstance === 'function' && isVerilogAInstance(k)) {
+      if (isVerilogA(k)) {
         return { action: 'veriloga', objectIndex: k, via };
       }
+      if (isCrossFile(k)) return { action: 'descend', objectIndex: k, via };
       return {
         action: 'source',
         objectIndex: k,

@@ -53,6 +53,8 @@ export function buildCircuitHierarchyTree(doc,{uncalled=[],resolveVerilogA=null}
       };
       if(entry.level===null||entry.level===undefined){
         const va=typeof resolveVerilogA==='function'?resolveVerilogA(entry.master):null;
+        const host=Number.isInteger(entry.host)?entry.host:null;
+        const elsewhere=!va&&host!==null;
         children.push({
           pathKey:childKey,
           level:null,
@@ -60,8 +62,9 @@ export function buildCircuitHierarchyTree(doc,{uncalled=[],resolveVerilogA=null}
           instance:entry.instance||'',
           master:entry.master||'',
           title:entry.instance||entry.master||'unknown',
-          kind:va?'veriloga':'undefined',
+          kind:va?'veriloga':(elsewhere?'defined-elsewhere':'undefined'),
           veriloga:va||null,
+          host:elsewhere?host:null,
           cycle:false,
           steps:[],
           ...childParent,
@@ -72,7 +75,7 @@ export function buildCircuitHierarchyTree(doc,{uncalled=[],resolveVerilogA=null}
         children.push(buildNode(entry.level,childKey,depth+1,entry,nextSteps,nextAncestors,childParent));
       }
     });
-    const definedChildCount=children.filter(c=>c.level!==null||c.kind==='veriloga').length;
+    const definedChildCount=children.filter(c=>c.level!==null||c.kind==='veriloga'||c.kind==='defined-elsewhere').length;
     return {
       pathKey,
       level:levelIndex,

@@ -13,6 +13,7 @@ import {
   hasAuthoredRnlGeometry,
   needsAutoLayout,
 } from './rnl-autolayout/prepare.js';
+import {avoidSharedSubcircuitCellId} from './netlist-split.js';
 
 const STORAGE_KEY='chipdock.lastImportedProject.v1';
 const MAX_PERSISTED_BYTES=768*1024;
@@ -437,7 +438,10 @@ export function mountImportedLayoutActions({
     cellLabel.append(Object.assign(document.createElement('span'),{textContent:'单元 ID（英文字母、数字、下划线或短横线）'}));
     const cellInput=document.createElement('input');
     cellInput.type='text';
-    cellInput.value=sanitizeCellId(imp.cellName||imp.name||imp.fileName);
+    cellInput.value=avoidSharedSubcircuitCellId(
+      sanitizeCellId(imp.cellName||imp.name||imp.fileName),
+      dependencies,
+    );
     cellInput.required=true;
     cellLabel.append(cellInput);
 
