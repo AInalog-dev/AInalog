@@ -372,6 +372,7 @@ export function buildChipDockContextPrefix(active, wbCtx = null) {
   if (ref) {
     const {library_id,cell_id,view_id,branch,base_commit,workspace_revision,design_sha256} = ref;
     lines.push('受管工作树快照 ' + JSON.stringify({library_id,cell_id,view_id,branch,base_commit,workspace_revision,design_sha256}));
+    lines.push('首次登记 PDK 或标准单元时，指定 OA 库 find_symbol，再 inspect_symbol 核实身份、端序、边框和引脚坐标。register_model_symbols 后回读工作树，布局走线前逐个网表执行 sync_pdk_symbols，检查回执并按实际几何布局。禁止自动猜测映射或覆盖已有布局。');
     lines.push('操作前用 read_state 和 workspace_status 核对磁盘草稿。画布编辑取活动 read_source 原文双哈希，apply_changes 取 read_design 的库身份。共享定义改一次，查 impact。');
   }
   const vars = Array.isArray(wbCtx?.designVariables) ? wbCtx.designVariables : [];

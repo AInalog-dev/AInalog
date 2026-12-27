@@ -1,6 +1,6 @@
 // The paired SpiceOwl Connector owns its credential. This bridge accepts only finite local library operations.
-const reads = new Set(['capability', 'catalog', 'describe', 'read_design','read_source', 'read_file', 'receipt', 'branches','workspace_status','history','impact','diff','commit_preview','restore_preview','delete_preview','preview_unregistered']);
-const writes = new Set(['save_design','apply_changes','commit','restore','register_cell','rename_cell','switch_branch','create_branch',
+const reads = new Set(['find_symbol','inspect_symbol','capability', 'catalog', 'describe', 'read_design','read_source', 'read_file', 'receipt', 'branches','workspace_status','history','impact','diff','commit_preview','restore_preview','delete_preview','preview_unregistered']);
+const writes = new Set(['register_model_symbols','sync_pdk_symbols','save_design','apply_changes','commit','restore','register_cell','rename_cell','switch_branch','create_branch',
   'delete_view','delete_cell','delete_library','restore_checkpoint','submit_pr','run_tb_ci','create_library', 'create_cell', 'clone_cell', 'create_view']);
 const complete = result => ['complete', 'completed', 'succeeded'].includes(result?.state || result?.status);
 
@@ -44,7 +44,7 @@ export function createLibraryBridge({ prefix = '/api/library' } = {}) {
         idempotency_key: args.idempotency_key,
       };
       sentKeys.set(args.idempotency_key, record);
-      const result = await transport.request(`${prefix}/execute`, { method: 'POST', body: args });
+      const result = await transport.request(`${prefix}/execute`, { method: 'POST', body: args, ...(args.operation==='sync_pdk_symbols'?{timeout:110000}:{}) });
       if (generation !== epoch) {
         throw Object.assign(Error('连接已变化，请使用原请求键核对结果。'), { data: { code: 'transport_unknown' } });
       }
@@ -55,7 +55,7 @@ export function createLibraryBridge({ prefix = '/api/library' } = {}) {
       return result;
     }
     if (!reads.has(operation)) throw Error('不支持的电路库读操作。');
-    const result = await transport.request(`${prefix}/read`, { method: 'POST', body: { operation, args } });
+    const result = await transport.request(`${prefix}/read`, { method: 'POST', body: { operation, args }, ...(['find_symbol','inspect_symbol'].includes(operation)?{timeout:110000}:{}) });
     if (generation !== epoch) throw Error('连接已变化，旧响应已丢弃。');
     if (operation === 'receipt' && complete(result)) {
       const record = sentKeys.get(args.idempotency_key);
