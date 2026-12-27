@@ -282,27 +282,28 @@ export function mountSchematicLiveOverlay(canvasHost, { getViewer = null } = {})
     // Compute median symbol size for zoom-aware density protection
     const symWidths = [...anchors.instances.values()].map(v => v.rect.w).filter(w => w > 0).sort((a, b) => a - b);
     const medianSymW = symWidths.length ? symWidths[Math.floor(symWidths.length / 2)] : 60;
-    if (medianSymW < 10) {
-      dcLayer.hidden = true;
-      renderAnnotations();
-      return;
-    }
-    const ultraCompact = medianSymW < 30;
+    const ultraCompact = medianSymW < 30 && !dcConfig.showAll;
     const placed = [];
+    const overlaps = rect => !dcConfig.showAll && placed.some(p =>
+      rect.x < p.x + p.w && p.x < rect.x + rect.w &&
+      rect.y < p.y + p.h && p.y < rect.y + rect.h);
 
     // 1. Pin DC Node Voltage badges right next to net labels / wires
     if (dcConfig.showNodes && Array.isArray(dcData.nodes)) {
       for (const node of dcData.nodes) {
         const anchor = anchors.nets.get(String(node.name || '').toLowerCase());
-        if (!anchor) continue;
+        if (!anchor || (node.qualified && anchor.name !== node.name)) continue;
         const x = offsetX + anchor.x;
         const y = offsetY + anchor.y;
         if (x < -40 || y < -24 || x > vpW + 40 || y > vpH + 24) continue;
 
+        const estW = Math.max(44, node.formatted.length * 6.4 + 12);
+        const bounds = { x: x - estW / 2, y, w: estW, h: 17 };
+        if (overlaps(bounds)) continue;
         const tag = doc.createElement('div');
         tag.className = 'cd-dc-node-tag';
         tag.dataset.net = node.name;
-        tag.title = `DC 节点电压 · V(${node.name}) = ${node.formatted}`;
+        tag.title = `DC 节点电压 · V(${node.qualified || node.name}) = ${node.formatted}`;
         const val = doc.createElement('span');
         val.className = 'cd-dc-node-val';
         val.textContent = node.formatted;
@@ -311,19 +312,18 @@ export function mountSchematicLiveOverlay(canvasHost, { getViewer = null } = {})
         tag.style.top = `${Math.round(y)}px`;
         dcLayer.append(tag);
 
-        const estW = Math.max(44, node.formatted.length * 6.4 + 12);
-        placed.push({ x: x - estW / 2, y, w: estW, h: 17 });
+        placed.push(bounds);
         placedInPlaceCount++;
       }
     }
 
     // 2. Pin Device DC Operating Point callouts next to MOSFET / active symbols
-    if (Array.isArray(dcData.devices) && medianSymW >= 14) {
+    if (Array.isArray(dcData.devices)) {
       for (const dev of dcData.devices) {
         const callout = formatDeviceCallout(dev, dcConfig, { ultraCompact });
         if (!callout) continue;
         const inst = anchors.instances.get(String(dev.id || '').toLowerCase());
-        if (!inst) continue;
+        if (!inst || (dev.qualified && inst.name !== dev.id)) continue;
 
         // Estimate card box size cleanly before placement for collision avoidance
         const longest = Math.max(
@@ -348,11 +348,13 @@ export function mountSchematicLiveOverlay(canvasHost, { getViewer = null } = {})
           placed,
           obstacles: anchors.obstacles.map(o => ({ x: offsetX + o.x, y: offsetY + o.y, w: o.w, h: o.h })),
         });
+        if (overlaps(slot)) continue;
         placed.push({ x: slot.x, y: slot.y, w: slot.w, h: slot.h });
 
         const card = doc.createElement('div');
         card.className = `cd-dc-dev-card is-${callout.status}` + (ultraCompact ? ' is-micro' : '');
         card.dataset.device = dev.id;
+        if (dev.qualified) card.title = dev.qualified;
         card.style.left = `${Math.round(slot.x)}px`;
         card.style.top = `${Math.round(slot.y)}px`;
 

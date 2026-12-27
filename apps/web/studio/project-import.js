@@ -123,40 +123,6 @@ export function selectImportEntry({filesByPath,entryPath,projectName=''}){
   };
 }
 
-export const SPICEOWL_ENTRY_SCHEMA='spiceowl.circuitgit-entry.v1';
-
-/** Build a shared CircuitGit -> SpiceOwl entry payload so SpiceOwl reuses CircuitGit's active project directly. */
-export function buildSpiceOwlEntryPayload({
-  projectId='',projectName='',libraryId='',libraryName='',cellId='',cellName='',
-  viewId='netlist',entryPath='',fileName='',netlistText='',supportFiles={},
-  simulator='spectre',sourceCommit=null,sshTarget='',remotePath='',remoteDir='',
-  maestroConfig=null,
-  returnUrl=typeof window!=='undefined'?window.location.href:'',
-}={}){
-  const cleanFile=fileName||String(entryPath||'').split('/').pop()||'circuitgit_entry.scs';
-  return {
-    schema:SPICEOWL_ENTRY_SCHEMA,
-    source:'circuitgit',
-    ...(projectId?{project_id:projectId}:{}),
-    ...(projectName?{project_name:projectName}:{}),
-    ...(libraryId?{library_id:libraryId}:{}),
-    ...(libraryName?{library_name:libraryName}:{}),
-    ...(cellId?{cell_id:cellId}:{}),
-    ...(cellName?{cell_name:cellName}:{}),
-    ...(viewId?{view_id:viewId}:{}),
-    ...(entryPath?{entry_path:entryPath}:{}),
-    file_name:cleanFile,
-    netlist_text:String(netlistText||''),
-    support_files:supportFiles&&typeof supportFiles==='object'?{...supportFiles}:{},
-    simulator:simulator==='ngspice'?'ngspice':'spectre',
-    ...(sourceCommit?{source_commit:sourceCommit}:{}),
-    ...(sshTarget?{ssh_target:sshTarget}:{}),
-    ...(remotePath?{remote_path:remotePath}:{}),
-    ...(remoteDir?{remote_dir:remoteDir}:{}),
-    ...(maestroConfig&&typeof maestroConfig==='object'?{maestro_config:maestroConfig}:{}),
-    ...(returnUrl&&/^https?:\/\//i.test(returnUrl)?{return_url:returnUrl}:{}),
-  };
-}
 
 const WIN_DRIVE_PATH_RE=/^[A-Za-z]:[\\/]/;
 const WIN_UNC_PATH_RE=/^\\\\[^\\/\s]+[\\/][^\\/\s]+/;

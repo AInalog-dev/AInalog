@@ -130,15 +130,7 @@ Application source was extracted from the working IC on GitHub project. Reviewed
 
 AInalog natively supports **macOS, Windows 10/11, and Linux** through a shared zero-dependency OS compatibility layer (`platform_compat.py`) enforced by `tools/dev/check_structure.py` and verified by [Cross-Platform CI](.github/workflows/cross-platform-ci.yml).
 
-On macOS or Linux, prepare the project Python environment, build the web/plugin and Pages packages, and run offline health checks with one command:
-
-```bash
-python3 -B tools/dev/setup_env.py
-```
-
-Setup synchronizes the official RNL and SpiceOwl submodules, then installs the exact SpiceOwl commit in `contracts/spiceowl-integration.lock.json` with its `mcp,adctools` extras and **ADCToolbox 0.9.3**. A verified local SpiceOwl source archive avoids a second Git download by pip. Matching project environments are reused; global Python packages and active services are unchanged. Browser and Pages builds use the checked-in RNL JavaScript/Wasm and do not require Rust or initialized submodules. Node, browsers, Cadence and PDKs are not installed. Use `--plan` to inspect the steps without running them. See the [developer environment guide](docs/dev-environment.md) for interpreter selection, recovery and optional external-link audits.
-
-Run the unified cross-platform test suite locally on macOS, Windows, or Linux (covers architecture/cross-platform guards, packaging, browser helper, local `ngspice`/open-PDK simulation, library CRUD/branches/PRs, AI/MCP, and Node.js frontend tests):
+The web build uses Python and the checked-in Viewer assets. For local simulation and Agent tools, connect to SpiceOwl. See the [developer environment guide](docs/dev-environment.md).
 
 ```bash
 # Full matrix (use `python` on Windows)
@@ -156,7 +148,6 @@ python3 -B tools/dev/check_structure.py
 python3 -B tools/dev/check_links.py
 node --test tests/demo/*.test.mjs tests/context/*.test.mjs tests/waveforms/*.test.mjs
 node --test tests/remote/*.test.mjs
-python3 -B tests/remote/test_node.py
 ```
 
 Edit source under `apps/` and `modules/`; `web/`, `site/`, and `dist/` are generated. Pushing `main` rebuilds and deploys the Pages demo using [GitHub Actions](.github/workflows/pages.yml).

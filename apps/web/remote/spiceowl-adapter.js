@@ -1,9 +1,3 @@
-/**
- * Browser adapter connecting modules/simulation/spiceowl-panel.js to:
- * 1. Direct SpiceOwl Connector (127.0.0.1:8765 / fallback ports) — preferred default
- *    for ChipDock Web so users reuse their single SpiceOwl Connector.
- * 2. Local Studio same-origin gateway (:8766) or legacy paired onboarding connector (:8767).
- */
 
 const ACTIVE_RUN_STATUSES = new Set(['prepared', 'staged', 'submitted', 'queued', 'running', 'collecting']);
 
@@ -157,8 +151,6 @@ export function normalizeSpiceOwlWaveformCatalog(runId, idx) {
 }
 
 export function createSpiceOwlAdapter({
-  gateway = null,
-  onboarding = null,
   spiceowlConnector = null,
   win = globalThis.window,
 } = {}) {
@@ -167,11 +159,7 @@ export function createSpiceOwlAdapter({
 
   const directClient = () => spiceowlConnector?.getClient?.() || null;
 
-  const isConnected = () => {
-    if (directClient()) return true;
-    if (gateway) return true;
-    return Boolean(onboarding?.getState?.().connected);
-  };
+  const isConnected = () => Boolean(directClient());
 
   function directEmbedUrl(baseUrl, page = 'direct') {
     const u = new URL(baseUrl);
@@ -182,23 +170,12 @@ export function createSpiceOwlAdapter({
     return u.href;
   }
 
-  async function callLegacy(subpath, { method = 'GET', body, timeout = 30000 } = {}) {
-    if (gateway) {
-      return gateway.request('/spiceowl/embed/' + subpath, { method, body, timeout });
-    }
-    if (!onboarding || typeof onboarding.requestSpiceOwl !== 'function') {
-      throw Error('请先连接本机 SpiceOwl Connector。');
-    }
-    return onboarding.requestSpiceOwl(subpath, { method, body, timeout });
-  }
-
   const notifyListeners = () => {
     const state = { connected: isConnected(), direct: Boolean(directClient()) };
     for (const fn of listeners) {
       try { fn(state); } catch {}
     }
   };
-  const offOnboarding = onboarding?.subscribe?.(notifyListeners);
   const offConnector = spiceowlConnector?.subscribe?.(notifyListeners);
 
   return Object.freeze({
@@ -208,130 +185,118 @@ export function createSpiceOwlAdapter({
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
-    async status({ start = false } = {}) {
+    async status() {
       const client = directClient();
-      if (client) {
-        return {
-          schema: 'circuitgit.spiceowl-embed-status.v1',
-          available: true,
-          running: true,
-          version: client.version || '',
-          origin: client.baseUrl,
-          standalone_url: client.baseUrl,
-          url: directEmbedUrl(client.baseUrl, 'direct'),
-          direct_connector: true,
-        };
-      }
-      const q = new URLSearchParams();
-      if (start) q.set('start', '1');
-      if (parentOrigin()) q.set('parent_origin', parentOrigin());
-      const qs = q.toString();
-      return callLegacy('status' + (qs ? '?' + qs : ''), { method: 'GET', timeout: 30000 });
+      if (!client) throw Error('请先连接本机 SpiceOwl Connector。');
+      return {
+        schema: 'circuitgit.spiceowl-embed-status.v1',
+        available: true,
+        running: true,
+        version: client.version || '',
+        origin: client.baseUrl,
+        standalone_url: client.baseUrl,
+        url: directEmbedUrl(client.baseUrl, 'direct'),
+        direct_connector: true,
+      };
     },
     async summary() {
       const client = directClient();
-      if (client) {
-        const [hostsRes, runsRes, wizRes, watchEvRes, watchScriptRes, entryRes] = await Promise.all([
-          client.request('/api/hosts', { timeout: 15000 }).catch(() => null),
-          client.request('/api/direct/runs', { timeout: 15000 }).catch(() => null),
-          client.request('/api/wizard/status', { timeout: 15000 }).catch(() => null),
-          client.request('/api/direct/watch-events', { timeout: 15000 }).catch(() => null),
-          client.request('/api/direct/watch-script', { timeout: 15000 }).catch(() => null),
-          client.request('/api/library/circuitgit-entry', { timeout: 15000 }).catch(() => null),
-        ]);
-        const rawHosts = Array.isArray(hostsRes?.hosts) ? hostsRes.hosts : Array.isArray(hostsRes) ? hostsRes : [];
-        const hosts = rawHosts.map(sanitizeHost);
-        const rawRuns = Array.isArray(runsRes?.runs) ? runsRes.runs : Array.isArray(runsRes) ? runsRes : [];
-        const runs = rawRuns.map(summarizeRun);
-        const aliases = Array.isArray(wizRes?.ssh_aliases) ? wizRes.ssh_aliases : [];
-        const watchEvents = Array.isArray(watchEvRes?.events) ? watchEvRes.events : [];
-        const watchScript = watchScriptRes?.script && typeof watchScriptRes.script === 'object'
-          ? watchScriptRes.script
-          : (watchScriptRes && typeof watchScriptRes === 'object' ? watchScriptRes : {});
-        const watchCfg = watchScript.config && typeof watchScript.config === 'object' ? watchScript.config : {};
-        const watchEnabled = watchCfg.enabled !== undefined
-          ? Boolean(watchCfg.enabled)
-          : Boolean(watchEvRes?.policy?.enabled);
-        const unreadEvents = watchEvents.filter(ev => ev && ['pending', 'unread', 'open', 'new'].includes(String(ev.state || '').toLowerCase())).length;
-        const entry = entryRes?.active && entryRes.entry ? entryRes.entry : null;
-        return {
-          schema: 'circuitgit.spiceowl-embed-summary.v1',
-          available: true,
-          running: true,
-          direct_connector: true,
-          version: client.version || '',
-          origin: client.baseUrl,
-          standalone_url: client.baseUrl,
-          url: directEmbedUrl(client.baseUrl, 'direct'),
-          hosts,
-          hosts_count: hosts.length,
-          ssh_aliases: aliases,
-          ssh_alias_count: aliases.length,
-          runs: runs.slice(0, 12),
-          total_runs_count: runs.length,
-          active_runs_count: runs.filter(r => r.active).length,
-          watch: {
-            enabled: watchEnabled,
-            unread_events: unreadEvents,
-            total_events: watchEvents.length,
-            script_sha256: watchScript.sha256 || null,
-            rules_count: Array.isArray(watchScript.rules) ? watchScript.rules.length : 0,
-            config: watchCfg,
-            recent_events: watchEvents.slice(0, 5).map(ev => ({
-              event_id: ev?.event_id,
-              run_id: ev?.run_id,
-              state: ev?.state,
-              kind: ev?.kind || ev?.anomaly_kind,
-              summary: ev?.summary || ev?.message,
-              created_at: ev?.created_at,
-            })),
-          },
-          circuitgit_entry: entry ? {
-            label: entry.cell_name || entry.project_name || entry.file_name || '',
-            project_name: entry.project_name || '',
-            library_name: entry.library_name || '',
-            cell_name: entry.cell_name || '',
-            file_name: entry.file_name || '',
-          } : null,
-        };
-      }
-      const q = new URLSearchParams();
-      if (parentOrigin()) q.set('parent_origin', parentOrigin());
-      const qs = q.toString();
-      return callLegacy('summary' + (qs ? '?' + qs : ''), { method: 'GET', timeout: 30000 });
+      if (!client) throw Error('请先连接本机 SpiceOwl Connector。');
+      const sections = [
+        ['主机', '/api/hosts'], ['仿真记录', '/api/direct/runs'],
+        ['SSH 配置', '/api/wizard/status'], ['值守事件', '/api/direct/watch-events'],
+        ['值守配置', '/api/direct/watch-script'], ['当前电路', '/api/library/circuitgit-entry'],
+      ];
+      const results = await Promise.allSettled(sections.map(async ([, path]) =>
+        client.request(path, { timeout: 15000 })));
+      const unavailable = sections.filter((_, i) => results[i].status === 'rejected').map(([name]) => name);
+      if (unavailable.length === sections.length) throw Error('SpiceOwl 状态读取全部失败，请检查连接。');
+      const [hostsRes, runsRes, wizRes, watchEvRes, watchScriptRes, entryRes] = results.map(r => r.value);
+      const rawHosts = Array.isArray(hostsRes?.hosts) ? hostsRes.hosts : Array.isArray(hostsRes) ? hostsRes : [];
+      const hosts = rawHosts.map(sanitizeHost);
+      const rawRuns = Array.isArray(runsRes?.runs) ? runsRes.runs : Array.isArray(runsRes) ? runsRes : [];
+      const runs = rawRuns.map(summarizeRun);
+      const aliases = Array.isArray(wizRes?.ssh_aliases) ? wizRes.ssh_aliases : [];
+      const watchEvents = Array.isArray(watchEvRes?.events) ? watchEvRes.events : [];
+      const watchScript = watchScriptRes?.script && typeof watchScriptRes.script === 'object'
+        ? watchScriptRes.script
+        : (watchScriptRes && typeof watchScriptRes === 'object' ? watchScriptRes : {});
+      const watchCfg = watchScript.config && typeof watchScript.config === 'object' ? watchScript.config : {};
+      const watchEnabled = watchCfg.enabled !== undefined
+        ? Boolean(watchCfg.enabled)
+        : Boolean(watchEvRes?.policy?.enabled);
+      const unreadEvents = watchEvents.filter(ev => ev && ['pending', 'unread', 'open', 'new'].includes(String(ev.state || '').toLowerCase())).length;
+      const entry = entryRes?.active && entryRes.entry ? entryRes.entry : null;
+      return {
+        schema: 'circuitgit.spiceowl-embed-summary.v1',
+        unavailable,
+        available: true,
+        running: true,
+        direct_connector: true,
+        version: client.version || '',
+        origin: client.baseUrl,
+        standalone_url: client.baseUrl,
+        url: directEmbedUrl(client.baseUrl, 'direct'),
+        hosts,
+        hosts_count: hosts.length,
+        ssh_aliases: aliases,
+        ssh_alias_count: aliases.length,
+        runs: runs.slice(0, 12),
+        total_runs_count: runs.length,
+        active_runs_count: runs.filter(r => r.active).length,
+        watch: {
+          enabled: watchEnabled,
+          unread_events: unreadEvents,
+          total_events: watchEvents.length,
+          script_sha256: watchScript.sha256 || null,
+          rules_count: Array.isArray(watchScript.rules) ? watchScript.rules.length : 0,
+          config: watchCfg,
+          recent_events: watchEvents.slice(0, 5).map(ev => ({
+            event_id: ev?.event_id,
+            run_id: ev?.run_id,
+            state: ev?.state,
+            kind: ev?.kind || ev?.anomaly_kind,
+            summary: ev?.summary || ev?.message,
+            created_at: ev?.created_at,
+          })),
+        },
+        circuitgit_entry: entry ? {
+          label: entry.cell_name || entry.project_name || entry.file_name || '',
+          project_name: entry.project_name || '',
+          library_name: entry.library_name || '',
+          cell_name: entry.cell_name || '',
+          file_name: entry.file_name || '',
+        } : null,
+      };
     },
     async syncCircuit(payload) {
       const client = directClient();
-      if (client) {
-        const body = {
-          schema: 'spiceowl.circuitgit-entry.v1',
-          source: 'circuitgit',
-          ...(payload || {}),
-        };
-        delete body.parent_origin;
-        if(body.workspace_ref){delete body.netlist_text;delete body.support_files;}
-        if (!body.netlist_text && typeof body.text === 'string') {
-          body.netlist_text = body.text;
-          delete body.text;
-        }
-        const res = await client.request('/api/library/circuitgit-entry', { method: 'POST', body, timeout: 30000 });
-        const entry = res?.entry || body;
-        return {
-          schema: 'circuitgit.spiceowl-sync-circuit.v1',
-          active: true,
-          entry: {
-            label: entry.cell_name || entry.project_name || entry.file_name || '',
-            project_name: entry.project_name || '',
-            library_name: entry.library_name || '',
-            cell_name: entry.cell_name || '',
-            file_name: entry.file_name || '',
-          },
-          url: directEmbedUrl(client.baseUrl, 'direct'),
-        };
+      if (!client) throw Error('请先连接本机 SpiceOwl Connector。');
+      const body = {
+        schema: 'spiceowl.circuitgit-entry.v1',
+        source: 'circuitgit',
+        ...(payload || {}),
+      };
+      delete body.parent_origin;
+      if(body.workspace_ref){delete body.netlist_text;delete body.support_files;}
+      if (!body.netlist_text && typeof body.text === 'string') {
+        body.netlist_text = body.text;
+        delete body.text;
       }
-      const body = { ...(payload || {}) };
-      if (parentOrigin()) body.parent_origin = parentOrigin();
-      return callLegacy('sync-circuit', { method: 'POST', body, timeout: 30000 });
+      const res = await client.request('/api/library/circuitgit-entry', { method: 'POST', body, timeout: 30000 });
+      const entry = res?.entry || body;
+      return {
+        schema: 'circuitgit.spiceowl-sync-circuit.v1',
+        active: true,
+        entry: {
+          label: entry.cell_name || entry.project_name || entry.file_name || '',
+          project_name: entry.project_name || '',
+          library_name: entry.library_name || '',
+          cell_name: entry.cell_name || '',
+          file_name: entry.file_name || '',
+        },
+        url: directEmbedUrl(client.baseUrl, 'direct'),
+      };
     },
     async reportSchematicStatus(payload) {
       const client = directClient();
@@ -340,52 +305,20 @@ export function createSpiceOwlAdapter({
         schema: 'chipdock.schematic-status.v1',
         ...payload,
       };
-      try {
-        return await client.request('/api/chipdock/schematic-status', { method: 'POST', body, timeout: 8000 });
-      } catch (err) {
-        if ('panels' in body && /unsupported fields|invalid_tool_data|400/i.test(String(err?.message || ''))) {
-          const fallback = { ...body };
-          delete fallback.panels;
-          return client.request('/api/chipdock/schematic-status', { method: 'POST', body: fallback, timeout: 8000 });
-        }
-        throw err;
-      }
-    },
-    async reportPluginCatalog(payload) {
-      const client = directClient();
-      if (!client || !payload || typeof payload !== 'object') return null;
-      return client.request('/api/chipdock/plugin-catalog', {
-        method: 'POST',
-        body: {schema: 'chipdock.plugin-catalog.v1', ...payload},
-        timeout: 8000,
-      });
-    },
-    async reportPluginResult(payload) {
-      const client = directClient();
-      if (!client || !payload || typeof payload !== 'object') return null;
-      return client.request('/api/chipdock/plugin-result', {
-        method: 'POST',
-        body: {schema: 'chipdock.plugin-result.v1', ...payload},
-        timeout: 8000,
-      });
+      return client.request('/api/chipdock/schematic-status', { method: 'POST', body, timeout: 8000 });
     },
     async watchToggle(enabled, note) {
       const client = directClient();
-      if (client) {
-        const body = { enabled: Boolean(enabled) };
-        if (note) body.note = note;
-        const res = await client.request('/api/direct/watch-script/config', { method: 'POST', body, timeout: 20000 });
-        return {
-          schema: 'circuitgit.spiceowl-watch-toggle.v1',
-          enabled: Boolean(res?.script?.config?.enabled ?? res?.policy?.enabled ?? enabled),
-          policy: res?.policy || null,
-          script_sha256: res?.script?.sha256 || null,
-        };
-      }
+      if (!client) throw Error('请先连接本机 SpiceOwl Connector。');
       const body = { enabled: Boolean(enabled) };
       if (note) body.note = note;
-      if (parentOrigin()) body.parent_origin = parentOrigin();
-      return callLegacy('watch-toggle', { method: 'POST', body, timeout: 20000 });
+      const res = await client.request('/api/direct/watch-script/config', { method: 'POST', body, timeout: 20000 });
+      return {
+        schema: 'circuitgit.spiceowl-watch-toggle.v1',
+        enabled: Boolean(res?.script?.config?.enabled ?? res?.policy?.enabled ?? enabled),
+        policy: res?.policy || null,
+        script_sha256: res?.script?.sha256 || null,
+      };
     },
     async quickConnectHost(alias) {
       const client = directClient();
@@ -438,10 +371,8 @@ export function createSpiceOwlAdapter({
     },
     async runInputs(runId) {
       const client = directClient();
-      if (client) {
-        return client.request(`/api/direct/runs/${encodeURIComponent(runId)}/inputs`, { method: 'GET', timeout: 20000 });
-      }
-      return callLegacy('direct-read', { method: 'POST', body: { operation: 'inputs', arguments: { run_id: runId } }, timeout: 20000 });
+      if (!client) throw Error('请先连接本机 SpiceOwl Connector。');
+      return client.request(`/api/direct/runs/${encodeURIComponent(runId)}/inputs`, { method: 'GET', timeout: 20000 });
     },
     async generateFastReport(runId) {
       const client = directClient();
@@ -459,12 +390,6 @@ export function createSpiceOwlAdapter({
       if (client.token) q.set('token', client.token);
       const qs = q.toString();
       return `${client.baseUrl.replace(/\/$/, '')}/api/direct/runs/${encodeURIComponent(runId)}/ai-report.html${qs ? '?' + qs : ''}`;
-    },
-    directRead(operation, args = {}) {
-      return callLegacy('direct-read', { method: 'POST', body: { operation, arguments: args }, timeout: 45000 });
-    },
-    directControl(operation, args = {}) {
-      return callLegacy('direct-control', { method: 'POST', body: { operation, arguments: args }, timeout: 90000 });
     },
     async waveformStage() {
       const client = directClient();
@@ -515,46 +440,31 @@ export function createSpiceOwlAdapter({
     },
     async waveformCatalog(runId, { allowRemote = false } = {}) {
       const client = directClient();
-      if (client) {
-        const idx = await client.request(
-          `/api/direct/runs/${encodeURIComponent(runId)}/waveforms?allow_remote=${allowRemote ? '1' : '0'}`,
-          { method: 'GET', timeout: 30000 },
-        );
-        return normalizeSpiceOwlWaveformCatalog(runId, idx);
-      }
-      const q = new URLSearchParams({ run_id: runId });
-      if (allowRemote) q.set('allow_remote', '1');
-      return callLegacy('waveforms/catalog?' + q.toString(), { method: 'GET', timeout: 30000 });
+      if (!client) throw Error('请先连接本机 SpiceOwl Connector。');
+      const idx = await client.request(
+        `/api/direct/runs/${encodeURIComponent(runId)}/waveforms?allow_remote=${allowRemote ? '1' : '0'}`,
+        { method: 'GET', timeout: 30000 },
+      );
+      return normalizeSpiceOwlWaveformCatalog(runId, idx);
     },
     async waveformWindow({ runId, dataset, signals, xMin, xMax, maxPoints = 2000 }) {
       const client = directClient();
-      if (client) {
-        const sigList = Array.isArray(signals) ? signals : String(signals || '').split(',').filter(Boolean);
-        const body = {
-          dataset,
-          signals: sigList,
-          max_points: Math.max(16, Math.min(Number(maxPoints) || 2000, 10000)),
-          mode: 'auto',
-        };
-        if (typeof xMin === 'number' && Number.isFinite(xMin)) body.x_min = xMin;
-        if (typeof xMax === 'number' && Number.isFinite(xMax)) body.x_max = xMax;
-        return client.request(
-          `/api/direct/runs/${encodeURIComponent(runId)}/waveforms/query`,
-          { method: 'POST', body, timeout: 30000 },
-        );
-      }
-      const q = new URLSearchParams({
-        run_id: runId,
+      if (!client) throw Error('请先连接本机 SpiceOwl Connector。');
+      const sigList = Array.isArray(signals) ? signals : String(signals || '').split(',').filter(Boolean);
+      const body = {
         dataset,
-        signals: Array.isArray(signals) ? signals.join(',') : String(signals || ''),
-        max_points: String(maxPoints),
-      });
-      if (typeof xMin === 'number' && Number.isFinite(xMin)) q.set('x_min', String(xMin));
-      if (typeof xMax === 'number' && Number.isFinite(xMax)) q.set('x_max', String(xMax));
-      return callLegacy('waveforms/window?' + q.toString(), { method: 'GET', timeout: 30000 });
+        signals: sigList,
+        max_points: Math.max(16, Math.min(Number(maxPoints) || 2000, 10000)),
+        mode: 'auto',
+      };
+      if (typeof xMin === 'number' && Number.isFinite(xMin)) body.x_min = xMin;
+      if (typeof xMax === 'number' && Number.isFinite(xMax)) body.x_max = xMax;
+      return client.request(
+        `/api/direct/runs/${encodeURIComponent(runId)}/waveforms/query`,
+        { method: 'POST', body, timeout: 30000 },
+      );
     },
     destroy() {
-      offOnboarding?.();
       offConnector?.();
       listeners.clear();
     },

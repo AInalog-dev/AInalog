@@ -9,13 +9,11 @@ export function createLayout(){
   return pending ||= buildLayout();
 }
 async function buildLayout(){
-  const docked=new URLSearchParams(location.search).get('layout')==='dockview'||document.body.classList.contains('workbench-entry');
   // Start the Dockview download alongside CSS, without constructing an intermediate layout.
-  const dock=docked?importWithRetry(()=>import('./dockview/layout.js'),new URL('./dockview/layout.js',import.meta.url)):null;
+  const dock=importWithRetry(()=>import('./dockview/layout.js'),new URL('./dockview/layout.js',import.meta.url));
   await Promise.all([stylesheet('./theme.css'),stylesheet('./style.css')]);
   const ui=createChrome();
-  if(docked)return (await dock).mountDockview(ui);
-  return mountLegacy(ui);
+  return (await dock).mountDockview(ui);
 }
 
 function createChrome(){
@@ -58,39 +56,4 @@ export function attachSchematicChrome(){
   const provenance=node('div','studio-provenance');provenance.id='studio-provenance';
   provenance.innerHTML='<span id="studio-native-note">正在读取电路…</span><label id="studio-history-label" hidden><input id="studio-history" type="checkbox"> 显示历史几何</label><button id="studio-source-button" type="button" title="查看 / 编辑源码…" disabled>源码…</button>';
   drawing.insertBefore(provenance,document.getElementById('canvas'));
-}
-
-function mountLegacy(ui){
-  const app=document.getElementById('app'),workspace=node('div','studio-workspace');workspace.id='studio-workspace';app.before(workspace);workspace.append(app);
-  function panel(id){
-    const slot=ui.slots[id],panel=node('section','studio-dock studio-'+id);panel.id='studio-'+id;panel.setAttribute('aria-label',TITLES[id]);
-    const bar=node('header','studio-dock-head'),close=node('button','','隐藏');close.type='button';close.setAttribute('aria-label','隐藏'+TITLES[id]);bar.append(node('strong','',TITLES[id]),close);panel.append(bar,slot.element);
-    slot.setVisible=value=>{panel.hidden=!value;document.body.classList.toggle(id+'-hidden',!value);slot.visibilityChanged(value);window.dispatchEvent(new Event('resize'));};
-    slot.toggle=()=>slot.setVisible(!slot.isVisible());close.onclick=slot.toggle;document.getElementById('studio-'+id+'-toggle').onclick=slot.toggle;slot.visibilityChanged(true);return panel;
-  }
-  const sim=panel('simulation'),ai=panel('ai');
-  function splitter(id,orientation,property,min,max){
-    const e=node('div','studio-split studio-split-'+orientation);e.id=id;e.tabIndex=0;e.setAttribute('role','separator');e.setAttribute('aria-orientation',orientation==='x'?'vertical':'horizontal');e.setAttribute('aria-label',orientation==='x'?'调整仿真面板宽度':'调整 AI 面板高度');
-    const change=v=>{const n=Math.max(min,Math.min(max(),v));document.body.style.setProperty(property,n+'px');e.setAttribute('aria-valuenow',String(Math.round(n)));window.dispatchEvent(new Event('resize'));};
-    e.onpointerdown=event=>{e.setPointerCapture(event.pointerId);const start=orientation==='x'?event.clientX:event.clientY,size=orientation==='x'?sim.getBoundingClientRect().width:ai.getBoundingClientRect().height;const move=ev=>change(size+start-(orientation==='x'?ev.clientX:ev.clientY));const up=()=>{e.removeEventListener('pointermove',move);e.removeEventListener('pointerup',up);};e.addEventListener('pointermove',move);e.addEventListener('pointerup',up);};
-    e.onkeydown=event=>{if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key))return;event.preventDefault();change((orientation==='x'?sim.offsetWidth:ai.offsetHeight)+(['ArrowLeft','ArrowUp'].includes(event.key)?20:-20));};return e;
-  }
-  workspace.append(splitter('studio-sim-split','x','--studio-right-width',240,()=>innerWidth*.55),sim);
-  workspace.after(splitter('studio-ai-split','y','--studio-ai-height',100,()=>innerHeight*.6),ai);
-  const dialog=node('dialog','studio-versions-dialog');dialog.id='studio-versions-dialog';dialog.setAttribute('aria-label','版本管理');
-  const head=node('header',''),close=node('button','','关闭');close.type='button';head.append(node('strong','','版本管理'),close);dialog.append(head,ui.slots.versions.element);document.body.append(dialog);
-  const slot=ui.slots.versions;slot.setVisible=value=>{if(value&&!dialog.open)dialog.showModal();else if(!value&&dialog.open)dialog.close();slot.visibilityChanged(value);};slot.toggle=()=>slot.setVisible(!slot.isVisible());close.onclick=()=>slot.setVisible(false);dialog.addEventListener('close',()=>slot.visibilityChanged(false));
-  const vaDialog=node('dialog','studio-versions-dialog studio-veriloga-dialog');vaDialog.id='studio-veriloga-dialog';vaDialog.setAttribute('aria-label','Verilog-A');
-  const vaHead=node('header',''),vaClose=node('button','','关闭');vaClose.type='button';vaHead.append(node('strong','','Verilog-A'),vaClose);vaDialog.append(vaHead,ui.slots.veriloga.element);document.body.append(vaDialog);
-  const vaSlot=ui.slots.veriloga;vaSlot.setVisible=value=>{if(value&&!vaDialog.open)vaDialog.showModal();else if(!value&&vaDialog.open)vaDialog.close();vaSlot.visibilityChanged(value);};vaSlot.toggle=()=>vaSlot.setVisible(!vaSlot.isVisible());vaClose.onclick=()=>vaSlot.setVisible(false);vaDialog.addEventListener('close',()=>vaSlot.visibilityChanged(false));
-  delete ui.slots.waveforms;
-  ui.getPanelState=()=>{
-    const open=['schematic'],visible=['schematic'],closed=[];
-    for(const id of ['simulation','ai','veriloga','versions']){
-      if(ui.slots[id]?.isVisible?.()){open.push(id);visible.push(id);}
-      else closed.push(id);
-    }
-    return {open,visible,closed,active:'schematic',maximized:null,floating:[]};
-  };
-  return ui;
 }

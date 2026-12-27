@@ -14,7 +14,7 @@ import { hoverNamesOn, setHoverNames } from '../vendor/rnl-viewer/hover.js';
 import { setPane, setSidebar } from '../vendor/rnl-viewer/panels.js';
 import { clearSelection } from '../vendor/rnl-viewer/selection.js';
 import { doc, path, selected } from '../vendor/rnl-viewer/state.js';
-import { ascend, descend, opens } from '../vendor/rnl-viewer/subcircuits.js';
+import { ascend, canOpen, descend } from '../vendor/rnl-viewer/subcircuits.js';
 import { $ } from '../vendor/rnl-viewer/util.js';
 import { toggleOpenCommentFilesDirectly } from '../vendor/rnl-viewer/comment-bar.js';
 import { saveCommentCopy } from '../vendor/rnl-viewer/comment-files.js';
@@ -82,7 +82,7 @@ const COMMENT_DOC_COMMANDS = new Set([
 
 export function isEnabled(id) {
   if (extensions.has(id)) return extensions.get(id).enabled?.() ?? true;
-  if (id === 'descend') return opens(selected) !== null;
+  if (id === 'descend') return canOpen(selected);
   if (id === 'ascend') return path.length > 0;
   if (id === 'panel-hide') return !$('app')?.classList?.contains('sidebar-hidden');
   if (id === 'save' || id === 'export-svg' || id === 'export-png') return Boolean(doc);

@@ -1,4 +1,3 @@
-import {createLibraryClient} from './model.js';
 import {shortFileName} from './history-diff.js';
 import {
   ciBadgeText,
@@ -18,13 +17,7 @@ import {
 } from '../../../modules/workspace/circuit-vcs.js';
 
 const short=value=>typeof value==='string'?value.slice(0,8):'—';
-export const receiptState=value=>value?.receipt?.state||value?.receipt?.status||value?.state||(value?.human_review_state==='expired'?'expired':value?.status)||'unknown';
-export const receiptReleased=value=>['complete','completed','succeeded','rejected','cancelled','denied','expired','rolled_back'].includes(receiptState(value))||(['failed','not_found','prepared'].includes(receiptState(value))&&(value?.receipt?.dispatched??value?.dispatched)===false);
-export function writable(description,scope,operation){return !!scope&&description?.library_id===scope.library_id&&description?.cell_id===scope.cell_id&&description?.capabilities?.[operation]===true;}
-export function publishedCell(value,scope){return value?.cells?.find(cell=>cell.library_id===scope.library_id&&cell.cell_id===scope.cell_id&&cell.directory===scope.directory)||null;}
-export function commitDraft(scope,changes){const paths=(changes||[]).map(item=>item.path);return {title:`更新 ${scope?.cell||scope?.cell_id||'电路'}${paths.length?' · '+paths.length+' 个文件':''}`,body:paths.map(path=>'• '+path).join('\n')};}
 export const testbenchExecutionLabel=status=>({passed:'已通过全部验收指标',failed:'未满足部分验收指标',partial:'部分指标已验收（含未采集项）',running:'Testbench CI 仿真运行中…',invalid:'分析或验收数据无效',unknown:'CI 状态尚未确认',not_run:'尚未运行 CI',not_configured:'尚未配置验收指标'}[status]||'CI 状态尚未确认');
-export function createPublishedHistoryLoader({fetcher=fetch,url=new URL('../library-files/lib/history.json',import.meta.url)}={}){return async(scope,{signal}={})=>{const response=await fetcher(url,{signal,credentials:'omit',redirect:'error'});if(!response.ok)throw Error('当前发布尚未包含电路历史。');const data=await response.json();return publishedCell(data,scope);};}
 
 export function textDiff(before,after){
   if(before===after)return '尚无修改。';
@@ -34,18 +27,6 @@ export function textDiff(before,after){
   while(end<a.length-start&&end<b.length-start&&a[a.length-end-1]===b[b.length-end-1])end++;
   const removed=a.slice(start,a.length-end),added=b.slice(start,b.length-end),limit=120;
   return [`@@ -${start+1},${removed.length} +${start+1},${added.length} @@`,...removed.slice(0,limit).map(line=>'-'+line),...added.slice(0,limit).map(line=>'+'+line),...(removed.length>limit||added.length>limit?['… 差异显示已截断；保存使用完整文本。']:[])].join('\n');
-}
-
-export function createPendingStore(storage){
-  if(storage===undefined){try{storage=globalThis.sessionStorage;}catch{}}
-  const storageKey='circuitgit.pending-library-writes.v1';let records=[];
-  try{const value=JSON.parse(storage?.getItem(storageKey)||'[]');if(Array.isArray(value))records=value.filter(row=>row&&typeof row.idempotency_key==='string'&&row.idempotency_key.length>=8&&['save','save_files','commit','restore','pr','ci','create_library','create_cell','clone_cell','create_branch','switch_branch'].includes(row.operation)&&typeof row.repository==='string'&&typeof row.library_id==='string'&&typeof row.cell_id==='string');}catch{}
-  const persist=()=>{try{storage?.setItem(storageKey,JSON.stringify(records));}catch{}};
-  return {
-    find(scope,repository){return records.find(r=>r.library_id===scope?.library_id&&r.cell_id===scope?.cell_id&&(!repository||r.repository===repository))||null;},
-    remember(value){const record={idempotency_key:value.idempotency_key,operation:value.operation,library_id:value.library_id,cell_id:value.cell_id,repository:value.repository,paths:Array.isArray(value.paths)?value.paths.filter(path=>typeof path==='string'):[],created_at:value.created_at||new Date().toISOString()};records=records.filter(r=>r.idempotency_key!==record.idempotency_key);records.push(record);persist();return record;},
-    forget(value){records=records.filter(r=>r.idempotency_key!==value.idempotency_key);persist();},
-  };
 }
 
 const stemName=path=>(shortFileName(String(path||'circuit.scs')).replace(/\.[^.]+$/,'')||'circuit');
@@ -92,9 +73,8 @@ import {workingVersions} from './working-versions.js';
 export function mountLibraryVersions({
   element,getSelection=null,subscribeSelection=null,getActiveCircuit=null,getLiveSourceText=null,
   applyRolledBackText=null,spiceowlAdapter=null,spiceowlConnector=null,liveSync=null,localVcsStore=null,
-  notify=()=>{},onBrowse=()=>{},deferLoad=false,onActivate=async()=>{},bridge=null,publishedClient=createLibraryClient(),
+  notify=()=>{},onBrowse=()=>{},deferLoad=false,onActivate=async()=>{},bridge=null,
 }={}){
-  void publishedClient;
   let css=null;
   if(typeof document!=='undefined'&&document.head){
     const href=new URL('./versions.css',import.meta.url).href;
@@ -187,7 +167,9 @@ export function mountLibraryVersions({
 
   async function callVcs(action,payload){
     const args={lib_key:scope.lib_key,cell_key:scope.cell_key,lib_label:scope.lib_label,cell_label:scope.cell_label,...(payload||{})};
-    if(isSpiceOwlLive()&&backendMode!=='local_seed'){
+    if(loading||!vcsState)throw Error('请先读取版本状态。');
+    if(backendMode==='spiceowl'){
+      if(!isSpiceOwlLive())throw Error('SpiceOwl 已断开，请重新连接。');
       const map={state:'vcsState',snapshot:'vcsSnapshot',pr:'vcsSubmitPr',pr_status:'vcsUpdatePrStatus',rollback:'vcsRollback',ci_save:'vcsSaveCi',ci_run:'vcsRunCi'};
       return {res:await spiceowlAdapter[map[action]](args),mode:'spiceowl'};
     }
@@ -195,38 +177,38 @@ export function mountLibraryVersions({
     return {res:fallbackStore[localMap[action]](args),mode:'local'};
   }
 
-  async function refresh({silent=false}={}){
+  async function refresh({silent=false,localOnly=false}={}){
     if(disposed)return;
     const ref=getActiveCircuit?.()?.entryPayload?.workspace_ref;
-    if(ref){generation++;scope=null;return managed(ref,!silent);}
+    if(ref){generation++;loading=false;scope=null;return managed(ref,!silent);}
     managed(null);
     const nextScope=resolveCircuitScope(getActiveCircuit,getSelection,getLiveSourceText);
     const scopeChanged=nextScope?.key!==scope?.key;
     scope=nextScope;
-    if(!scope){vcsState=null;render();return;}
-    if(scopeChanged){inspectDiff=null;diffMode=null;diffExpanded=false;editorDirty=false;selectedFile=scope.file_name;ciDraft=null;ciDraftScopeKey='';message='';error='';}
+    if(!scope){generation++;loading=false;vcsState=null;render();return;}
+    if(scopeChanged){vcsState=null;inspectDiff=null;diffMode=null;diffExpanded=false;editorDirty=false;selectedFile=scope.file_name;ciDraft=null;ciDraftScopeKey='';message='';error='';}
     syncEditorFromCanvas({force:scopeChanged});
     const ticket=++generation;
     if(!silent){loading=true;error='';render();}
     try{
       const keyArgs={lib_key:scope.lib_key,cell_key:scope.cell_key,lib_label:scope.lib_label,cell_label:scope.cell_label};
       let nextState=null,nextMode='local';
-      if(isSpiceOwlLive()){
-        try{
-          const remote=await spiceowlAdapter.vcsState(keyArgs);
-          const hasRemote=(remote?.revisions?.length||0)>0||(remote?.pull_requests?.length||0)>0||Boolean(remote?.ci_suite);
-          if(hasRemote){nextState=remote;nextMode='spiceowl';}
-          else{
-            const localSeed=fallbackStore.getState(keyArgs);
-            const hasLocal=(localSeed.revisions?.length||0)>0||(localSeed.pull_requests?.length||0)>0||Boolean(localSeed.ci_suite);
-            nextState=hasLocal?localSeed:remote;nextMode=hasLocal?'local_seed':'spiceowl';
-          }
-        }catch{nextState=fallbackStore.getState(keyArgs);nextMode='local';}
-      }else{nextState=fallbackStore.getState(keyArgs);nextMode='local';}
+      if(!localOnly && isSpiceOwlLive()){
+        const remote=await spiceowlAdapter.vcsState(keyArgs);
+        if(!remote || typeof remote!=='object')throw Error('未收到 SpiceOwl 版本状态。');
+        const hasRemote=remote.revisions?.length||remote.pull_requests?.length||remote.ci_suite;
+        const seed=hasRemote?null:fallbackStore.getState(keyArgs);
+        if(seed?.revisions?.length||seed?.pull_requests?.length||seed?.ci_suite){
+          nextState=seed;
+        }else{
+          nextState=remote;nextMode='spiceowl';
+        }
+      }else nextState=fallbackStore.getState(keyArgs);
       if(ticket!==generation||disposed)return;
-      vcsState=nextState;backendMode=nextMode;
-      ensureCiDraft({force:scopeChanged||!ciDraft});
-    }catch(e){if(ticket===generation)error=e?.message||String(e);}
+      const changedStore=backendMode!==nextMode;
+      vcsState=nextState;backendMode=nextMode;error='';
+      ensureCiDraft({force:scopeChanged||changedStore||!ciDraft});
+    }catch(e){if(ticket===generation){vcsState=null;backendMode='unavailable';error=e?.message||String(e);}}
     finally{if(ticket===generation&&!disposed){loading=false;render();}}
   }
 
@@ -317,7 +299,7 @@ export function mountLibraryVersions({
   function render(){
     if(disposed)return;root.replaceChildren();
     const head=node('header');
-    head.append(node('strong','电路版本管理'),row(pill(backendMode==='spiceowl'?'SpiceOwl Git':'本地持久库',backendMode==='spiceowl'?'is-pass':'is-muted'),btn('刷新',()=>refresh(),{disabled:busy||loading})));
+    head.append(node('strong','电路版本管理'),row(pill(backendMode==='unavailable'?'读取失败':backendMode==='spiceowl'?'SpiceOwl Git':'本地持久库',backendMode==='spiceowl'?'is-pass':'is-muted'),btn('刷新',()=>refresh(),{disabled:busy||loading})));
     root.append(head);
     if(!scope){root.append(note('打开任意电路原理图或网表后，可在此管理版本快照、AI 大节点 PR、一键回档与 Testbench CI。'),btn('打开 Library Manager',onBrowse));return;}
     root.append(node('p',scope.display_title,'cg-cv-identity'),note(`${scope.subtitle}${vcsState?.git_branch?` · 分支 ${vcsState.git_branch}`:''} · ${vcsState?.revisions?.length||0} 版本 · ${vcsState?.pull_requests?.length||0} PR`));
@@ -325,6 +307,7 @@ export function mountLibraryVersions({
     if(message)root.append(note(message,'cg-cv-ok'));
     if(loading)root.append(note('正在同步版本与 CI 状态…'));
 
+    if(!vcsState){if(error)root.append(btn('使用浏览器本地版本',()=>refresh({localOnly:true})));return;}
     const tabs=node('nav');tabs.setAttribute('aria-label','电路版本视图');
     for(const [id,label] of [['files','文件'],['history',`历史${vcsState?.revisions?.length?` (${vcsState.revisions.length})`:''}`],['submit',`提交 / PR${vcsState?.pull_requests?.length?` (${vcsState.pull_requests.length})`:''}`],['ci','Testbench CI']]){
       const b=btn(label,()=>{tab=id;inspectDiff=null;render();});b.setAttribute('aria-pressed',String(tab===id));tabs.append(b);
@@ -332,7 +315,7 @@ export function mountLibraryVersions({
     root.append(tabs);
 
     const ctx={
-      root,scope,vcsState,busy,prDraft,textDiff,testbenchExecutionLabel,notify,btn,isSpiceOwlLive,ensureCiDraft,
+      root,scope,vcsState,busy,prDraft,textDiff,testbenchExecutionLabel,notify,btn,isSpiceOwlLive:()=>backendMode==='spiceowl'&&isSpiceOwlLive(),ensureCiDraft,
       doSaveSnapshot,doRollback,doSubmitPr,doUpdatePrStatus,generateCiDraftFromCurrent,doSaveCi,doRunCi,
       getSelectedFile:()=>selectedFile,selectFile:v=>{selectedFile=v;syncEditorFromCanvas({force:true});render();},
       getEditorText:()=>editorText,getEditorBaseline:()=>editorBaseline,isEditorDirty:()=>editorDirty,
