@@ -373,7 +373,7 @@ export function buildChipDockContextPrefix(active, wbCtx = null) {
     const {library_id,cell_id,view_id,branch,base_commit,workspace_revision,design_sha256} = ref;
     lines.push('受管工作树快照 ' + JSON.stringify({library_id,cell_id,view_id,branch,base_commit,workspace_revision,design_sha256}));
     lines.push('通过 workspace_info 与 read_design 核对工作树及目标路径，优先用原生文件工具修改源文件。无直接权限时用 apply_changes 和规范文件哈希。改动后查 check_library 和 impact。使用原生 Git，授权提交前用 check_library 检查 source_mode=index。review 只做本地评审，restore_design 默认预览。受管仿真只提交 workspace_ref。');
-    lines.push('首次登记 PDK 或标准单元时，指定 OA 库 find_symbol，再 inspect_symbol 核实身份、端序、边框和引脚坐标。直接编辑 library.json 的 model_bindings，填写 symbol 来源后回读工作树，布局走线前逐个网表执行 sync_pdk_symbols，检查回执并按实际几何布局。禁止自动猜测映射或覆盖已有布局。');
+    lines.push('首次登记 PDK 或标准单元时，指定 OA 库 find_symbol，再 inspect_symbol 核实身份、端序、边框和引脚坐标。用原生文件工具在目标库 library.json 的 model_bindings[模型名].symbol 中填写 OA 的 library、cell、view，保留原有仿真字段。首次布局前逐个网表用 read_design 刷新版本，再执行 sync_pdk_symbols，检查回执并回读源文件。禁止自动猜测映射或覆盖已有布局。');
   }
   const vars = Array.isArray(wbCtx?.designVariables) ? wbCtx.designVariables : [];
   if (vars.length) {

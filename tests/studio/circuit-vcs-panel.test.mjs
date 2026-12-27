@@ -348,6 +348,8 @@ test('AI protocol maps rollback_version & vcs_updated patches and suppresses noi
     assert.ok(managed.includes(term), term);
   }
   assert.doesNotMatch(managed, /private/);
+  assert.match(managed, /find_symbol.*inspect_symbol.*library\.json.*model_bindings\[模型名\]\.symbol.*read_design.*sync_pdk_symbols/);
+  assert.doesNotMatch(managed, /register_model_symbols/);
   assert.doesNotMatch(prefix, /spiceowl-circuit-vcs-ci|rollback_version|save_tb_ci/);
 });
 

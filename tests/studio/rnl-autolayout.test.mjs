@@ -303,6 +303,8 @@ test('library sanitization, Agent layout prompt, and generated-block stripping b
     stats:{levels:1,instances:1,placedInstances:1,unplacedInstances:0,unrouted:0},
   });
   assert.match(prompt,/RNL 0\.4/);
+  assert.match(prompt, /find_symbol.*inspect_symbol.*library\.json.*model_bindings\[模型名\]\.symbol.*read_design.*sync_pdk_symbols/);
+  assert.doesNotMatch(prompt, /register_model_symbols/);
   assert.match(prompt,/amp\.scs/);
   assert.match(prompt,/instance_path.*read_source.*design_sha256/);
 

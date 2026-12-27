@@ -497,7 +497,7 @@ export function buildAgentLayoutPrompt({
     '优化要求：',
     '1. 严格保持所有 Spectre/SPICE 电气器件、节点与参数完全不变（仅编辑本方言的 RNL 注释块）；',
     '2. 按模拟电路习惯排版：电源（VDD）在上、地（VSS/0）在下、信号流从左到右，差分对/电流镜左右对称并合理使用 `@ORIENT("MY")` 镜像；',
-    '3. 受管库首次布局前用 find_symbol 和 inspect_symbol 核实 OA 身份和端序，直接编辑 library.json 的 model_bindings 登记 symbol 来源，回读后逐网表 sync_pdk_symbols，按实际边框与端子坐标布局。核对四端 NMOS/PMOS 和无源器件的符号与端子。已布线时保留符号，确保正交无交叉（尽量少拐角）的 `@WIRE` 与 `$JUNCTION` 节点；',
+    '3. 受管库首次布局前用 find_symbol 和 inspect_symbol 核实 OA 身份和端序，缺少来源时用原生文件工具在目标库 library.json 的 model_bindings[模型名].symbol 中填写已核实的 OA library、cell、view，保留仿真字段。逐网表用 read_design 刷新版本，再执行 sync_pdk_symbols。遇到 blocked 时先报告原因，成功后回读源文件并按实际边框与端子坐标布局。核对四端 NMOS/PMOS 和无源器件的符号与端子。已布线时保留符号，确保正交无交叉（尽量少拐角）的 `@WIRE` 与 `$JUNCTION` 节点；',
     '4. 如缺语法上下文，按需读取一次 rnl-syntax。交付前逐层为每个声明的端口放置 `$IO_PORT` 并核对所接网络，将端口、器件布局和连线写回源文件，运行 check_delivery 并检查画布可读性。',
     '',
     '先核对 read_state。受管库查 workspace_info，保留每层直接 include，用 instance_path 和 read_source 定位共享定义并核对 design_sha256。优先用原生文件工具逐个编辑工作树文件，检查 check_library 和 impact。不要把子 Cell 展开写回父级。',
