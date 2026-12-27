@@ -1,4 +1,5 @@
 // Single canonical plugin center: install, manage, run actions, review proposals and apply.
+import {PLUGIN_RNL_VERSION} from './manifest.js';
 import {renderResult} from './views.js';
 
 const OUTPUT_LABELS = {proposal: '修改电路', report: '报告', annotations: '标注'};
@@ -306,7 +307,7 @@ export function createPluginCenter({doc = document, win = window, notify = () =>
       name: '我的插件',
       version: '1.0.0',
       apiVersion: '1.0',
-      rnl: '0.4',
+      rnl: PLUGIN_RNL_VERSION,
       entry: 'main.js',
       permissions: ['read:circuit', 'propose:edit'],
       contributes: {
@@ -340,7 +341,7 @@ export function createPluginCenter({doc = document, win = window, notify = () =>
     guide.append(code);
     const note = el(doc, 'ul', 'cg-plugin-guide-list');
     for (const text of [
-      'context.document.instances / nets / selection 是只读快照；RNL 语言默认 0.4（兼容 0.3）。',
+      `context.document.instances / nets / selection 是只读快照；RNL 语言默认 ${PLUGIN_RNL_VERSION}（兼容 0.3）。`,
       'proposal.operations 支持 instance.add / update / remove / place 和 rnl.add，由宿主原子应用。',
       '缺少 x/y 时由宿主自动摆放；placement: "plugin" 时插件必须给出坐标。',
       '插件在 sandbox iframe 中运行，不能访问 DOM、网络、存储；超时由宿主终止。',

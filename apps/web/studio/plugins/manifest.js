@@ -4,7 +4,7 @@
 
 export const PLUGIN_API_VERSION = '1.0';
 export const PLUGIN_RNL_VERSION = '0.4';
-export const SUPPORTED_PLUGIN_RNL_VERSIONS = Object.freeze(['0.4', '0.3']);
+export const SUPPORTED_PLUGIN_RNL_VERSIONS = Object.freeze([PLUGIN_RNL_VERSION, '0.3']);
 export const MAX_ACTIONS = 32;
 export const MAX_OPTIONS = 16;
 export const MAX_TIMEOUT_MS = 60000;

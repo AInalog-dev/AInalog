@@ -260,7 +260,7 @@ test('mountSpiceOwlPanel expands real SpiceOwl iframe and routes verified postMe
   win.emit('message', {
     origin: 'http://127.0.0.1:49999',
     source: iframe.contentWindow,
-    data: { type: 'spiceowl.circuitgit.import_rnl', file_name: 'oa_top.scs', text: '* RNL 0.3\n' },
+    data: { type: 'spiceowl.circuitgit.import_rnl', file_name: 'oa_top.scs', text: '// OA top\n// @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4") }\nsimulator lang=spectre\n' },
   });
   assert.equal(calls.imported.length, 1);
   assert.equal(calls.imported[0].file_name, 'oa_top.scs');

@@ -1,4 +1,4 @@
-// Pure zero-DOM Spectre + RNL v0.3 parser and source rewriter for interactive schematic editing.
+// Pure zero-DOM Spectre + RNL v0.4 parser and source rewriter for interactive schematic editing.
 // Every operation mutates ONLY the target scope's Spectre netlist & RNL block and returns fresh text.
 
 export const ORIENTATIONS=['R0','R90','R180','R270','MX','MY','MXR90','MYR90'];
@@ -397,7 +397,7 @@ function appendRnlStatements(lines,parsed,statements){
 
 /**
  * Public RNL statement appender used by circuit plugins. It never changes connectivity:
- * statements are written into the active scope's last `@RNL` block, creating the 0.3 header
+ * statements are written into the active scope's last `@RNL` block, creating the 0.4 header
  * and block on demand.
  */
 export function addRnlStatements(text,{scopeName='(top)',statements=[]}={}){

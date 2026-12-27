@@ -1,8 +1,8 @@
-// Circuit plugin API v1 (RNL 0.3 / Spectre).
+// Circuit plugin API v1 (RNL 0.4 / Spectre).
 // Browser-only, static contract: plugins are sandboxed and return bounded JSON results.
 
 export type PluginApiVersion = '1.0';
-export type PluginRnlVersion = '0.3';
+export type PluginRnlVersion = '0.4' | '0.3';
 export type PluginPermission = 'read:circuit' | 'propose:edit';
 export type PluginActionCategory = 'generator' | 'transformer' | 'analyzer' | 'layout' | 'other';
 export type PluginActionOutput = 'proposal' | 'report' | 'annotations';
@@ -78,7 +78,7 @@ export interface PluginContext {
   apiVersion: PluginApiVersion;
   plugin: {id: string; name: string; version: string};
   action: {id: string; title: string; category: PluginActionCategory};
-  rnl: {language: PluginRnlVersion};
+  rnl: {language: '0.4'};
   document: {
     path: string;
     dialect: 'spectre';

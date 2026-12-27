@@ -37,12 +37,15 @@ test('upgradeRnlText03To04 names unnamed symbol pins and rewrites virtual usage 
 test('upgradeRnlFiles03To04 drops legacy rnl-std packages only when snapshot contains RNL 0.3 and preserves Map/Uint8Array', () => {
   const enc = new TextEncoder();
   const dec = new TextDecoder();
+  const native = enc.encode('// Stage\n// @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4") }\n');
   const map = new Map([
+    ['cells/Stage.scs', native],
     ['cell.scs', enc.encode('// @RNL(type="header") { @VERSION("0.3"); @USE-PACKAGE(name="rnl-std-spectre", version="0.3", path="rnl-std-spectre.rnl") }\n')],
     ['rnl-std-spectre.rnl', enc.encode('@RNL(type="header") { @VERSION("0.3") }')],
   ]);
   const upgraded = upgradeRnlFiles03To04(map);
   assert.ok(upgraded instanceof Map);
+  assert.equal(upgraded.get('cells/Stage.scs'), native);
   assert.equal(upgraded.has('rnl-std-spectre.rnl'), false);
   const cellText = dec.decode(upgraded.get('cell.scs'));
   assert.match(cellText, /@VERSION\("0\.4"\)/);

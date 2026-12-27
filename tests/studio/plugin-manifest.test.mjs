@@ -8,7 +8,7 @@ function base(overrides = {}) {
     name: '测试插件',
     version: '1.0.0',
     apiVersion: '1.0',
-    rnl: '0.3',
+    rnl: '0.4',
     entry: 'main.js',
     permissions: ['read:circuit'],
     contributes: {
@@ -29,6 +29,10 @@ test('valid manifest normalizes defaults', () => {
   assert.equal(result.ok, true, result.errors.join(' '));
   assert.equal(result.manifest.contributes.actions[0].placement, 'host');
   assert.equal(result.manifest.contributes.actions[0].timeoutMs, 10000);
+});
+
+test('legacy plugin manifests still accept RNL 0.3', () => {
+  assert.equal(validateManifest(base({rnl: '0.3'})).ok, true);
 });
 
 test('manifest rejects a non reverse-DNS id', () => {

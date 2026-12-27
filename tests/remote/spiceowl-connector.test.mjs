@@ -654,7 +654,7 @@ test('mapSpiceOwlUiPatchToCoDesign extracts full library_open RNL payload, chipd
       ssh_target: 'thu-qing',
       mode: 'schematic',
       payload: {
-        text: '// @RNL(type="header") { @VERSION("0.3") }\nsimulator lang=spectre\nR1 (a b) resistor r=1k\n',
+        text: '// Exported from Cadence Virtuoso schematic\n// @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4") }\nsimulator lang=spectre\nR1 (a b) resistor r=1k\n',
         file_name: 'tb_const_gain_amplifier.scs',
         lib_name: '2026_PIPETISAR_RESEARCH4',
         cell_name: 'tb_const_gain_amplifier',
@@ -673,7 +673,7 @@ test('mapSpiceOwlUiPatchToCoDesign extracts full library_open RNL payload, chipd
   assert.equal(libPatch?.meta?.import_rnl?.lib_name, '2026_PIPETISAR_RESEARCH4');
   assert.equal(libPatch?.meta?.import_rnl?.rnl_applied, true);
   assert.equal(libPatch?.meta?.import_rnl?.ssh_target, 'thu-qing');
-  assert.ok(libPatch?.meta?.import_rnl?.text.includes('@RNL'));
+  assert.equal(libPatch.meta.import_rnl.text.split('\n')[1], '// @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4") }');
 
   // tool/result for spiceowl_library_open must NOT trigger stale reload_circuitgit_entry
   const toolEv = mapSpiceOwlEventToCoDesign({
