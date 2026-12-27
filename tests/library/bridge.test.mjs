@@ -149,13 +149,13 @@ test('OA discovery and single-file sync use the managed library transport', asyn
   const args = {host_id: 'eda', cds_lib: '/project/cds.lib', library: 'Devices'};
   await bridge.request('find_symbol', {...args, query: 'buf'});
   await bridge.request('inspect_symbol', {...args, cell: 'Buffer'});
-  for (const operation of ['register_model_symbols', 'sync_pdk_symbols']) {
-    await bridge.request('execute', {operation, args, idempotency_key: operation});
-  }
+  await assert.rejects(bridge.request('execute', {
+    operation: 'register_model_symbols', args, idempotency_key: 'old-register-key',
+  }), /写操作参数无效/);
+  await bridge.request('execute', {operation: 'sync_pdk_symbols', args, idempotency_key: 'sync_pdk_symbols'});
   assert.deepEqual(calls, [
     ['/api/library/read', 'find_symbol'],
     ['/api/library/read', 'inspect_symbol'],
-    ['/api/library/execute', 'register_model_symbols'],
     ['/api/library/execute', 'sync_pdk_symbols'],
   ]);
 });

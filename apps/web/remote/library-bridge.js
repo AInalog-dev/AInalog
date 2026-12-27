@@ -1,6 +1,6 @@
 // The paired SpiceOwl Connector owns its credential. This bridge accepts only finite local library operations.
-const reads = new Set(['find_symbol','inspect_symbol','capability', 'catalog', 'describe', 'read_design','read_source', 'read_file', 'receipt', 'branches','workspace_status','history','impact','diff','commit_preview','restore_preview','delete_preview','preview_unregistered']);
-const writes = new Set(['register_model_symbols','sync_pdk_symbols','save_design','apply_changes','commit','restore','register_cell','rename_cell','switch_branch','create_branch',
+const reads = new Set(['find_symbol','inspect_symbol','capability', 'catalog', 'check_library', 'describe', 'read_design','read_source', 'read_file', 'receipt', 'branches','workspace_status','history','impact','diff','commit_preview','restore_preview','delete_preview','preview_unregistered']);
+const writes = new Set(['sync_pdk_symbols','save_design','apply_changes','commit','restore','register_cell','rename_cell','switch_branch','create_branch',
   'delete_view','delete_cell','delete_library','restore_checkpoint','submit_pr','run_tb_ci','create_library', 'create_cell', 'clone_cell', 'create_view']);
 const complete = result => ['complete', 'completed', 'succeeded'].includes(result?.state || result?.status);
 
