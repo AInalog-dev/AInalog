@@ -81,6 +81,8 @@ export function mountSchematicEditor({
   getVerilogAModels=()=>[],
   getPdkSession=()=>null,
   onOpenPdkSetup=null,
+  onSyncSymbols=null,
+  listSymbolHosts=null,
   isProbeActive=()=>false,
   isVerilogAInstance=null,
   bridge=null,
@@ -779,6 +781,38 @@ export function mountSchematicEditor({
         pdkBar.append(pdkBtn);
       }
       body.append(pdkBar);
+      if(ctx.activeLibrary?.bundle?.disk&&onSyncSymbols&&listSymbolHosts){
+        const controls=el('details');
+        controls.append(el('summary','布局前同步 OA 符号 · 仅当前网表'));
+        const server=el('select'),catalog=el('input'),sync=el('button','同步符号','cg-ed-btn-mini');
+        server.setAttribute('aria-label','已登记的 EDA 服务器');
+        catalog.placeholder='/project/cds.lib';
+        catalog.setAttribute('aria-label','远端 cds.lib 路径');
+        sync.type='button';
+        sync.disabled=true;
+        const note=el('p',info.canonicalPath,'cg-ed-muted');
+        controls.ontoggle=async()=>{
+          if(!controls.open||server.options.length)return;
+          try{
+            for(const h of await listSymbolHosts())if(h.host_id)server.add(new Option(h.label,h.host_id));
+            if(!server.options.length)note.textContent='请先登记 EDA 服务器。';
+            else sync.disabled=false;
+          }catch(error){note.textContent=error.message;}
+        };
+        sync.onclick=async()=>{
+          if(!catalog.value.trim()){catalog.focus();return;}
+          sync.disabled=true;
+          note.textContent='正在读取 OA 符号…';
+          try{
+            if(ctx.activeLibrary!==getProjectContext()?.activeLibrary)throw Error('当前设计已变化，请重新打开。');
+            await onSyncSymbols(info.canonicalPath,server.value,catalog.value.trim());
+            dialog.close();
+          }catch(error){note.textContent=error.message;}
+          finally{sync.disabled=false;}
+        };
+        controls.append(server,catalog,sync,note);
+        body.append(controls);
+      }
 
       const search=document.createElement('input');
       search.type='search';search.className='cg-ed-search';search.placeholder='搜索晶体管、PDK 型号、基础器件、子电路或 Verilog-A 模块…';
