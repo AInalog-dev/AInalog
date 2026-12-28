@@ -42,6 +42,88 @@ export function sanitizeForPublicLibrary(text=''){
     .join('\n');
 }
 
+function redactPrivateValue(value){
+  if(typeof value==='string'){
+    PRIVATE_PATH_RE.lastIndex=0;
+    return value.replace(PRIVATE_PATH_RE,'<remote-path>');
+  }
+  if(Array.isArray(value))return value.map(redactPrivateValue);
+  if(value&&typeof value==='object'){
+    return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,redactPrivateValue(v)]));
+  }
+  return value;
+}
+
+export function inferImportedCellKind(imp,netlistText=''){
+  const text=String(netlistText||imp?.text||'');
+  if(imp?.wrappedAsSubckt)return 'circuit';
+  if(imp?.maestroApplied)return 'testbench';
+  const hasSubckt=/^\s*\.?subckt\s+/im.test(text);
+  if(!hasSubckt){
+    const hasStimulus=/\b(?:vsource|isource|port|vdc|idc|vsin|vpulse|ipulse|vpwl|ipwl|iprobe)\b/i.test(text);
+    const hasAnalysis=/^\s*(?:\.(?:tran|dc|ac|noise|stb)\b|\S+\s+(?:tran|dc|ac|stb|noise|sp|pss|pac|pnoise)\b)/im.test(text);
+    if(hasStimulus||hasAnalysis)return 'testbench';
+  }
+  return 'circuit';
+}
+
+export function detectExternalModelDeps(imp,rawText=''){
+  const found=[];
+  const seen=new Set();
+  const add=(path,section='',directive='include')=>{
+    const p=String(path||'').trim();
+    const s=String(section||'').trim();
+    if(!p)return;
+    const key=`${p}\0${s}`;
+    if(seen.has(key))return;
+    seen.add(key);
+    found.push({path:p,section:s,directive});
+  };
+  for(const item of (Array.isArray(imp?.externalModelIncludes)?imp.externalModelIncludes:[])){
+    if(item&&typeof item==='object'&&item.path)add(item.path,item.section||'',item.directive||'include');
+  }
+  for(const item of (Array.isArray(imp?.maestroConfig?.model_files)?imp.maestroConfig.model_files:[])){
+    if(item&&typeof item==='object'&&item.path)add(item.path,item.section||'','include');
+  }
+  const incRe=/^\s*(include|ahdl_include|\.include|\.inc|\.lib)\s+(?:"([^"]+)"|'([^']+)'|([^\s;]+))(?:\s+(.*))?$/i;
+  const secRe=/\bsection\s*=\s*([^\s;]+)/i;
+  for(const line of String(rawText||'').split(/\r?\n/)){
+    const stripped=line.split('//')[0].trim();
+    if(!stripped||stripped.startsWith('*'))continue;
+    const m=incRe.exec(stripped);
+    if(!m)continue;
+    const dir=m[1].toLowerCase();
+    const ref=(m[2]||m[3]||m[4]||'').trim();
+    const rest=(m[5]||'').trim();
+    const secM=secRe.exec(rest);
+    const sec=secM?secM[1].trim():(dir==='.lib'&&rest?rest.split(/\s+/)[0]:'');
+    const isAbs=/^(?:\/|~|\$|[A-Za-z]:[\\/])/.test(ref);
+    const isPdkSec=Boolean(sec)&&!ref.startsWith('cells/');
+    if(isAbs||isPdkSec)add(ref,sec,dir);
+  }
+  return found;
+}
+
+export function buildSanitizedSimulationView(imp,externalDeps=[]){
+  const hasMaestro=Boolean(imp?.maestroConfig&&typeof imp.maestroConfig==='object');
+  const deps=Array.isArray(externalDeps)?externalDeps:[];
+  if(!hasMaestro&&!deps.length)return null;
+  const payload={
+    schema:'chipdock.virtuoso-simulation.v1',
+    source:{
+      lib:String(imp?.libName||''),
+      cell:String(imp?.cellName||imp?.name||''),
+      view:String(imp?.viewName||'schematic'),
+    },
+    maestro_applied:Boolean(imp?.maestroApplied),
+    requires_external_models:deps.length>0,
+    external_model_includes:redactPrivateValue(deps),
+    sibling_views:Array.isArray(imp?.siblingViews)?imp.siblingViews:[],
+    ...(hasMaestro?{maestro_config:redactPrivateValue(imp.maestroConfig)}:{}),
+  };
+  return JSON.stringify(payload,null,2)+'\n';
+}
+
 export function sanitizeCellId(raw=''){
   const base=String(raw||'')
     .replace(/\.[^.]+$/,'')
@@ -77,6 +159,12 @@ export function saveImportedSnapshot(project){
       rnlApplied:Boolean(project.rnlApplied),
       rnlStats:project.rnlStats||null,
       maestroApplied:Boolean(project.maestroApplied),
+      maestroConfig:project.maestroConfig||null,
+      wrappedAsSubckt:Boolean(project.wrappedAsSubckt),
+      topTerminals:Array.isArray(project.topTerminals)?project.topTerminals:[],
+      externalModelIncludes:Array.isArray(project.externalModelIncludes)?project.externalModelIncludes:[],
+      verilogaText:typeof project.verilogaText==='string'?project.verilogaText:null,
+      siblingViews:Array.isArray(project.siblingViews)?project.siblingViews:[],
       autoLayoutApplied:Boolean(project.autoLayoutApplied),
       autoLayoutStats:project.autoLayoutStats||null,
     };
@@ -457,6 +545,28 @@ export function mountImportedLayoutActions({
         : `Imported netlist (${imp.fileName}).`;
     descLabel.append(descInput);
 
+    const kindLabel=document.createElement('label');
+    kindLabel.className='cg-import-field';
+    kindLabel.append(Object.assign(document.createElement('span'),{textContent:'单元类型'}));
+    const kindSelect=document.createElement('select');
+    kindSelect.append(
+      new Option('电路单元 (circuit · 可被其他原理图复用)','circuit'),
+      new Option('仿真测试台 (testbench · 顶层激励与分析)','testbench'),
+    );
+    kindSelect.value=inferImportedCellKind(imp,rawText);
+    kindLabel.append(kindSelect);
+
+    const externalDeps=detectExternalModelDeps(imp,rawText);
+    const simViewContent=buildSanitizedSimulationView(imp,externalDeps);
+    const hasVerilogaView=typeof imp.verilogaText==='string'&&imp.verilogaText.trim().length>0;
+    const companionNotes=[];
+    if(externalDeps.length)companionNotes.push(`检测到 ${externalDeps.length} 项外部 PDK/模型依赖（自动标记 requires_external_models）`);
+    if(simViewContent)companionNotes.push('将同步写入脱敏后的 simulation 仿真配置视图');
+    if(hasVerilogaView)companionNotes.push('将同步写入同名 veriloga (.va) 视图');
+    const companionHint=companionNotes.length
+      ? Object.assign(document.createElement('p'),{className:'cg-import-note',textContent:companionNotes.join('；')+'。'})
+      : null;
+
     let redactCheck=null;
     const redactWrap=document.createElement('label');
     redactWrap.className='cg-import-check';
@@ -480,7 +590,8 @@ export function mountImportedLayoutActions({
     submitBtn.type='submit';submitBtn.className='is-primary';submitBtn.textContent='确认存入电路库';
     foot.append(cancelBtn,submitBtn);
 
-    form.append(lead,libLabel,cellLabel,descLabel);
+    form.append(lead,libLabel,cellLabel,kindLabel,descLabel);
+    if(companionHint)form.append(companionHint);
     if(containsPrivate)form.append(redactWrap);
     form.append(errBox,foot);
 
@@ -508,7 +619,7 @@ export function mountImportedLayoutActions({
             args:{library_id:libraryId,name:libraryId,description:'Created from imported schematic.',base_commit:baseCommit},
             idempotency_key:libKey,
           });
-          baseCommit=libRes?.commit||baseCommit;
+          baseCommit=libRes?.base_commit||libRes?.commit||baseCommit;
         }
         const finalContent=(redactCheck?.checked?sanitizeForPublicLibrary(rawText):rawText);
         const key='imp-save-'+(globalThis.crypto?.randomUUID?.()||(Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10)));
@@ -517,15 +628,51 @@ export function mountImportedLayoutActions({
           cell_id:cellId,
           name:imp.cellName||cellId,
           description:descInput.value.trim(),
-          kind:'circuit',
+          kind:kindSelect.value==='testbench'?'testbench':'circuit',
+          requires_external_models:externalDeps.length>0,
           content:finalContent,
           support_files:Object.fromEntries(Object.entries(dependencies).map(([path,body])=>
             [path,redactCheck?.checked?sanitizeForPublicLibrary(body):body])),
           base_commit:baseCommit,
         };
         const result=await libraryBridge.request('execute',{operation:'create_cell',args,idempotency_key:key});
+        baseCommit=result?.base_commit||result?.commit||baseCommit;
+        const extraSaved=[];
+        const extraWarnings=[];
+        const simTargetCell=result?.testbench_cell_id||cellId;
+        if(simViewContent){
+          try{
+            const simKey='imp-sim-'+(globalThis.crypto?.randomUUID?.()||(Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10)));
+            const simRes=await libraryBridge.request('execute',{
+              operation:'create_view',
+              args:{library_id:libraryId,cell_id:simTargetCell,view_id:'simulation',label:'Maestro / Simulation',content:simViewContent,base_commit:baseCommit},
+              idempotency_key:simKey,
+            });
+            baseCommit=simRes?.base_commit||simRes?.commit||baseCommit;
+            extraSaved.push('simulation');
+          }catch(viewErr){
+            extraWarnings.push(`simulation 视图跳过：${viewErr?.message||String(viewErr)}`);
+          }
+        }
+        if(hasVerilogaView){
+          try{
+            const vaBody=redactCheck?.checked?sanitizeForPublicLibrary(imp.verilogaText):imp.verilogaText;
+            const vaKey='imp-va-'+(globalThis.crypto?.randomUUID?.()||(Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10)));
+            const vaRes=await libraryBridge.request('execute',{
+              operation:'create_view',
+              args:{library_id:libraryId,cell_id:cellId,view_id:'veriloga',label:'Verilog-A',content:vaBody,base_commit:baseCommit},
+              idempotency_key:vaKey,
+            });
+            baseCommit=vaRes?.base_commit||vaRes?.commit||baseCommit;
+            extraSaved.push('veriloga');
+          }catch(viewErr){
+            extraWarnings.push(`veriloga 视图跳过：${viewErr?.message||String(viewErr)}`);
+          }
+        }
         dlg.close();
-        notify(`已将「${cellId}」（含完整 RNL 坐标）存入电路库 ${libraryId}。`);
+        const extraSuffix=extraSaved.length?`（含 ${extraSaved.join(' / ')} 视图）`:'';
+        notify(`已将「${cellId}」存入电路库 ${libraryId}${extraSuffix}。`);
+        if(extraWarnings.length)notify(extraWarnings.join('；'),{kind:'warning'});
         await onSavedToLibrary?.({libraryId,cellId,result});
       }catch(error){
         errBox.textContent=error?.message||String(error);

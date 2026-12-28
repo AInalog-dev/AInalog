@@ -19,7 +19,7 @@
 import { observePanelDensity } from '../../../modules/workspace/panel-density.js';
 import { buildSchematicGroupedTimeline } from '../../../modules/workspace/live-sync.js';
 
-import { EFFORT_LABELS, PERMISSION_META, shortBackendName, normalizeEffortValue, stripContextPrefix, deriveThreadTitle, formatClock, formatClockWithSeconds, formatDurationMs, formatAccountLabel, makeRequestKey, makeUiIcon, THREAD_STORE_PREFIX, readStoredThreads, writeStoredThreads, renderMarkdownMessage } from './ai/helpers.js';
+import { EFFORT_LABELS, PERMISSION_META, MCP_ACCESS_META, normalizeMcpAccessMode, shortBackendName, normalizeEffortValue, stripContextPrefix, deriveThreadTitle, formatClock, formatClockWithSeconds, formatDurationMs, formatAccountLabel, makeRequestKey, makeUiIcon, THREAD_STORE_PREFIX, readStoredThreads, writeStoredThreads, renderMarkdownMessage } from './ai/helpers.js';
 import { agentFailureMessage, agentStateLabel, completedAgentState, mapSpiceOwlEventToCoDesign, mapSpiceOwlUiPatchToCoDesign, buildChipDockContextPrefix, buildAssistanceDraft, composeAgentMessage } from './ai/protocol.js';
 import { renderCoDesignHistoryContent } from './ai/history.js';
 import { readOnboardingPrefs, subscribeOnboardingPrefs } from '../studio/onboarding-prefs.js';
@@ -629,6 +629,10 @@ export function mountSpiceOwlAiPanel(container, {
     return ['safe', 'supervised', 'full_access'].includes(m) ? m : 'safe';
   }
 
+  function currentMcpAccessMode() {
+    return normalizeMcpAccessMode(mcpSetup?.mcp_access_mode, status?.permission_mode || mcpSetup?.permission_mode);
+  }
+
   function currentMcpClient() {
     const clients = mcpSetup?.clients && typeof mcpSetup.clients === 'object' ? mcpSetup.clients : null;
     if (!clients) return null;
@@ -1189,8 +1193,28 @@ export function mountSpiceOwlAiPanel(container, {
 
   function buildPermissionField({ isMcpView = false } = {}) {
     const permField = el('div', isMcpView ? 'cg-so-ai-set-field cg-so-ai-mcp-perm' : 'cg-so-ai-set-field');
+    const useMcpTwoTier = isMcpView || connectMode === 'mcp';
+    if (useMcpTwoTier) {
+      const mcpMode = currentMcpAccessMode();
+      permField.append(el('span', 'cg-so-ai-set-label', 'MCP 工具权限'));
+      const permBar = el('div', 'cg-so-ai-seg');
+      for (const mid of ['read_only', 'read_write']) {
+        const b = el('button', 'cg-so-ai-seg-btn' + (mcpMode === mid ? ' is-active' : ''), MCP_ACCESS_META[mid].label);
+        b.type = 'button';
+        b.dataset.action = 'set-mcp-access';
+        b.dataset.mcpAccess = mid;
+        b.disabled = busy;
+        b.onclick = () => { void applyMcpAccessMode(mid); };
+        permBar.append(b);
+      }
+      permField.append(
+        permBar,
+        el('div', 'cg-so-ai-set-hint', MCP_ACCESS_META[mcpMode].desc),
+      );
+      return permField;
+    }
+
     const permMode = currentPermissionMode();
-    const useMcpDesc = isMcpView || connectMode === 'mcp';
     permField.append(el('span', 'cg-so-ai-set-label', '执行权限'));
     const permBar = el('div', 'cg-so-ai-seg');
     for (const pid of ['safe', 'supervised', 'full_access']) {
@@ -1204,7 +1228,7 @@ export function mountSpiceOwlAiPanel(container, {
     }
     permField.append(
       permBar,
-      el('div', 'cg-so-ai-set-hint', (useMcpDesc ? PERMISSION_META[permMode].mcpDesc : PERMISSION_META[permMode].desc)),
+      el('div', 'cg-so-ai-set-hint', PERMISSION_META[permMode].desc),
     );
 
     if (fullAccessConfirm && permMode !== 'full_access') {
@@ -1212,9 +1236,7 @@ export function mountSpiceOwlAiPanel(container, {
       cbox.append(el(
         'p',
         '',
-        useMcpDesc
-          ? '确认开启「满血全权」？开启后外部 MCP 客户端将获得本机工具与远端提交的完整权限（仅限受信任本机环境）。'
-          : '确认开启「满血全权」？开启后 Agent 将自动执行本机工具与远端提交，不再逐项弹窗（仅限受信任本机环境，可随时点击「停止」急停）。',
+        '确认开启「满血全权」？开启后 Agent 将自动执行本机工具与远端提交，不再逐项弹窗（仅限受信任本机环境，可随时点击「停止」急停）。',
       ));
       const cRow = el('div', 'cg-so-ai-row');
       const okBtn = el('button', 'cg-so-ai-send cg-so-ai-xs', '确认开启');
@@ -2666,13 +2688,50 @@ export function mountSpiceOwlAiPanel(container, {
       const res = await c.request('/api/codex/permission', { method: 'POST', body, timeout: 20000 });
       const nextMode = res?.permission_mode || mode;
       status = { ...status, permission_mode: nextMode };
-      if (mcpSetup && typeof mcpSetup === 'object') {
+      if (mcpSetup && typeof mcpSetup === 'object' && !mcpSetup.mcp_access_mode) {
         mcpSetup = { ...mcpSetup, permission_mode: nextMode, writes_allowed: nextMode === 'supervised' || nextMode === 'full_access' };
       }
       await refreshStatus();
       notify(`AI 权限已切换为「${PERMISSION_META[nextMode]?.label || nextMode}」。`);
     } catch (err) {
       setNote(err?.message || '切换权限模式失败', true);
+    } finally {
+      busy = false;
+      renderAll();
+    }
+  }
+
+  async function applyMcpAccessMode(mode) {
+    const c = client();
+    if (!c || busy) return;
+    if (mode !== 'read_only' && mode !== 'read_write') return;
+    busy = true;
+    fullAccessConfirm = false;
+    setNote('');
+    renderAll();
+    try {
+      let res = null;
+      try {
+        res = await c.request('/api/mcp/access', { method: 'POST', body: { mcp_access_mode: mode }, timeout: 20000 });
+      } catch (err) {
+        const statusCode = Number(err?.status || 0);
+        if (statusCode === 404 || statusCode === 405) {
+          const fallbackPerm = mode === 'read_write' ? 'supervised' : 'safe';
+          await c.request('/api/codex/permission', { method: 'POST', body: { permission_mode: fallbackPerm }, timeout: 20000 });
+          status = { ...status, permission_mode: fallbackPerm };
+        } else {
+          throw err;
+        }
+      }
+      if (res?.setup && typeof res.setup === 'object') {
+        mcpSetup = res.setup;
+      } else {
+        mcpSetup = { ...(mcpSetup || {}), mcp_access_mode: mode, writes_allowed: mode === 'read_write' };
+        await refreshStatus();
+      }
+      notify(`MCP 权限已切换为「${MCP_ACCESS_META[mode]?.label || mode}」。`);
+    } catch (err) {
+      setNote(err?.message || '切换 MCP 权限失败', true);
     } finally {
       busy = false;
       renderAll();

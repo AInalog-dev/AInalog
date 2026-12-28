@@ -127,6 +127,7 @@ export function mountLibraryManager({
     filter:'',
     includeMaestro:true,
     preserveRnl:true,
+    exportSubcktMode:'auto',
     maestroView:'',
     busy:false,
     busyMessage:'',
@@ -746,11 +747,13 @@ export function mountLibraryManager({
     remoteState.error='';
     renderRemotePane();
     try{
+      const exportAsSubckt=remoteState.exportSubcktMode==='subckt'?true:(remoteState.exportSubcktMode==='top'?false:undefined);
       const res=await remoteLibrary.exportSchematic({
         ...hostArgs,
         path:target,
         include_maestro:Boolean(remoteState.includeMaestro),
         preserve_rnl:Boolean(remoteState.preserveRnl),
+        ...(exportAsSubckt!==undefined?{export_as_subckt:exportAsSubckt}:{}),
         ...(remoteState.maestroView?{maestro_view:remoteState.maestroView}:{}),
         ...(remoteState.virtuosoContext?.cds_lib?{cds_lib:remoteState.virtuosoContext.cds_lib}:{}),
       });
@@ -777,6 +780,11 @@ export function mountLibraryManager({
         maestroApplied:Boolean(res.maestro_applied),
         maestroConfig:res.maestro_config||null,
         detectedMaestro:res.detected_maestro||[],
+        wrappedAsSubckt:Boolean(res.wrapped_as_subckt),
+        topTerminals:Array.isArray(res.top_terminals)?res.top_terminals:[],
+        externalModelIncludes:Array.isArray(res.external_model_includes)?res.external_model_includes:[],
+        verilogaText:typeof res.veriloga_text==='string'?res.veriloga_text:null,
+        siblingViews:Array.isArray(res.sibling_views)?res.sibling_views:[],
         rnlApplied:Boolean(res.rnl_applied),
         rnlStats:res.rnl_stats||null,
         oaTool:res.oa_tool||null,
@@ -1039,7 +1047,17 @@ export function mountLibraryManager({
       maeChk.type='checkbox';maeChk.checked=remoteState.includeMaestro;maeChk.disabled=remoteState.busy;
       maeChk.onchange=()=>{remoteState.includeMaestro=maeChk.checked;};
       maeLab.append(maeChk,document.createTextNode('同步解析 Maestro 仿真配置'));
-      opts.append(rnlLab,maeLab);
+      const subSel=document.createElement('select');
+      subSel.disabled=remoteState.busy;
+      subSel.title='自动：纯电路单元自动封装为 subckt，测试台保留顶层网表';
+      subSel.append(
+        new Option('导出形态：自动（单元→subckt / TB→顶层）','auto'),
+        new Option('导出形态：封装为可复用子电路 (subckt)','subckt'),
+        new Option('导出形态：平铺顶层网表 (Top-level)','top'),
+      );
+      subSel.value=remoteState.exportSubcktMode||'auto';
+      subSel.onchange=()=>{remoteState.exportSubcktMode=subSel.value;};
+      opts.append(rnlLab,maeLab,subSel);
       inspector.append(opts);
       const acts=el('div',undefined,'cg-library-remote-actions');
       const openBtn=button(remoteState.busy?'正在导出…':'打开远端原理图到画布',()=>void openRemoteSchematic(schPath));
@@ -1085,7 +1103,17 @@ export function mountLibraryManager({
       maeChk.type='checkbox';maeChk.checked=remoteState.includeMaestro;maeChk.disabled=remoteState.busy;
       maeChk.onchange=()=>{remoteState.includeMaestro=maeChk.checked;};
       maeLab.append(maeChk,document.createTextNode('同步解析 Maestro 仿真配置'));
-      opts.append(rnlLab,maeLab);
+      const subSel=document.createElement('select');
+      subSel.disabled=remoteState.busy;
+      subSel.title='自动：纯电路单元自动封装为 subckt，测试台保留顶层网表';
+      subSel.append(
+        new Option('导出形态：自动（单元→subckt / TB→顶层）','auto'),
+        new Option('导出形态：封装为可复用子电路 (subckt)','subckt'),
+        new Option('导出形态：平铺顶层网表 (Top-level)','top'),
+      );
+      subSel.value=remoteState.exportSubcktMode||'auto';
+      subSel.onchange=()=>{remoteState.exportSubcktMode=subSel.value;};
+      opts.append(rnlLab,maeLab,subSel);
       const mviews=vctx.maestro_views||[];
       if(mviews.length){
         const mSel=document.createElement('select');

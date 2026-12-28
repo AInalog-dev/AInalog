@@ -905,7 +905,7 @@ export function createSpiceOwlConnectorManager({
     async exportRemoteSchematic(args) {
       const c = requireClient();
       const body = { path: args.path };
-      for (const k of ['host_id', 'ssh_target', 'include_maestro', 'preserve_rnl', 'maestro_view', 'maestro_test', 'cds_lib']) {
+      for (const k of ['host_id', 'ssh_target', 'include_maestro', 'preserve_rnl', 'export_as_subckt', 'maestro_view', 'maestro_test', 'cds_lib']) {
         if (args?.[k] !== undefined && args[k] !== null && args[k] !== '') body[k] = args[k];
       }
       return c.request('/api/library/ssh-export-schematic', { method: 'POST', body, timeout: 120000 });

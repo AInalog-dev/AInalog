@@ -47,6 +47,30 @@ export const PERMISSION_META = {
   },
 };
 
+export const MCP_ACCESS_META = {
+  read_only: {
+    label: '🔒 只读',
+    short: '只读',
+    desc: '仅允许外部 MCP 客户端读取电路库、原理图、波形与仿真状态；写入与仿真执行将被服务端拦截。',
+  },
+  read_write: {
+    label: '⚡ 读写 · 外部审批',
+    short: '读写',
+    desc: '向外部 MCP 客户端开放完整工具及 readOnlyHint 注解，具体写操作由外部客户端（Cursor / Claude / Codex / Gemini 等）统一弹窗审批。',
+  },
+};
+
+export function normalizeMcpAccessMode(mode, fallbackPermissionMode = 'safe') {
+  const raw = String(mode || '').trim().toLowerCase();
+  if (raw === 'read_only' || raw === 'read_write') return raw;
+  if (raw === 'safe') return 'read_only';
+  if (raw === 'supervised' || raw === 'full_access' || raw === 'full-access') return 'read_write';
+  const fb = String(fallbackPermissionMode || 'safe').trim().toLowerCase();
+  return (fb === 'read_write' || fb === 'supervised' || fb === 'full_access' || fb === 'full-access')
+    ? 'read_write'
+    : 'read_only';
+}
+
 export function shortBackendName(row) {
   if (!row) return 'Agent';
   if (row.id && AGENT_LABELS[row.id]) return AGENT_LABELS[row.id];

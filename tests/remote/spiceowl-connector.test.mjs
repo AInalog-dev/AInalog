@@ -1,4 +1,11 @@
 import { buildAssistanceDraft, composeAgentMessage } from '../../apps/web/remote/ai/protocol.js';
+import { MCP_ACCESS_META, normalizeMcpAccessMode } from '../../apps/web/remote/ai/helpers.js';
+import {
+  buildSanitizedSimulationView,
+  detectExternalModelDeps,
+  hasPrivatePaths,
+  inferImportedCellKind,
+} from '../../apps/web/studio/import-actions.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -409,10 +416,14 @@ test('mountSpiceOwlAiPanel offers ACP/MCP mode toggle without standalone MCP ins
   let threadCounter = 1;
   let activeThreadId = 'th-1';
   let permissionMode = 'safe';
+  let mcpAccessMode = 'read_only';
   const makeMcpPayload = () => ({
     schema: 'spiceowl.mcp-setup.v1',
     enabled: true,
     mcp_url: 'http://127.0.0.1:8765/mcp',
+    mcp_access_mode: mcpAccessMode,
+    mcp_access_modes: ['read_only', 'read_write'],
+    writes_allowed: mcpAccessMode === 'read_write',
     tool_count: 18,
     clients: {
       codex: {
@@ -474,6 +485,10 @@ test('mountSpiceOwlAiPanel offers ACP/MCP mode toggle without standalone MCP ins
           return { ok: true, turn_id: 'turn-1' };
         }
         if (path === '/api/mcp/status') return makeMcpPayload();
+        if (path === '/api/mcp/access') {
+          mcpAccessMode = opts.body?.mcp_access_mode || mcpAccessMode;
+          return { ok: true, mcp_access_mode: mcpAccessMode, writes_allowed: mcpAccessMode === 'read_write', setup: makeMcpPayload() };
+        }
         if (path === '/api/mcp/install') {
           assert.deepEqual(opts.body, { backend: 'codex' });
           configured = true;
@@ -603,29 +618,29 @@ test('mountSpiceOwlAiPanel offers ACP/MCP mode toggle without standalone MCP ins
   mcpBtn.click();
   assert.equal(panel.getConnectMode(), 'mcp');
 
-  // In MCP mode, settings drawer hides model/effort but keeps Execution Permission
+  // In MCP mode, settings drawer hides model/effort and renders the clean 2-tier MCP access toggle (read_only / read_write)
   const settingsDrawerEl = container.queryAll(n => n.className?.includes('cg-so-ai-settings-drawer'))[0];
   assert.equal(settingsDrawerEl.queryAll(n => n.dataset?.control === 'settings-model').length, 0);
   assert.equal(settingsDrawerEl.queryAll(n => n.dataset?.control === 'settings-effort').length, 0);
-  assert.equal(settingsDrawerEl.queryAll(n => n.dataset?.action === 'set-permission').length, 3);
+  assert.equal(settingsDrawerEl.queryAll(n => n.dataset?.action === 'set-mcp-access').length, 2);
+  assert.equal(settingsDrawerEl.queryAll(n => n.dataset?.action === 'set-permission').length, 0);
 
-  // Even with settings closed, MCP view itself renders Execution Permission (since it gates MCP write tools)
+  // Even with settings closed, MCP view itself renders the 2-tier MCP access toggle (no 3-tier full_access confirm)
   gearBtn.click();
   assert.equal(settingsDrawerEl.hidden, true);
   const mcpViewEl = container.queryAll(n => n.className?.includes('cg-so-ai-mcp-view'))[0];
   assert.equal(mcpViewEl.hidden, false);
-  const mcpFullBtn = mcpViewEl.queryAll(n => n.dataset?.action === 'set-permission' && n.dataset.permission === 'full_access')[0];
-  assert.ok(mcpFullBtn);
-  mcpFullBtn.click();
-  const mcpConfirmBtn = mcpViewEl.queryAll(n => n.dataset?.action === 'confirm-full-access')[0];
-  assert.ok(mcpConfirmBtn);
-  mcpConfirmBtn.click();
+  const mcpRwBtn = mcpViewEl.queryAll(n => n.dataset?.action === 'set-mcp-access' && n.dataset.mcpAccess === 'read_write')[0];
+  assert.ok(mcpRwBtn);
+  mcpRwBtn.click();
   await flush();
-  assert.ok(calls.some(c => c.path === '/api/codex/permission' && c.body?.permission_mode === 'full_access' && c.body?.confirmed_full_access === true));
-  const mcpSafeBtn = mcpViewEl.queryAll(n => n.dataset?.action === 'set-permission' && n.dataset.permission === 'safe')[0];
-  mcpSafeBtn.click();
+  assert.ok(calls.some(c => c.path === '/api/mcp/access' && c.body?.mcp_access_mode === 'read_write'));
+  assert.equal(mcpViewEl.queryAll(n => n.dataset?.action === 'confirm-full-access').length, 0);
+  const mcpRoBtn = mcpViewEl.queryAll(n => n.dataset?.action === 'set-mcp-access' && n.dataset.mcpAccess === 'read_only')[0];
+  assert.ok(mcpRoBtn);
+  mcpRoBtn.click();
   await flush();
-  assert.ok(calls.some(c => c.path === '/api/codex/permission' && c.body?.permission_mode === 'safe'));
+  assert.ok(calls.some(c => c.path === '/api/mcp/access' && c.body?.mcp_access_mode === 'read_only'));
 
   const connectMcpBtn = container.queryAll(n => n.dataset?.action === 'mcp-connect')[0];
   connectMcpBtn.click();
@@ -1295,4 +1310,78 @@ test('pairRemoteSpiceOwlServer verifies via /api/auth/verify with expected_user,
   assert.equal(mgr.getState().connected, true);
   assert.equal(mgr.getState().port, 443);
   assert.equal(mgr.getClient().token, sessionToken);
+});
+
+test('Issue #25: 2-tier MCP access helpers normalize read_only/read_write and fall back cleanly from legacy 3-tier modes', () => {
+  assert.equal(normalizeMcpAccessMode('read_only', 'full_access'), 'read_only');
+  assert.equal(normalizeMcpAccessMode('read_write', 'safe'), 'read_write');
+  assert.equal(normalizeMcpAccessMode(null, 'safe'), 'read_only');
+  assert.equal(normalizeMcpAccessMode(null, 'supervised'), 'read_write');
+  assert.equal(normalizeMcpAccessMode(null, 'full_access'), 'read_write');
+  assert.ok(MCP_ACCESS_META.read_only.label.includes('只读'));
+  assert.ok(MCP_ACCESS_META.read_write.label.includes('读写'));
+});
+
+test('Issue #24: exportRemoteSchematic forwards export_as_subckt and import-actions infers kind, PDK deps, and sanitized simulation views', async () => {
+  const f = makePopupFixture();
+  const seen = [];
+  const token = 'spw_direct_token_9876543210';
+  const map = new Map();
+  const storage = { getItem: k => map.get(k) ?? null, setItem: (k, v) => map.set(k, v), removeItem: k => map.delete(k) };
+  const fetcher = async (url, init = {}) => {
+    const body = init.body ? JSON.parse(init.body) : null;
+    seen.push({ path: new URL(url).pathname, body });
+    if (url.endsWith('/health')) {
+      return { ok: true, status: 200, json: async () => ({ ok: true, product: 'spiceowl', port: 8765, version: '0.3.0a1' }), text: async () => '{}' };
+    }
+    if (url.endsWith('/api/library/ssh-export-schematic')) {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ file_name: 'ota.scs', text: 'subckt ota IN OUT\nends ota\n', wrapped_as_subckt: true }) };
+    }
+    return { ok: true, status: 200, text: async () => '{}' };
+  };
+  const mgr = createSpiceOwlConnectorManager({ win: f.win, fetcher, storage, ports: [8765] });
+  try {
+    const connectPromise = mgr.connect({ baseUrl: SPICEOWL_DEFAULT_BASE });
+    f.send({ type: 'spiceowl.connector.authorized', token, baseUrl: SPICEOWL_DEFAULT_BASE, version: '0.3.0a1', capabilities: { acp: true, embed: true } });
+    await connectPromise;
+    await mgr.exportRemoteSchematic({ host_id: 'eda1', path: '/proj/lib/ota/schematic', export_as_subckt: true, include_maestro: false });
+    await mgr.exportRemoteSchematic({ host_id: 'eda1', path: '/proj/lib/tb/schematic', export_as_subckt: false, include_maestro: true });
+    const exportCalls = seen.filter(s => s.path === '/api/library/ssh-export-schematic');
+    assert.equal(exportCalls.length, 2);
+    assert.equal(exportCalls[0].body.export_as_subckt, true);
+    assert.equal(exportCalls[1].body.export_as_subckt, false);
+  } finally {
+    mgr.disconnect();
+  }
+
+  // Kind inference
+  assert.equal(inferImportedCellKind({ wrappedAsSubckt: true }, 'subckt ota IN OUT\nends ota\n'), 'circuit');
+  assert.equal(inferImportedCellKind({ maestroApplied: true }, 'R0 (a b) resistor r=1k\n'), 'testbench');
+  assert.equal(inferImportedCellKind({}, 'V0 (vdd 0) vsource dc=1.2\ntran tran stop=10n\n'), 'testbench');
+  assert.equal(inferImportedCellKind({}, 'subckt inv IN OUT\nM0 (OUT IN 0 0) nch\nends inv\n'), 'circuit');
+
+  // External PDK model detection + private path sanitization for Maestro simulation view
+  const rawNet = 'include "/home/alice/pdk/t28/models.scs" section=tt_mos\ninclude "cells/bias.scs"\n';
+  const imp = {
+    libName: 'analog_lib',
+    cellName: 'tb_ota',
+    maestroApplied: true,
+    siblingViews: ['schematic', 'symbol', 'maestro', 'veriloga'],
+    maestroConfig: {
+      model_files: [{ path: '/home/alice/pdk/t28/models.scs', section: 'tt_mos' }],
+      variables: { vdd: '1.2' },
+      analyses: [{ type: 'tran', stop: '50n' }],
+    },
+  };
+  const deps = detectExternalModelDeps(imp, rawNet);
+  assert.equal(deps.length, 1);
+  assert.equal(deps[0].section, 'tt_mos');
+  const simJson = buildSanitizedSimulationView(imp, deps);
+  assert.ok(simJson);
+  assert.equal(hasPrivatePaths(simJson), false, 'simulation view must not leak /home/<user>/ paths');
+  const parsed = JSON.parse(simJson);
+  assert.equal(parsed.requires_external_models, true);
+  assert.equal(parsed.maestro_config.variables.vdd, '1.2');
+  assert.equal(parsed.maestro_config.analyses[0].type, 'tran');
+  assert.equal(parsed.external_model_includes[0].section, 'tt_mos');
 });
