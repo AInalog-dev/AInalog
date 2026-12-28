@@ -44,11 +44,29 @@ function saveRememberedPort(port) {
 
 export const SPICEOWL_REPO_URL = 'https://github.com/spiceowl-dev/spiceowl';
 export const SPICEOWL_ZIP_URL = 'https://github.com/spiceowl-dev/spiceowl/archive/refs/heads/main.zip';
-export const SPICEOWL_SERVER_TARBALL_URL = 'https://github.com/spiceowl-dev/spiceowl/releases/latest/download/spiceowl-server-lite.tar.gz';
+export const SPICEOWL_INSTALL_CLI_URL = 'https://raw.githubusercontent.com/spiceowl-dev/spiceowl/main/scripts/install-cli.sh';
 export const SPICEOWL_RELEASES_URL = 'https://github.com/spiceowl-dev/spiceowl/releases/latest';
 export const SPICEOWL_GUIDE_URL = 'https://spiceowl-dev.github.io/spiceowl/workflow.html';
 
 const TOKEN_RE = /^[A-Za-z0-9_.-]{16,256}$/;
+
+function urlPort(raw) {
+  try {
+    const u = new URL(raw);
+    return Number(u.port) || (u.protocol === 'https:' ? 443 : 80);
+  } catch {
+    return null;
+  }
+}
+
+export function extractRemoteSpiceOwlUser(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed || /^https?:\/\//i.test(trimmed)) return '';
+  const atIdx = trimmed.indexOf('@');
+  if (atIdx <= 0) return '';
+  const user = trimmed.slice(0, atIdx).trim();
+  return user && !/\s/.test(user) ? user : '';
+}
 
 export function isLoopbackSpiceOwlUrl(raw) {
   if (typeof raw !== 'string' || !raw) return false;
@@ -432,20 +450,36 @@ export async function pairRemoteSpiceOwlServer({
     throw Error('请输入远端 spiceowl-server 的短配对码、自定义密码或 Token。');
   }
   const cleanBase = resolvedBase;
+  const expectedUser = extractRemoteSpiceOwlUser(baseUrl);
   const health = await probeSpiceOwlUrl(cleanBase, { timeout: 3500, fetcher });
   if (!health) {
     throw Error(`无法连接到 ${cleanBase}/health，请确认远端 spiceowl-server 已启动且端口可访问。`);
   }
-  if (TOKEN_RE.test(cleanCode)) {
-    return {
-      baseUrl: cleanBase,
-      token: cleanCode,
-      version: health.version || '',
-      capabilities: health.capabilities || {},
-    };
-  }
+  const extractError = (data, status) => {
+    const rawErr = data?.error;
+    if (typeof rawErr === 'string' && rawErr.trim()) return rawErr.trim();
+    if (rawErr && typeof rawErr === 'object' && typeof rawErr.message === 'string' && rawErr.message.trim()) {
+      return rawErr.message.trim();
+    }
+    if (typeof data?.detail === 'string' && data.detail.trim()) return data.detail.trim();
+    if (typeof data?.message === 'string' && data.message.trim()) return data.message.trim();
+    return `配对失败（HTTP ${status}）`;
+  };
   let lastError = null;
-  for (const endpoint of ['/pair/exchange', '/api/pair/exchange', '/api/v1/pair/exchange', '/pair']) {
+  const attempts = [
+    {
+      endpoint: '/api/auth/verify',
+      body: {
+        secret: cleanCode,
+        ...(expectedUser ? { expected_user: expectedUser } : {}),
+      },
+    },
+    ...['/pair/exchange', '/api/pair/exchange', '/api/v1/pair/exchange', '/pair'].map((endpoint) => ({
+      endpoint,
+      body: { code: cleanCode, pair_code: cleanCode, password: cleanCode, origin },
+    })),
+  ];
+  for (const { endpoint, body } of attempts) {
     try {
       const res = await fetcher(`${cleanBase}${endpoint}`, {
         method: 'POST',
@@ -453,15 +487,19 @@ export async function pairRemoteSpiceOwlServer({
         cache: 'no-store',
         credentials: 'omit',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: cleanCode, pair_code: cleanCode, password: cleanCode, origin }),
+        body: JSON.stringify(body),
       });
       if (res.status === 404 || res.status === 405) continue;
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        const msg = data?.error || data?.detail || data?.message || `配对失败（HTTP ${res.status}）`;
-        throw Error(msg);
+        throw Error(extractError(data, res.status));
       }
-      const token = String(data?.token || data?.access_token || '');
+      const token = String(
+        data?.session_token
+        || data?.token
+        || data?.access_token
+        || (data?.authenticated && TOKEN_RE.test(cleanCode) ? cleanCode : ''),
+      );
       if (!TOKEN_RE.test(token)) {
         throw Error('远端 spiceowl-server 返回的配对凭据无效。');
       }
@@ -473,9 +511,10 @@ export async function pairRemoteSpiceOwlServer({
       };
     } catch (err) {
       lastError = err;
+      if (endpoint === '/api/auth/verify') break;
     }
   }
-  throw lastError || Error('配对码验证失败，请确认远端 spiceowl-server 的 6 位配对码是否正确。');
+  throw lastError || Error('配对码验证失败，请确认远端 spiceowl-server 的配对码或密码是否正确。');
 }
 
 export function createSpiceOwlClient({
@@ -644,7 +683,7 @@ export function createSpiceOwlConnectorManager({
     connected: Boolean(client),
     connecting,
     baseUrl: client?.baseUrl || lastProbe?.baseUrl || '',
-    port: client ? Number(new URL(client.baseUrl).port) : (lastProbe?.port || null),
+    port: client ? urlPort(client.baseUrl) : (lastProbe?.port || null),
     version: client?.version || lastProbe?.version || '',
     capabilities: client?.capabilities ? { ...client.capabilities } : (lastProbe?.capabilities ? { ...lastProbe.capabilities } : {}),
     ready: Boolean(lastProbe?.ready || client),
@@ -698,7 +737,7 @@ export function createSpiceOwlConnectorManager({
     lastProbe = {
       ready: true,
       baseUrl: client.baseUrl,
-      port: Number(new URL(client.baseUrl).port),
+      port: urlPort(client.baseUrl),
       version: client.version,
       capabilities: client.capabilities,
     };

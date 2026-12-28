@@ -183,3 +183,64 @@ test('cell-only file with one subcircuit is left intact by the importer', () => 
   assert.equal(prepared.text, text);
   assert.deepEqual(prepared.supportFiles ?? {}, {});
 });
+
+test('SPICE single-cell file with .end stays intact, multi-subckt SPICE uses .sp/.include before .end, and multi-subckt supportFiles split cleanly', () => {
+  const singleSpice = [
+    '* single cell',
+    '.subckt inv a y',
+    'R1 a y 1k',
+    '.ends inv',
+    '.end',
+    '',
+  ].join('\n');
+  const singlePrepared = prepareImportedNetlist({
+    entryPath: 'inv.sp',
+    fileName: 'inv.sp',
+    text: singleSpice,
+  });
+  assert.equal(singlePrepared.text, singleSpice);
+  assert.deepEqual(singlePrepared.supportFiles ?? {}, {});
+
+  const mixedSpice = [
+    '* mixed spice',
+    '.subckt buf a y',
+    'R1 a y 1k',
+    '.ends buf',
+    'X0 in out buf',
+    'V1 in 0 dc 1',
+    '.end',
+    '',
+  ].join('\n');
+  const mixedPrepared = prepareImportedNetlist({
+    entryPath: 'tb.sp',
+    fileName: 'tb.sp',
+    text: mixedSpice,
+  });
+  assert.deepEqual(Object.keys(mixedPrepared.supportFiles), ['buf.sp']);
+  assert.match(mixedPrepared.supportFiles['buf.sp'], /^\* Cell buf/m);
+  const incIdx = mixedPrepared.text.indexOf('.include "buf.sp"');
+  const endIdx = mixedPrepared.text.indexOf('.end');
+  assert.ok(incIdx >= 0 && endIdx > incIdx, 'SPICE .include must precede .end');
+
+  // Support file with >=2 subckts + external PDK include must split & resolve cleanly.
+  const top = 'simulator lang=spectre\ninclude "cells.scs"\nX0 (a b) parent_cell\nV1 (a 0) vsource dc=1\n';
+  const cells = [
+    'simulator lang=spectre',
+    'include "/opt/pdk/models.scs" section=tt',
+    'subckt leaf_cell (a b)',
+    'R1 (a b) resistor r=1k',
+    'ends leaf_cell',
+    'subckt parent_cell (a b)',
+    'I0 (a b) leaf_cell',
+    'ends parent_cell',
+    '',
+  ].join('\n');
+  const src = buildImportedRnlSource({
+    entryPath: 'tb.scs',
+    fileName: 'tb.scs',
+    text: top,
+    supportFiles: { 'cells.scs': cells },
+  });
+  assert.ok(src.snapshot['/cells.scs']);
+  assert.ok(src.snapshot['/leaf_cell.scs']);
+});

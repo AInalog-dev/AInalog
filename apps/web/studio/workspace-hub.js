@@ -2,16 +2,15 @@ import {
   probeSpiceOwlConnector,
   wakeSpiceOwlConnector,
   SPICEOWL_ZIP_URL,
-  SPICEOWL_SERVER_TARBALL_URL,
-  SPICEOWL_RELEASES_URL,
+  SPICEOWL_INSTALL_CLI_URL,
   SPICEOWL_GUIDE_URL,
 } from '../remote/spiceowl-connector.js';
 import { readOnboardingPrefs } from './onboarding-prefs.js';
 
 const REPO_URL = 'https://github.com/AInalog-dev/AInalog';
-const SPICEOWL_CLI_SH = 'curl -fsSL https://raw.githubusercontent.com/spiceowl-dev/spiceowl/main/scripts/install-cli.sh | sh';
+const SPICEOWL_CLI_SH = `curl -fsSL ${SPICEOWL_INSTALL_CLI_URL} | sh`;
 const SPICEOWL_CLI_PS1 = 'irm https://raw.githubusercontent.com/spiceowl-dev/spiceowl/main/scripts/install-cli.ps1 | iex';
-const SPICEOWL_SERVER_CMD = `curl -fLO ${SPICEOWL_SERVER_TARBALL_URL} && tar -xzf spiceowl-server-lite.tar.gz && cd spiceowl-server-lite && ./start-server.sh start`;
+const SPICEOWL_SERVER_CMD = `${SPICEOWL_CLI_SH} && ~/.local/bin/spiceowl-server start`;
 const REMOTE_URL_STORAGE_KEY = 'ainalog.remote-server-url.v1';
 
 /** Unified top-bar connection hub reusing SpiceOwl Connector for SSH simulation, Virtuoso import, and ACP AI / MCP. */
@@ -22,6 +21,7 @@ export function mountWorkspaceHub({
   getStatus = () => ({}),
   subscribe = () => () => {},
   onConnect = null,
+  onRemoteConnected = null,
   onDisconnect = null,
   onOpenAI = null,
   onOpenSimulation = null,
@@ -177,8 +177,8 @@ export function mountWorkspaceHub({
       if (activeConnectTab === 'spiceowl-server') {
         const remoteBox = el('div', 'cg-hub-remote-box');
         remoteBox.append(
-          el('strong', '', '远端部署 spiceowl-server-lite（Linux 零依赖 · 24h 夜间值守）'),
-          el('p', '', '在远端 Linux 服务器解压运行 ./start-server.sh start（退出 SSH 不中断）；终端会显示短配对码（如 K7M9-P4QX），也可用 ./start-server.sh passwd 设置自定义密码：'),
+          el('strong', '', '远端部署 spiceowl-server（Linux / macOS 一键安装 · 24h 夜间值守）'),
+          el('p', '', '在远端服务器执行下方命令即可安装并后台启动（退出 SSH 不中断）；终端会显示短配对码（如 K7M9-P4QX），也可用 ~/.local/bin/spiceowl-server passwd 设置自定义密码：'),
         );
         const cmdWrap = el('div', 'cg-hub-remote-cmd-wrap');
         cmdWrap.append(el('pre', 'cg-hub-install-cmd', SPICEOWL_SERVER_CMD));
@@ -190,11 +190,11 @@ export function mountWorkspaceHub({
           setTimeout(() => { if (!destroyed) copyRemoteBtn.textContent = '复制远端命令'; }, 2800);
         };
         const rLinks = el('div', 'cg-hub-install-actions');
-        const rTar = el('a', 'cg-hub-download', '下载 spiceowl-server-lite.tar.gz ↗');
-        rTar.href = SPICEOWL_SERVER_TARBALL_URL; rTar.target = '_blank'; rTar.rel = 'noopener noreferrer';
-        const rRel = el('a', 'cg-hub-doc-link', '全部版本 Releases ↗');
-        rRel.href = SPICEOWL_RELEASES_URL; rRel.target = '_blank'; rRel.rel = 'noopener noreferrer';
-        rLinks.append(copyRemoteBtn, rTar, rRel);
+        const rScript = el('a', 'cg-hub-download', '查看安装脚本 install-cli.sh ↗');
+        rScript.href = SPICEOWL_INSTALL_CLI_URL; rScript.target = '_blank'; rScript.rel = 'noopener noreferrer';
+        const rGuide = el('a', 'cg-hub-doc-link', '部署与配对文档 ↗');
+        rGuide.href = SPICEOWL_GUIDE_URL; rGuide.target = '_blank'; rGuide.rel = 'noopener noreferrer';
+        rLinks.append(copyRemoteBtn, rScript, rGuide);
         cmdWrap.append(rLinks);
         remoteBox.append(cmdWrap);
 
@@ -238,14 +238,15 @@ export function mountWorkspaceHub({
           try { win.localStorage?.setItem?.(REMOTE_URL_STORAGE_KEY, remoteUrlDraft.trim()); } catch {}
           renderDialog();
           try {
-            await spiceowlConnector.connectRemote({ baseUrl: remoteUrlDraft.trim(), code: remoteCodeDraft.trim() });
+            const client = await spiceowlConnector.connectRemote({ baseUrl: remoteUrlDraft.trim(), code: remoteCodeDraft.trim() });
             remoteCodeDraft = '';
             remoteBusy = false;
             dialog?.close?.();
+            onRemoteConnected?.(client);
             renderPill();
           } catch (err) {
             remoteBusy = false;
-            remoteError = err?.message || '远端配对失败，请检查地址与 6 位配对码。';
+            remoteError = err?.message || '远端配对失败，请检查地址与配对码/密码。';
             renderDialog();
           }
         };

@@ -98,7 +98,7 @@ export function projectSource(source){
   const coreSnapshot=upgradeRnlFiles03To04(snapshot);
   const compatUpgraded=coreSnapshot!==snapshot;
   // The viewer overlays snapshot after open(). Keep every file on the same core dialect.
-  return {...source,rawSnapshot:raw,snapshot:coreSnapshot,coreSnapshot,
+  return {...source,rawSnapshot:raw,maskedSnapshot:snapshot,snapshot:coreSnapshot,coreSnapshot,
     open:async()=>({path:source.path,text:coreSnapshot[source.path]}),
     read:async p=>{
       if(Object.hasOwn(coreSnapshot,p))return coreSnapshot[p];

@@ -11,7 +11,7 @@ import webbrowser
 from urllib.request import urlopen
 
 PUBLIC_URL = 'https://ainalog-dev.github.io/AInalog/'
-CONNECTOR_GUIDE_URL = 'https://spiceowl-dev.github.io/spiceowl/connector/'
+CONNECTOR_GUIDE_URL = 'https://spiceowl-dev.github.io/spiceowl/workflow.html'
 CONNECTOR_FALLBACK_PORTS = (8765, 18765, 28765, 38765, 48765)
 
 

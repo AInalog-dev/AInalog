@@ -473,7 +473,49 @@ export async function mountDockview(ui){
     syncSharedSidebar();syncOverlaysNow();scheduleOverlaySync();save();resize();renderStageDock();emitPanelLayout();
   }
   function resetLayout(mode,agentMode){applyWorkspaceStartLayout(mode,agentMode);}
-  function storedLayout(){const key=storageKey();return {schema:key,layout:api.toJSON(),homes:Object.fromEntries(homes),floatPositions:Object.fromEntries(floatPositions)};}
+  const BUILTIN_PANEL_IDS=new Set(Object.keys(TITLES));
+  function pruneUnknownPanels(rawLayout){
+    if(!rawLayout||typeof rawLayout!=='object'||!rawLayout.panels)return null;
+    const panels={};
+    for(const [id,val] of Object.entries(rawLayout.panels)){
+      if(BUILTIN_PANEL_IDS.has(id))panels[id]=val;
+    }
+    if(!Object.keys(panels).length)return null;
+    const cleanViews=views=>Array.isArray(views)?views.filter(id=>Object.hasOwn(panels,id)):[];
+    const pruneNode=node=>{
+      if(!node||typeof node!=='object')return null;
+      if(node.type==='leaf'&&node.data){
+        const views=cleanViews(node.data.views);
+        if(!views.length)return null;
+        const activeView=views.includes(node.data.activeView)?node.data.activeView:views[0];
+        return {...node,data:{...node.data,views,activeView}};
+      }
+      if(node.type==='branch'&&Array.isArray(node.data)){
+        const kids=node.data.map(pruneNode).filter(Boolean);
+        if(!kids.length)return null;
+        return kids.length===1?kids[0]:{...node,data:kids};
+      }
+      return node;
+    };
+    const root=pruneNode(rawLayout.grid?.root);
+    if(!root)return null;
+    const floatingGroups=Array.isArray(rawLayout.floatingGroups)
+      ?rawLayout.floatingGroups.map(fg=>{
+        const views=cleanViews(fg?.data?.views);
+        if(!views.length)return null;
+        const activeView=views.includes(fg.data.activeView)?fg.data.activeView:views[0];
+        return {...fg,data:{...fg.data,views,activeView}};
+      }).filter(Boolean)
+      :rawLayout.floatingGroups;
+    return {...rawLayout,panels,grid:{...rawLayout.grid,root},...(floatingGroups?{floatingGroups}:{})};
+  }
+  function storedLayout(){
+    const key=storageKey();
+    const layout=pruneUnknownPanels(api.toJSON())||api.toJSON();
+    const savedHomes=Object.fromEntries([...homes].filter(([id])=>BUILTIN_PANEL_IDS.has(id)));
+    const savedFloats=Object.fromEntries([...floatPositions].filter(([id])=>BUILTIN_PANEL_IDS.has(id)));
+    return {schema:key,layout,homes:savedHomes,floatPositions:savedFloats};
+  }
   function save(){if(restoring||saveFailed||soloPanels)return;clearTimeout(saveTimer);saveTimer=setTimeout(()=>{try{localStorage.setItem(storageKey(),JSON.stringify(storedLayout()));}catch{saveFailed=true;ui.notify('布局无法保存；当前排列仍保留。',{kind:'warning'});}},180);}
   api.onDidLayoutChange(()=>{syncSharedSidebar();renderStageDock();if(restoring)return;const layout=api.toJSON();for(const [id,home] of dragHomes){if(api.getPanel(id)?.api.location.type==='floating'){home.remaining=remainingLayout(layout,home.ids);for(const member of home.ids)homes.set(member,home);dragHomes.delete(id);}}save();emitPanelLayout();});
   api.onDidRemovePanel(()=>queueMicrotask(()=>{for(const id of Object.keys(roots))if(!api.getPanel(id))visibility(id,false);syncSharedSidebar();renderStageDock();emitPanelLayout();}));
@@ -511,7 +553,7 @@ export async function mountDockview(ui){
     }finally{restoring=false;}
     restored=true;
   }else{
-    try{const raw=localStorage.getItem(startupKey);if(raw){const stored=JSON.parse(raw);if(stored.schema!==startupKey||!stored.layout||Object.keys(stored.layout.panels||{}).some(id=>!TITLES[id]))throw Error('未知布局格式');for(const [id,home] of Object.entries(stored.homes||{}))if(TITLES[id]&&home?.before&&Array.isArray(home.ids)&&Array.isArray(home.relations))homes.set(id,home);for(const [id,position] of Object.entries(stored.floatPositions||{}))if(TITLES[id])floatPositions.set(id,position);restoring=true;api.fromJSON(stored.layout);restoring=false;restored=true;}}
+    try{const raw=localStorage.getItem(startupKey);if(raw){const stored=JSON.parse(raw);if(stored.schema!==startupKey||!stored.layout)throw Error('未知布局格式');const clean=pruneUnknownPanels(stored.layout);if(!clean)throw Error('未知布局格式');for(const [id,home] of Object.entries(stored.homes||{}))if(BUILTIN_PANEL_IDS.has(id)&&home?.before&&Array.isArray(home.ids)&&Array.isArray(home.relations))homes.set(id,home);for(const [id,position] of Object.entries(stored.floatPositions||{}))if(BUILTIN_PANEL_IDS.has(id))floatPositions.set(id,position);restoring=true;api.fromJSON(clean);restoring=false;restored=true;}}
     catch(error){restoring=false;ui.notify('保存的布局不可用，已恢复默认布局：'+error.message,{kind:'warning'});}
   }
   if(!restored)resetLayout(startupPrefs.workspaceStart,startupPrefs.agentMode);
@@ -531,15 +573,17 @@ export async function mountDockview(ui){
   }
   renderStageDock();
   for(const id of Object.keys(roots))visibility(id,!!api.getPanel(id)?.api.isVisible);
-  window.addEventListener('beforeunload',()=>{clearTimeout(saveTimer);try{localStorage.setItem(storageKey(),JSON.stringify(storedLayout()));}catch{}});
+  window.addEventListener('beforeunload',()=>{clearTimeout(saveTimer);if(soloPanels||restoring||saveFailed)return;try{localStorage.setItem(storageKey(),JSON.stringify(storedLayout()));}catch{}});
   const pluginRegistry=createPanelPluginRegistry();
+  const pluginDisposers=new Map();
   const floatPanel=id=>{
     const panel=open(id);
     if(!panel)return false;
     if(panel.api.location.type==='floating')return true;
     const group=panel.group;
     dragHomes.delete(panel.id);
-    if(group){const home=rememberHome(group,[panel.id]);homes.set(panel.id,home);}
+    let home=null;
+    if(group){home=rememberHome(group,[panel.id]);homes.set(panel.id,home);}
     const rect=area.getBoundingClientRect();
     let saved=floatPositions.get(panel.id);
     if(!saved){
@@ -548,6 +592,7 @@ export async function mountDockview(ui){
       saved={width:w,height:h,left:Math.max(12,Math.round((rect.width-w)/2)),top:Math.max(12,Math.round((rect.height-h)/2))};
     }
     api.addFloatingGroup(panel,boundedFloat(saved,rect));
+    if(home)home.remaining=remainingLayout(api.toJSON(),home.ids);
     scheduleOverlaySync();save();emitPanelLayout();
     return true;
   };
@@ -581,7 +626,12 @@ export async function mountDockview(ui){
         setBadge(){},
       };
       ui.slots[spec.id]=slot;
-      if(spec.mount){try{spec.mount(content,{id:spec.id,open,close:closePanel,floatPanel,dockPanel,ui});}catch{}}
+      if(spec.mount){
+        try{
+          const dispose=spec.mount(content,{id:spec.id,open,close:closePanel,floatPanel,dockPanel,ui});
+          if(typeof dispose==='function')pluginDisposers.set(spec.id,dispose);
+        }catch{}
+      }
       if(choices&&dockAll){
         const b=document.createElement('button');
         b.type='button';b.textContent=spec.title;b.dataset.pluginMenu=spec.id;
@@ -594,6 +644,8 @@ export async function mountDockview(ui){
   const unregisterPanel=id=>{
     closePanel(id);
     if(!pluginRegistry.unregister(id))return false;
+    try{pluginDisposers.get(id)?.();}catch{}
+    pluginDisposers.delete(id);
     roots[id]?.remove?.();delete roots[id];delete TITLES[id];delete ui.slots[id];
     choices?.querySelector?.(`[data-plugin-menu="${id}"]`)?.remove?.();
     emitPanelLayout();

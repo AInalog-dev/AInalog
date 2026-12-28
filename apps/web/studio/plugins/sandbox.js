@@ -27,9 +27,12 @@
     }
   }
 
+  let busy = false;
+  let activeRequestId = '';
+
   function emit(level, args) {
     const text = args.map(stringify).join(' ').slice(0, MAX_TEXT);
-    if (text) post({type: 'log', level, text});
+    if (text) post({type: 'log', requestId: activeRequestId, level, text});
   }
 
   globalThis.chipdock = Object.freeze({
@@ -39,8 +42,6 @@
     error: (...args) => emit('error', args),
   });
 
-  let busy = false;
-
   async function run(data) {
     if (busy) {
       post({type: 'error', requestId: data.requestId, message: '这个沙箱已经在运行一个 action。'});
@@ -48,6 +49,7 @@
     }
     busy = true;
     const {requestId, source, actionId, context, options} = data;
+    activeRequestId = requestId || '';
     let url = '';
     try {
       const blob = new Blob([source], {type: 'text/javascript'});
@@ -72,6 +74,7 @@
       });
     } finally {
       if (url) URL.revokeObjectURL(url);
+      activeRequestId = '';
       busy = false;
     }
   }

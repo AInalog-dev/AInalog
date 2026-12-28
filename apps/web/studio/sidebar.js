@@ -4,6 +4,7 @@ import {current,doc,path,selected} from '../vendor/rnl-viewer/state.js';
 import {showView,view} from '../vendor/rnl-viewer/drawing.js';
 import {select} from '../vendor/rnl-viewer/selection.js';
 import {uncalledRoots} from '../vendor/rnl-viewer/roots.js';
+import {levelTree,localLevel} from '../vendor/rnl-viewer/level-tree.js';
 import {navigate} from '../vendor/rnl-viewer/navigation.js';
 import {currentSource} from '../vendor/rnl-viewer/open.js';
 import {enterHost,pathRow} from '../vendor/rnl-viewer/subcircuits.js';
@@ -240,7 +241,9 @@ export function mountSchematicSidebar({
     const fromTop=find(0,'0',[]);
     if(fromTop)return fromTop;
     for(const r of uncalledRoots()){
-      const found=find(r,`r${r}`,[]);
+      const localIdx=localLevel(r);
+      if(localIdx<=0)continue;
+      const found=find(localIdx,`r${r}`,[]);
       if(found)return found;
     }
     return null;
@@ -625,6 +628,8 @@ export function mountSchematicSidebar({
     const treeModel=buildCircuitHierarchyTree(doc,{
       uncalled:doc?uncalledRoots():[],
       resolveVerilogA,
+      resolveHostLevel:localLevel,
+      outlineNodes:doc?levelTree()?.nodes||null:null,
     });
     const totalSearchable=treeModel.totalLevels+treeModel.totalInstances+summary.submodules.length+vaModels.length;
     searchWrap.hidden=totalSearchable<=4&&!query;

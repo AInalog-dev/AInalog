@@ -91,9 +91,30 @@ export function createPluginHost({
       placement: action.placement,
       selected: selected?.name || null,
     });
+    const supportFiles = {};
+    const projectCtx = getProjectContext?.() || {};
+    const snap = projectCtx.importedProject?.rnlSnapshot || projectCtx.activeLibrary?.bundle?.snapshot || null;
+    if (snap && typeof snap === 'object') {
+      for (const [k, v] of Object.entries(snap)) {
+        if (typeof v === 'string') supportFiles[k.startsWith('/') ? k : `/${k}`] = v;
+      }
+    }
+    const docFiles = viewer?.doc?.files;
+    if (Array.isArray(docFiles)) {
+      for (const f of docFiles) {
+        if (f?.path && typeof f.text === 'string') {
+          const p = f.path.startsWith('/') ? f.path : `/${f.path}`;
+          if (!Object.hasOwn(supportFiles, p)) supportFiles[p] = f.text;
+        }
+      }
+    }
+    const candidateEntry = edit.filePath
+      ? (edit.filePath.startsWith('/') ? edit.filePath : `/${edit.filePath}`)
+      : `/__plugin_${String(action.id).replace(/[^A-Za-z0-9_-]/g, '_')}__.scs`;
     const validation = await validateCandidate({
-      entry: `/__plugin_${String(action.id).replace(/[^A-Za-z0-9_-]/g, '_')}__.scs`,
+      entry: candidateEntry,
       text: built.text,
+      supportFiles,
     });
     const preview = {
       recordId: record.id,

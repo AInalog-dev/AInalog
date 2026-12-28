@@ -15,9 +15,16 @@
 
 const SUBCTK_START=/^\s*\.?subckt\s+([^\s(;]+)/i;
 const SUBCTK_END=/^\s*\.?ends(?:\s|;|$)/i;
+const SPICE_END=/^\s*\.end(?:\s|;|$)/i;
 const RNL_HEADER=/@RNL\s*\(\s*type\s*=\s*["']header["']\s*\)/i;
 const RNL_RECORD=/@RNL\b/i;
-const IGNORABLE_TOP=/^(?:simulator\s+lang\s*=|(?:\.?include|\.?inc|ahdl_include|`include)\b|(?:\.?global|global|\.?param|\.?parameters|\.?option|\.?options|\.?temp|\.?lib|\.?endl|section|endsection|library)\b|\+)/i;
+const IGNORABLE_TOP=/^(?:simulator\s+lang\s*=|(?:\.?include|\.?inc|ahdl_include|`include)\b|(?:\.?global|global|\.?param|\.?parameters|\.?option|\.?options|\.?temp|\.?lib|\.?endl|\.?end(?:\s|;|$)|\.?model\b|section|endsection|library)\b|\+)/i;
+
+function detectSpiceDialect(entryName,source){
+  if(/\.(?:sp|spi|spice|cir)$/i.test(String(entryName||'')))return true;
+  if(/^\s*simulator\s+lang\s*=\s*spectre\b/im.test(source))return false;
+  return /^\s*\.(?:subckt|ends|end|include|inc|lib|param|model)\b/im.test(source);
+}
 
 function escapeRegExp(value){
   return String(value).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
@@ -35,7 +42,7 @@ function isComment(line){
 
 function isTopGeometry(line){
   const trimmed=line.trim();
-  return /^\/\/\s*@RNL\b/.test(trimmed)&&!RNL_HEADER.test(trimmed);
+  return /^(?:\/\/|\*)\s*@RNL\b/.test(trimmed)&&!RNL_HEADER.test(trimmed);
 }
 
 function safeFileStem(name){
@@ -154,6 +161,10 @@ export function splitMultiCellNetlist({
 
   const kept=keepIndex>=0?blocks[keepIndex].name:null;
   const movedBlocks=blocks.filter((_,index)=>index!==keepIndex);
+  const spiceDialect=detectSpiceDialect(cleanEntry,source);
+  const childExt=spiceDialect?'.sp':'.scs';
+  const commentPrefix=spiceDialect?'* ':'// ';
+  const includePrefix=spiceDialect?'.include ':'include ';
   const header=extractRnlHeader(lines);
   const reserved=new Set();
   for(const raw of reservedPaths||[]){
@@ -164,10 +175,10 @@ export function splitMultiCellNetlist({
 
   function uniqueFileName(cellNameValue){
     const stem=safeFileStem(cellNameValue);
-    let candidate=stem+'.scs';
+    let candidate=stem+childExt;
     let suffix=1;
     const taken=value=>reserved.has(('/'+baseDir+value).toLowerCase())||reserved.has(('/'+value).toLowerCase());
-    while(taken(candidate))candidate=stem+'_'+(suffix++)+'.scs';
+    while(taken(candidate))candidate=stem+'_'+(suffix++)+childExt;
     reserved.add(('/'+baseDir+candidate).toLowerCase());
     reserved.add(('/'+candidate).toLowerCase());
     return candidate;
@@ -176,10 +187,10 @@ export function splitMultiCellNetlist({
   const files=[];
   for(const block of movedBlocks){
     const childFileName=uniqueFileName(block.name);
-    const title='// Cell '+block.name+' (split from '+cleanEntry+')';
+    const title=commentPrefix+'Cell '+block.name+' (split from '+cleanEntry+')';
     const head=[title];
     if(header)head.push(...header);
-    else if(RNL_RECORD.test(block.text))head.push('// @RNL(type="header") { @VERSION("0.3") }');
+    else if(RNL_RECORD.test(block.text))head.push(commentPrefix+'@RNL(type="header") { @VERSION("0.3") }');
     head.push('');
     files.push({
       cell:block.name,
@@ -198,7 +209,13 @@ export function splitMultiCellNetlist({
   }
   while(retained.length&&!retained[retained.length-1].trim())retained.pop();
   if(files.length){
-    retained.push('','// Subcircuit cells split into separate files',...files.map(file=>'include "'+file.fileName+'"'),'');
+    const includeLines=['',commentPrefix+'Subcircuit cells split into separate files',...files.map(file=>includePrefix+'"'+file.fileName+'"')];
+    const endIdx=spiceDialect?retained.findIndex(line=>SPICE_END.test(line)):-1;
+    if(endIdx>=0){
+      retained.splice(endIdx,0,...includeLines,'');
+    }else{
+      retained.push(...includeLines,'');
+    }
   }
   const entryText=retained.join(eol)+eol;
   return {

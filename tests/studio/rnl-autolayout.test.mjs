@@ -312,3 +312,34 @@ test('library sanitization, Agent layout prompt, and generated-block stripping b
   assert.match(prep.text.split('\n')[0],/^\/\//,'Line 1 must stay a comment for Spectre/RNL');
   assert.equal(stripGeneratedAutoLayoutBlocks(prep.text).includes('chipdock-autolayout'),false);
 });
+
+test('autoLayoutNetlist preserves RNL 0.3 -> 0.4 upgrade without reverting @VERSION or failing unmask', async () => {
+  const rnl03 = [
+    '// legacy 0.3 netlist',
+    '// @RNL(type="header") { @VERSION("0.3") }',
+    'simulator lang=spectre',
+    'V1 (in 0) vsource dc=1',
+    'R1 (in out) resistor r=1k',
+    '',
+  ].join('\n');
+  const fakeSolver = {
+    solve(req) {
+      return {
+        files: {
+          [req.entry]: req.files[req.entry] + '// @RNL { #V1 @PLACE(0, 0) }\n',
+        },
+        document: { levels: [{ title: 'top', objects: [{ kind: 'instance', name: 'V1', placed: true }] }] },
+        report: {},
+      };
+    },
+  };
+  const solved = await autoLayoutNetlist({
+    entryPath: 'legacy.scs',
+    fileName: 'legacy.scs',
+    text: rnl03,
+    solverOverride: fakeSolver,
+  });
+  assert.equal(solved.ok, true, solved.error);
+  assert.match(solved.text, /@VERSION\("0\.4"\)/);
+  assert.doesNotMatch(solved.text, /@VERSION\("0\.3"\)/);
+});

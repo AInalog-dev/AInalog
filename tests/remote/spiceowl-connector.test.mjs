@@ -11,6 +11,7 @@ import {
   probeSpiceOwlConnector,
   wakeSpiceOwlConnector,
   pairSpiceOwlConnector,
+  pairRemoteSpiceOwlServer,
   saveSpiceOwlSession,
   loadSpiceOwlSession,
   clearSpiceOwlSession,
@@ -1257,4 +1258,41 @@ test('embedded requests preserve user text and simulation identity before option
   assert.equal(composeAgentMessage(draft, 'ctx'), 'ctx' + draft);
   assert.equal(composeAgentMessage(draft, 'x'.repeat(24000)), draft);
   assert.equal(buildAssistanceDraft({ prompt: 'a'.repeat(24000), context }), 'a'.repeat(24000));
+});
+
+test('pairRemoteSpiceOwlServer verifies via /api/auth/verify with expected_user, reads session_token, formats object errors, and preserves default HTTPS port', async () => {
+  const seen = [];
+  const sessionToken = 'spw_remote_session_token_0123456789';
+  const fetcher = async (url, init = {}) => {
+    seen.push({ url, method: init.method || 'GET', body: init.body ? JSON.parse(init.body) : null });
+    if (url.endsWith('/health')) {
+      return { ok: true, status: 200, json: async () => ({ ok: true, product: 'spiceowl', version: '0.3.0a1', server_mode: true, capabilities: { acp: true } }) };
+    }
+    if (url.endsWith('/api/auth/verify')) {
+      const body = JSON.parse(init.body);
+      if (body.secret === 'bad_long_password_123456') {
+        return { ok: false, status: 401, json: async () => ({ ok: false, error: { code: 'auth_required', message: '登录密码或配对码无效' } }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true, authenticated: true, session_token: sessionToken, version: '0.3.0a1', capabilities: { mcp_server: true } }) };
+    }
+    return { ok: false, status: 404, json: async () => ({ ok: false, error: { message: 'not found' } }) };
+  };
+
+  // 16+ char custom password must still be verified (not treated raw as bearer token) and format object errors cleanly
+  await assert.rejects(
+    pairRemoteSpiceOwlServer({ baseUrl: 'alice@10.0.0.5', code: 'bad_long_password_123456', fetcher }),
+    (err) => err.message === '登录密码或配对码无效' && !err.message.includes('[object Object]'),
+  );
+  const verifyReq = seen.find(r => r.url.endsWith('/api/auth/verify'));
+  assert.equal(verifyReq.body.secret, 'bad_long_password_123456');
+  assert.equal(verifyReq.body.expected_user, 'alice');
+
+  // Valid pairing exchanges short code for session_token and default HTTPS port resolves to 443 (not 0)
+  const storageMap = new Map();
+  const storage = { getItem: k => storageMap.get(k) ?? null, setItem: (k, v) => storageMap.set(k, v), removeItem: k => storageMap.delete(k) };
+  const mgr = createSpiceOwlConnectorManager({ fetcher, storage });
+  await mgr.connectRemote({ baseUrl: 'https://eda.example.com', code: 'K7M9-P4QX' });
+  assert.equal(mgr.getState().connected, true);
+  assert.equal(mgr.getState().port, 443);
+  assert.equal(mgr.getClient().token, sessionToken);
 });

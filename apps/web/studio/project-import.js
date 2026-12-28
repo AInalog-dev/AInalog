@@ -231,14 +231,44 @@ export function prepareImportedNetlist(payload={}){
     entryPath:cleanEntry,
     reservedPaths:reserved,
   });
-  if(!split.split)return {...source,entryPath:cleanEntry,fileName};
-  snapshot['/'+cleanEntry]=split.entryText;
+  let changed=split.split;
+  const nextText=split.split?split.entryText:(typeof source.text==='string'?source.text:'');
   const nextSupportFiles={...supportFiles};
-  for(const file of split.files){
-    snapshot['/'+file.relativePath]=file.text;
-    nextSupportFiles[file.fileName]=file.text;
+  if(split.split){
+    snapshot['/'+cleanEntry]=split.entryText;
+    for(const file of split.files){
+      snapshot['/'+file.relativePath]=file.text;
+      nextSupportFiles[file.fileName]=file.text;
+      reserved.push('/'+file.relativePath,'/'+file.fileName);
+    }
   }
-  return {...source,entryPath:cleanEntry,fileName,text:split.entryText,supportFiles:nextSupportFiles,rnlSnapshot:snapshot};
+  for(const [rel,body] of Object.entries(supportFiles)){
+    if(typeof body!=='string')continue;
+    const cleanRel=normalizeRelativePath(rel);
+    if(!cleanRel||!/\.(?:scs|sp|spi|spice|cir|net|ckt|inc|rnl)$/i.test(cleanRel))continue;
+    const supEntry=baseDir+cleanRel;
+    const supSplit=splitMultiCellNetlist({
+      text:body,
+      fileName:cleanRel.split('/').pop()||cleanRel,
+      entryPath:supEntry,
+      reservedPaths:reserved,
+    });
+    if(!supSplit.split)continue;
+    changed=true;
+    nextSupportFiles[rel]=supSplit.entryText;
+    snapshot['/'+supEntry]=supSplit.entryText;
+    for(const file of supSplit.files){
+      snapshot['/'+file.relativePath]=file.text;
+      const relChild=baseDir&&file.relativePath.startsWith(baseDir)
+        ?file.relativePath.slice(baseDir.length)
+        :file.relativePath;
+      nextSupportFiles[relChild]=file.text;
+      reserved.push('/'+file.relativePath,'/'+relChild);
+    }
+  }
+  if(!changed)return {...source,entryPath:cleanEntry,fileName};
+  if(!Object.hasOwn(snapshot,'/'+cleanEntry))snapshot['/'+cleanEntry]=nextText;
+  return {...source,entryPath:cleanEntry,fileName,text:nextText,supportFiles:nextSupportFiles,rnlSnapshot:snapshot};
 }
 
 export function buildImportedRnlSource(payload={}){
@@ -262,7 +292,7 @@ export function buildImportedRnlSource(payload={}){
     if(full===path)throw Error('依赖文件与入口同名 '+cleanRel);
     if(!Object.hasOwn(snapshot,full)&&!Object.hasOwn(snapshot,'/'+cleanRel))snapshot[full]=content;
   }
-  const externalStubs=buildExternalPdkStubs(text);
+  const externalStubs=buildExternalPdkStubs(Object.values(snapshot).filter(v=>typeof v==='string').join('\n'));
   return projectSource({
     name:cleanEntry,
     path,

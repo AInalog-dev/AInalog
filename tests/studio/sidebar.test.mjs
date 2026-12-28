@@ -146,6 +146,33 @@ test('buildCircuitHierarchyTree marks cross-file definitions as descendable inst
   assert.equal(va.host, null);
 });
 
+test('buildCircuitHierarchyTree resolves host indices for uncalled roots in multi-file documents', () => {
+  const doc = {
+    levels: [
+      { host: 0, title: 'TOP', children: [] },
+      { host: 3, title: 'LOCAL_UNCALLED', children: [] },
+    ],
+  };
+  const outlineNodes = [
+    { title: 'TOP', module: false },
+    { title: 'OTHER_FILE_CELL', module: false },
+    { title: 'VA_UNUSED', module: true },
+    { title: 'LOCAL_UNCALLED', module: false },
+  ];
+  const tree = buildCircuitHierarchyTree(doc, {
+    uncalled: [1, 2, 3],
+    resolveHostLevel: h => (h === 3 ? 1 : -1),
+    outlineNodes,
+  });
+  assert.equal(tree.uncalled.length, 2);
+  assert.equal(tree.uncalled[0].kind, 'defined-elsewhere');
+  assert.equal(tree.uncalled[0].host, 1);
+  assert.equal(tree.uncalled[0].title, 'OTHER_FILE_CELL');
+  assert.equal(tree.uncalled[1].kind, 'uncalled-root');
+  assert.equal(tree.uncalled[1].level, 1);
+  assert.equal(tree.uncalled[1].title, 'LOCAL_UNCALLED');
+});
+
 test('buildProjectExplorerSummary formats library, imported, and RC reference projects', () => {
   const lib = {
     id: 'pipetisar-real',

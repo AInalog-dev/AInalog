@@ -126,6 +126,7 @@ export function workingVersions(root,bridge,notify){
         if(!path)return;
         const [,library_id,cell_id]=path.split('/');
         const file=await read('read_file',{...base,path,library_id,cell_id});
+        dirty=false;delete editor.dataset.unsavedSource;
         editor.value=file.text;
         async function apply(){
           const changes={[path]:editor.value},hashes={[path]:file.sha256};
@@ -137,7 +138,7 @@ export function workingVersions(root,bridge,notify){
         }
         const save=button('应用到工作树',apply);
         editor.onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==='s'){e.preventDefault();save.click();}};
-        slot.replaceChildren(el('p',path),editor,save,button('放弃输入',()=>{dirty=false;slot.replaceChildren();}));
+        slot.replaceChildren(el('p',path),editor,save,button('放弃输入',()=>{dirty=false;delete editor.dataset.unsavedSource;slot.replaceChildren();}));
       }),slot);
       for(const directory of state.pending_registration||[]){
         panel.append(button('待登记 · '+directory,async()=>{

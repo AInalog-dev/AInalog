@@ -30,11 +30,18 @@ export function computeWideSidebarWidth(containerWidth){
  * Build a cycle-safe hierarchical tree from the parsed RNL `doc.levels`.
  * Each node carries the exact step chain so clicking navigates with full breadcrumbs.
  */
-export function buildCircuitHierarchyTree(doc,{uncalled=[],resolveVerilogA=null}={}){
+export function buildCircuitHierarchyTree(doc,{uncalled=[],resolveVerilogA=null,resolveHostLevel=null,outlineNodes=null}={}){
   if(!doc||!Array.isArray(doc.levels)||!doc.levels.length){
     return {root:null,uncalled:[],totalLevels:0,totalInstances:0};
   }
   const levels=doc.levels;
+  const hasHostIds=levels.some(lv=>Number.isInteger(lv?.host));
+  const mapHostToLocal=hostIdx=>{
+    if(!Number.isInteger(hostIdx))return -1;
+    if(typeof resolveHostLevel==='function')return resolveHostLevel(hostIdx);
+    if(hasHostIds)return levels.findIndex(lv=>lv?.host===hostIdx);
+    return hostIdx>=0&&hostIdx<levels.length?hostIdx:-1;
+  };
   let totalInstances=0;
 
   function buildNode(levelIndex,pathKey,depth,child,steps,ancestors,parentMeta=null){
@@ -97,9 +104,39 @@ export function buildCircuitHierarchyTree(doc,{uncalled=[],resolveVerilogA=null}
   }
 
   const root=buildNode(0,'0',0,null,[{level:0,via:null}],[]);
-  const uncalledNodes=(Array.isArray(uncalled)?uncalled:[])
-    .filter(idx=>Number.isInteger(idx)&&idx>0&&idx<levels.length)
-    .map(idx=>buildNode(idx,`r${idx}`,0,null,[{level:idx,via:null}],[]));
+  const uncalledNodes=[];
+  const seenUncalled=new Set();
+  for(const idx of (Array.isArray(uncalled)?uncalled:[])){
+    if(!Number.isInteger(idx)||idx<=0||seenUncalled.has(idx))continue;
+    seenUncalled.add(idx);
+    const localIdx=mapHostToLocal(idx);
+    if(Number.isInteger(localIdx)&&localIdx>0&&localIdx<levels.length){
+      uncalledNodes.push(buildNode(localIdx,`r${idx}`,0,null,[{level:localIdx,via:null}],[]));
+    }else if(outlineNodes&&outlineNodes[idx]){
+      const outNode=outlineNodes[idx];
+      if(outNode.module)continue;
+      const title=outNode.title||`level-${idx}`;
+      uncalledNodes.push({
+        pathKey:`r${idx}`,
+        level:null,
+        host:idx,
+        depth:0,
+        instance:null,
+        master:title,
+        title,
+        kind:'defined-elsewhere',
+        veriloga:null,
+        cycle:false,
+        steps:[],
+        parentLevel:null,
+        parentPathKey:null,
+        parentSteps:[],
+        children:[],
+        childCount:0,
+        definedChildCount:0,
+      });
+    }
+  }
 
   return {
     root,

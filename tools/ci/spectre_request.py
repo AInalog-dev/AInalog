@@ -160,7 +160,10 @@ def main():
         settings = load_settings(args.settings)
         # This file must be installed in a reviewed checkout, never invoked from
         # a pull request checkout on a licensed/self-hosted runner.
-        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'apps/codex'))
+        service_root = settings.get('service_root')
+        if not isinstance(service_root, str) or not Path(service_root).is_absolute():
+            raise RuntimeError('Legacy apps/codex backend was retired; configure an operator-installed service_root or use SpiceOwl execution owner.')
+        sys.path.insert(0, service_root)
         from icwb.service import Service, load_config
         report, code = perform(settings, args.testbench, args.commit, args.operation, args.run_id, args.invocation,
                                Service(load_config(settings['client_config'])))

@@ -7,6 +7,7 @@ edits verify in <1s without running full Pages or legacy dist builds.
 """
 import argparse
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import os
 from pathlib import Path
 import socketserver
 import sys
@@ -18,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build import build  # noqa: E402
 from build_library import publish as publish_library  # noqa: E402
+from build_library_history import publish as publish_library_history  # noqa: E402
 
 WATCH_ROOTS = (ROOT / 'apps' / 'web', ROOT / 'modules')
 WEB_DIR = ROOT / 'web'
@@ -25,7 +27,7 @@ WEB_DIR = ROOT / 'web'
 
 class DevHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = True
+    allow_reuse_address = os.name != 'nt'
 
     def server_bind(self):
         socketserver.TCPServer.server_bind(self)
@@ -64,8 +66,12 @@ class RebuildCoordinator:
                 return False
             t0 = time.monotonic()
             build('web', WEB_DIR)
-            if self._publish_lib and not (WEB_DIR / 'lib' / 'catalog.json').is_file():
-                publish_library(ROOT, WEB_DIR)
+            if self._publish_lib:
+                lib_root = WEB_DIR / 'library-files' / 'lib'
+                if not (lib_root / 'catalog.json').is_file():
+                    publish_library(ROOT, WEB_DIR)
+                if not (lib_root / 'history.json').is_file():
+                    publish_library_history(ROOT, WEB_DIR)
             self._last_built_mtime = max(current, _latest_source_mtime())
             elapsed = round((time.monotonic() - t0) * 1000)
             print(f'[ainalog-dev] rebuilt web/ in {elapsed}ms', flush=True)

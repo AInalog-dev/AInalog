@@ -179,7 +179,11 @@ export async function mountStudio({ui:providedUI}={}) {
   const openExternalLoopback=(url,{popup=false,allowOpener=false,name='spiceowl_window'}={})=>{
     try{
       const u=new URL(url);
-      if(u.protocol!=='http:'||!['127.0.0.1','localhost'].includes(u.hostname))throw Error('仅允许打开本机 SpiceOwl 页面。');
+      const activeBase=host.spiceowlConnector.getState().baseUrl;
+      const activeOrigin=activeBase?new URL(activeBase).origin:'';
+      const isLoopback=u.protocol==='http:'&&['127.0.0.1','localhost'].includes(u.hostname);
+      const isActiveOrigin=(u.protocol==='http:'||u.protocol==='https:')&&Boolean(activeOrigin)&&u.origin===activeOrigin;
+      if(!isLoopback&&!isActiveOrigin)throw Error('仅允许打开本机或当前已连接的 SpiceOwl 页面。');
       const features=popup?'width=940,height=740,resizable=yes,scrollbars=yes':(allowOpener?'':'noopener');
       const opened=window.open(u.href,popup?name:'_blank',features);
       if(!opened){ui.notify('浏览器拦截了弹出窗口，请允许本页弹出窗口后重试。',{kind:'warning'});return;}
@@ -1452,7 +1456,14 @@ export async function mountStudio({ui:providedUI}={}) {
   let latestPluginCatalog=null;
   pluginHost=createPluginHost({
     editor:schematicEditor,
-    getViewer:()=>({doc,current:{path:path.length?`/${path.join('/')}`:'/'},selected}),
+    getViewer:()=>{
+      const segments=(Array.isArray(path)?path:[]).map(step=>{
+        if(typeof step==='string')return step;
+        if(step&&typeof step==='object')return step.via||doc?.levels?.[step.level]?.title||String(step.level??'');
+        return '';
+      }).filter(Boolean);
+      return {doc,current:{path:segments.length?`/${segments.join('/')}`:'/'},selected};
+    },
     getProjectContext:()=>({activeLibrary,importedProject,isReference:referenceActive()}),
     notify:ui.notify,
     onCatalogChange:catalog=>refreshPluginCatalog(catalog),
@@ -1919,12 +1930,12 @@ export async function mountStudio({ui:providedUI}={}) {
     return {
       ai:Boolean(so.connected),
       simulation:Boolean(so.connected),
-      library:false,
+      library:Boolean(libraryBridge.getState().connected),
       connecting:Boolean(so.connecting),
       detail,
     };
   };
-  const subscribeHub=fn=>{const off0=host.spiceowlConnector.subscribe(fn),off1=contextAdapter.subscribe(fn);return()=>{off0?.();off1?.();};};
+  const subscribeHub=fn=>{const off0=host.spiceowlConnector.subscribe(fn),off1=contextAdapter.subscribe(fn),off2=libraryBridge.subscribe(fn);return()=>{off0?.();off1?.();off2?.();};};
   const onSpiceOwlPaired=client=>{
     $('studio-identity').textContent='本机已连接';
     ui.notify(`已复用本机 SpiceOwl Connector（${client.baseUrl}），仿真、SSH 导入与 AI Agent 已就绪。`);
@@ -1988,6 +1999,7 @@ export async function mountStudio({ui:providedUI}={}) {
     getStatus:readHubStatus,
     subscribe:subscribeHub,
     onConnect:connectDirect,
+    onRemoteConnected:onSpiceOwlPaired,
     onDisconnect:()=>{host.spiceowlConnector.disconnect();$('studio-identity').textContent='网页模式';},
     onOpenConnections:host.openAgentConnections,
     onOpenAI:()=>{ui.slots.ai.setVisible(true);void aiLoader.ensure();},
@@ -2015,11 +2027,23 @@ export async function mountStudio({ui:providedUI}={}) {
         timeall:10,
       });
       if(!solved.ok)throw Error(solved.error||'RNL Solver 未能完成自动布局');
+      const entryRel=importedProject.entryPath?.replace(/^\//,'')||importedProject.fileName;
+      const entryKey='/'+entryRel;
+      const baseDir=entryRel.includes('/')?entryRel.slice(0,entryRel.lastIndexOf('/')+1):'';
+      const nextSupport={...(importedProject.supportFiles||{})};
+      if(solved.files&&typeof solved.files==='object'){
+        for(const [k,v] of Object.entries(solved.files)){
+          if(k===entryKey||typeof v!=='string')continue;
+          const rel=k.replace(/^\/+/,'');
+          const key=baseDir&&rel.startsWith(baseDir)?rel.slice(baseDir.length):rel;
+          nextSupport[key]=v;
+        }
+      }
       const nextSrc=buildImportedRnlSource({
-        entryPath:importedProject.entryPath?.replace(/^\//,'')||importedProject.fileName,
+        entryPath:entryRel,
         fileName:importedProject.fileName,
         text:solved.text,
-        supportFiles:importedProject.supportFiles||{},
+        supportFiles:nextSupport,
         rnlSnapshot:solved.rnlSnapshot,
       });
       const opened=await openSource(nextSrc,false,undefined,false,null,null,true);
@@ -2027,6 +2051,7 @@ export async function mountStudio({ui:providedUI}={}) {
       importedProject={
         ...importedProject,
         text:solved.text,
+        supportFiles:nextSupport,
         rnlSnapshot:nextSrc.rawSnapshot||nextSrc.snapshot,
         rnlApplied:false,
         autoLayoutApplied:true,

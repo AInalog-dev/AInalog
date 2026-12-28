@@ -7,7 +7,12 @@ const WASM_URL = new URL('../../vendor/rnl-viewer/core/rnl_runtime_wasm.wasm', i
 let corePromise = null;
 
 async function core() {
-  if (!corePromise) corePromise = loadCore(WASM_URL);
+  if (!corePromise) {
+    corePromise = Promise.resolve().then(() => loadCore(WASM_URL)).catch((err) => {
+      corePromise = null;
+      throw err;
+    });
+  }
   return corePromise;
 }
 

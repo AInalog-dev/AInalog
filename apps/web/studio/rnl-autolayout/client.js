@@ -141,7 +141,8 @@ export async function autoLayoutNetlist({
 
   const safeLayout=['lines','rows','tree'].includes(layout)?layout:'lines';
   const solverConfig=`layout="${safeLayout}",limit="time",seconds=${Math.max(1,Math.min(20,Number(seconds)||6))},safety_seconds=${Math.max(4,Math.min(30,(Number(seconds)||6)+6))}`;
-  const {snapshot,coreSnapshot}=projectSource({path:normEntry,snapshot:files});
+  const {snapshot,maskedSnapshot,coreSnapshot}=projectSource({path:normEntry,snapshot:files});
+  const unmaskedSource=maskedSnapshot||snapshot;
   const solverFiles=coreSnapshot||snapshot;
   const request={
     entry:normEntry,
@@ -194,9 +195,9 @@ export async function autoLayoutNetlist({
   for(const [k,v] of Object.entries(answer.files)){
     if(typeof v!=='string')continue;
     let solved=v;
-    if(snapshot[k]!==files[k]){
+    if(unmaskedSource[k]!==files[k]){
       const original=files[k].split('\n');
-      for(const [i,line] of snapshot[k].split('\n').entries()){
+      for(const [i,line] of unmaskedSource[k].split('\n').entries()){
         if(original[i]===line)continue;
         // A solver may insert annotation lines. Only unmask an exact, unique directive.
         const at=solved.split('\n').filter(s=>s===line);
