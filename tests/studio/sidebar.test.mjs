@@ -113,6 +113,39 @@ test('buildCircuitHierarchyTree preserves nested breadcrumbs, Verilog-A leaves, 
   assert.equal(filterHierarchyTree(tree.root, 'nonexistent_xyz'), null);
 });
 
+test('buildCircuitHierarchyTree marks cross-file definitions as descendable instead of external', () => {
+  const doc = {
+    levels: [
+      {
+        title: 'TOP',
+        children: [
+          { instance: 'XSUB', master: 'SUB', level: null, host: 1 },
+          { instance: 'XEXT', master: 'pdk_nmos', level: null },
+          { instance: 'XVA', master: 'va_mod', level: null, host: 2 },
+        ],
+      },
+      { title: 'SUB', children: [] },
+      { title: 'va_mod', children: [] },
+    ],
+  };
+  const tree = buildCircuitHierarchyTree(doc, {
+    resolveVerilogA: master => (master === 'va_mod' ? { moduleName: 'va_mod' } : null),
+  });
+
+  const [sub, external, va] = tree.root.children;
+  assert.equal(sub.kind, 'defined-elsewhere');
+  assert.equal(sub.host, 1);
+  assert.equal(sub.level, null);
+  assert.equal(sub.master, 'SUB');
+  assert.equal(sub.steps.length, 0);
+  assert.equal(tree.root.definedChildCount, 2);
+
+  assert.equal(external.kind, 'undefined');
+  assert.equal(external.host, null);
+  assert.equal(va.kind, 'veriloga');
+  assert.equal(va.host, null);
+});
+
 test('buildProjectExplorerSummary formats library, imported, and RC reference projects', () => {
   const lib = {
     id: 'pipetisar-real',
