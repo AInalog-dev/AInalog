@@ -2,7 +2,7 @@
   "schema": "circuitgit.spiceowl-integration.v1",
   "spiceowl": {
     "repository": "https://github.com/spiceowl-dev/spiceowl.git",
-    "commit": "387db0b53bd5d3fbc739bf026bb7db377be32e19",
+    "commit": "37f3a590702ce057c98f19a90e2eac6feb3a1f75",
     "contract_path": "docs/contracts/ic-workbench-supervision.v1.json",
     "contract_sha256": "e204fd437ab74f0406753189be7438bd9201c0ad7156e1cee1687d2dc3e3e864"
   },
